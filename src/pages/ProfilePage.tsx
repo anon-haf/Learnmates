@@ -23,11 +23,13 @@ import {
   EyeOff,
   Settings,
   Keyboard,
+  Megaphone,
 } from "lucide-react";
 import { useReducedMotion } from "../context/ReducedMotionContext";
 import { type BoardKey } from "../utils/curriculumData";
 import { useAuth } from "../context/AuthContext";
 import { useUser } from "../context/UserContext";
+import { useAds } from "../context/AdsContext";
 import { useUserRole } from "../hooks/useUserRole";
 import {
   fetchProfile,
@@ -117,6 +119,7 @@ const ProfilePage = () => {
   const { user } = useUser();
   const navigate = useNavigate();
   const { isReducedMotion, setIsReducedMotion } = useReducedMotion();
+  const { adsEnabled, setAdsEnabled } = useAds();
   const shortcutPreferences = useShortcutPreferences();
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [favoriteSubjects, setFavoriteSubjects] = useState<FavoriteSubject[]>(
@@ -134,6 +137,7 @@ const ProfilePage = () => {
   const [shortcutError, setShortcutError] = useState<string | null>(null);
   const [recordingShortcutField, setRecordingShortcutField] =
     useState<keyof ShortcutPreferences | null>(null);
+  const [isSavingAds, setIsSavingAds] = useState(false);
 
   // Edit view state
   const [isEditing, setIsEditing] = useState(false);
@@ -345,6 +349,18 @@ const ProfilePage = () => {
     } catch (error) {
       console.error("Failed to reset shortcut preferences:", error);
       setShortcutError(error instanceof Error ? error.message : "Failed to reset shortcuts.");
+    }
+  };
+
+  const handleToggleAds = async () => {
+    setIsSavingAds(true);
+    try {
+      const { error } = await setAdsEnabled(!adsEnabled);
+      if (error) {
+        console.error("Failed to update ad preference:", error);
+      }
+    } finally {
+      setIsSavingAds(false);
     }
   };
 
@@ -1247,6 +1263,38 @@ const ProfilePage = () => {
                 <span
                   className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
                     isReducedMotion ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+            <div className="flex items-center justify-between p-4 rounded-xl bg-gray-50 dark:bg-gray-700/50 border border-gray-100 dark:border-gray-700">
+              <div className="flex-1 min-w-0 pr-4">
+                <div className="flex items-center gap-2">
+                  <Megaphone className="h-4 w-4 text-rose-500 dark:text-rose-400" />
+                  <p className="font-medium text-gray-900 dark:text-white">
+                    Support Learnmates with ads
+                  </p>
+                </div>
+                <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                  Opt in to a small ad while you study. It helps cover hosting and keeps Learnmates free.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={adsEnabled}
+                aria-label="Support Learnmates with ads"
+                disabled={isSavingAds}
+                onClick={handleToggleAds}
+                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-blue-400 focus:ring-offset-2 dark:focus:ring-offset-slate-800 disabled:opacity-60 ${
+                  adsEnabled
+                    ? 'bg-blue-600'
+                    : 'bg-slate-200 dark:bg-slate-600'
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                    adsEnabled ? 'translate-x-6' : 'translate-x-1'
                   }`}
                 />
               </button>

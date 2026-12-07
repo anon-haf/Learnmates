@@ -1,4 +1,5 @@
 import { AuthProvider } from './context/AuthContext';
+import { AdsProvider } from './context/AdsContext';
 import React from 'react';
 import { BrowserRouter as Router, Routes, Route, Outlet, Navigate } from 'react-router-dom';
 import { AuthLayout } from './components/AuthLayout';
@@ -35,8 +36,7 @@ import { LockInProvider } from './components/lock-in/LockInContext';
 import { GlobalLockInManager } from './components/lock-in/GlobalLockInManager';
 import AiChat from './pages/AiChat';
 import { ReducedMotionProvider } from './context/ReducedMotionContext';
-import NibrasTesterWelcome from './components/NibrasTesterWelcome';
-
+import { SupportNativeBanner } from './components/SupportAds';
 function AppContent() {
   // Global XP tracking
   useXP();
@@ -86,7 +86,7 @@ function AppContent() {
         </Route>
         </Route>
       </Routes>
-      <NibrasTesterWelcome />
+      <SupportNativeBanner />
     </>
   );
 }
@@ -101,15 +101,17 @@ function App() {
       <DarkModeProvider>
         <UserProvider>
           <AuthProvider>
-            <EngagementProvider>
-              <Router>
-                <LockInProvider>
-                  <GlobalLockInManager>
-                    <AppContent />
-                  </GlobalLockInManager>
-                </LockInProvider>
-              </Router>
-            </EngagementProvider>
+            <AdsProvider>
+              <EngagementProvider>
+                <Router>
+                  <LockInProvider>
+                    <GlobalLockInManager>
+                      <AppContent />
+                    </GlobalLockInManager>
+                  </LockInProvider>
+                </Router>
+              </EngagementProvider>
+            </AdsProvider>
           </AuthProvider>
         </UserProvider>
       </DarkModeProvider>

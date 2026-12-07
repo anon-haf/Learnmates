@@ -12,6 +12,7 @@ export type UserProfile = {
   avatar_url: string | null;
   is_private: boolean;
   nibras_disclosure_accepted_at: string | null;
+  support_ads_enabled: boolean;
 };
 
 /** Max avatar file size: 2 MB */
@@ -88,7 +89,7 @@ export async function syncFavoriteSubjectsToDb(
 export async function fetchProfile(userId: string): Promise<UserProfile | null> {
   const { data, error } = await supabase
     .from('profiles')
-    .select('username, name, email, study_level, boards, exam_session, profile_complete, avatar_url, is_private, nibras_disclosure_accepted_at')
+    .select('username, name, email, study_level, boards, exam_session, profile_complete, avatar_url, is_private, nibras_disclosure_accepted_at, support_ads_enabled')
     .eq('id', userId)
     .maybeSingle();
 
@@ -100,9 +101,28 @@ export async function fetchProfile(userId: string): Promise<UserProfile | null> 
   return data;
 }
 
+/**
+ * Lightweight read of just the "support ads" preference so ad loading does not
+ * depend on the full profile query succeeding.
+ */
+export async function fetchAdPreference(userId: string): Promise<boolean> {
+  const { data, error } = await supabase
+    .from('profiles')
+    .select('support_ads_enabled')
+    .eq('id', userId)
+    .maybeSingle();
+
+  if (error) {
+    console.error('Failed to fetch ad preference:', error.message);
+    return false;
+  }
+
+  return Boolean(data?.support_ads_enabled);
+}
+
 export async function updateProfile(
   userId: string,
-  updates: Partial<Pick<UserProfile, 'name' | 'study_level' | 'boards' | 'exam_session' | 'avatar_url' | 'is_private'>>
+  updates: Partial<Pick<UserProfile, 'username' | 'name' | 'study_level' | 'boards' | 'exam_session' | 'avatar_url' | 'is_private' | 'support_ads_enabled'>>
 ): Promise<{ error: string | null }> {
   const { error } = await supabase
     .from('profiles')

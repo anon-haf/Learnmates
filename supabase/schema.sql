@@ -14,6 +14,7 @@ create table if not exists public.profiles (
   profile_complete boolean not null default false,
   onboarding_skipped boolean not null default false,
   nibras_disclosure_accepted_at timestamptz,
+  support_ads_enabled boolean not null default false,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
