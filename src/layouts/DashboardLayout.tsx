@@ -1,6 +1,6 @@
-import { ReactNode, useEffect, useState } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { motion, AnimatePresence } from 'framer-motion';
+import { ReactNode, useEffect, useState } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
+import { motion, AnimatePresence } from "framer-motion";
 import {
   Bell,
   BookOpen,
@@ -19,26 +19,33 @@ import {
   LibraryBig,
   Coffee,
   RotateCcw,
-  FileText
-} from 'lucide-react';
-import { useAuth } from '../context/AuthContext';
-import { useDarkMode } from '../context/DarkModeContext';
-import { useUser } from '../context/UserContext';
-import { fetchProfile } from '../utils/profileSync';
-import NibrasIcon from '../assets/logos/nibras.svg?react';
-import { useLockInSession } from '../components/lock-in/LockInContext';
+  FileText,
+  Heart,
+} from "lucide-react";
+import { useAuth } from "../context/AuthContext";
+import { useDarkMode } from "../context/DarkModeContext";
+import { useUser } from "../context/UserContext";
+import { fetchProfile } from "../utils/profileSync";
+import NibrasIcon from "../assets/logos/nibras.svg?react";
+import { useLockInSession } from "../components/lock-in/LockInContext";
 
 interface DashboardLayoutProps {
   children: ReactNode;
 }
 
-const navItems: { name: string; href: string; icon: typeof Trophy; disabled?: boolean; beta?: boolean }[] = [
-  { name: 'Dashboard', href: '/dashboard', icon: LayoutDashboard },
-  { name: 'Curriculum', href: '/curriculum', icon: LibraryBig },
-  { name: 'Past Papers', href: '/pastpapers', icon: FileText },
-  { name: 'Topicals', href: '/topicals', icon: Layers },
-  { name: 'Leaderboard', href: '/leaderboard', icon: Trophy },
-  { name: 'Nibras', href: '/nibras', icon: NibrasIcon },
+const navItems: {
+  name: string;
+  href: string;
+  icon: typeof Trophy;
+  disabled?: boolean;
+  beta?: boolean;
+}[] = [
+  { name: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
+  { name: "Curriculum", href: "/curriculum", icon: LibraryBig },
+  { name: "Past Papers", href: "/pastpapers", icon: FileText },
+  { name: "Topicals", href: "/topicals", icon: Layers },
+  { name: "Leaderboard", href: "/leaderboard", icon: Trophy },
+  { name: "Nibras", href: "/nibras", icon: NibrasIcon },
 ];
 
 interface ProfileSectionProps {
@@ -49,26 +56,41 @@ interface ProfileSectionProps {
   onClose?: () => void;
 }
 
-function ProfileSection({ displayName, username, sidebarExpanded, isMobile = false, onClose }: ProfileSectionProps) {
-  const textTransition = isMobile ? '' : `overflow-hidden transition-all duration-500 ease-in-out ${sidebarExpanded ? 'max-w-[220px] opacity-100 ml-3' : 'max-w-0 opacity-0 ml-0'}`;
-  const textClassName = isMobile ? 'ml-3 overflow-hidden' : textTransition;
+function ProfileSection({
+  displayName,
+  username,
+  sidebarExpanded,
+  isMobile = false,
+  onClose,
+}: ProfileSectionProps) {
+  const textTransition = isMobile
+    ? ""
+    : `overflow-hidden transition-all duration-500 ease-in-out ${sidebarExpanded ? "max-w-[220px] opacity-100 ml-3" : "max-w-0 opacity-0 ml-0"}`;
+  const textClassName = isMobile ? "ml-3 overflow-hidden" : textTransition;
 
   return (
     <Link
       to="/dashboard/profile"
       onClick={onClose}
-      className={isMobile
-        ? 'flex items-center rounded-xl px-4 py-3 transition-colors hover:bg-blue-50 dark:hover:bg-gray-800'
-        : 'flex items-center rounded-xl -mx-2 px-2 py-1.5 transition-colors hover:bg-blue-50 dark:hover:bg-gray-800'
+      className={
+        isMobile
+          ? "flex items-center rounded-xl px-4 py-3 transition-colors hover:bg-blue-50 dark:hover:bg-gray-800"
+          : "flex items-center rounded-xl -mx-2 px-2 py-1.5 transition-colors hover:bg-blue-50 dark:hover:bg-gray-800"
       }
     >
-      <span className={`flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-full ${isMobile ? 'bg-blue-400 dark:bg-blue-900' : 'bg-blue-400 dark:bg-blue-900'} text-white`}>
+      <span
+        className={`flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-full ${isMobile ? "bg-blue-400 dark:bg-blue-900" : "bg-blue-400 dark:bg-blue-900"} text-white`}
+      >
         <User className="h-6 w-6" />
       </span>
       <div className={textClassName}>
-        <p className="truncate text-sm font-semibold text-gray-900 dark:text-white">{displayName}</p>
+        <p className="truncate text-sm font-semibold text-gray-900 dark:text-white">
+          {displayName}
+        </p>
         {username && (
-          <p className="truncate text-xs text-gray-500 dark:text-gray-400">@{username}</p>
+          <p className="truncate text-xs text-gray-500 dark:text-gray-400">
+            @{username}
+          </p>
         )}
       </div>
     </Link>
@@ -82,12 +104,20 @@ interface SignOutButtonProps {
   onClose?: () => void;
 }
 
-function SignOutButton({ onClick, sidebarExpanded, isMobile = false, onClose }: SignOutButtonProps) {
+function SignOutButton({
+  onClick,
+  sidebarExpanded,
+  isMobile = false,
+  onClose,
+}: SignOutButtonProps) {
   if (isMobile) {
     return (
       <button
         type="button"
-        onClick={() => { onClick(); onClose?.(); }}
+        onClick={() => {
+          onClick();
+          onClose?.();
+        }}
         className="mt-3 flex items-center gap-3 w-full rounded-xl px-4 py-3 text-sm font-medium text-white bg-red-600 hover:bg-red-700 transition-colors"
       >
         <LogOut className="h-6 w-6" />
@@ -100,15 +130,19 @@ function SignOutButton({ onClick, sidebarExpanded, isMobile = false, onClose }: 
     <button
       type="button"
       onClick={onClick}
-      className={`relative mt-3 flex h-12 items-center rounded-xl bg-red-600 text-white transition-all duration-300 ease-in-out overflow-hidden hover:bg-red-700 dark:hover:bg-red-500 ${sidebarExpanded ? 'w-full px-3 justify-start' : 'w-12 justify-center'
-        }`}
+      className={`relative mt-3 flex h-12 items-center rounded-xl bg-red-600 text-white transition-all duration-300 ease-in-out overflow-hidden hover:bg-red-700 dark:hover:bg-red-500 ${
+        sidebarExpanded ? "w-full px-3 justify-start" : "w-12 justify-center"
+      }`}
       aria-label="Sign out"
     >
       <span className="absolute left-3 flex h-12 items-center justify-center">
         <LogOut className="h-6 w-6" />
       </span>
-      <span className={`absolute left-14 top-1/2 -translate-y-1/2 w-[96px] transition-opacity duration-500 ease-in-out ${sidebarExpanded ? 'opacity-100' : 'opacity-0'
-        }`}>
+      <span
+        className={`absolute left-14 top-1/2 -translate-y-1/2 w-[96px] transition-opacity duration-500 ease-in-out ${
+          sidebarExpanded ? "opacity-100" : "opacity-0"
+        }`}
+      >
         log out
       </span>
     </button>
@@ -123,30 +157,33 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarExpanded, setSidebarExpanded] = useState(false);
-  const [displayName, setDisplayName] = useState('Student');
+  const [displayName, setDisplayName] = useState("Student");
   const [username, setUsername] = useState<string | null>(null);
 
-  const { sessionState, currentDevice, updateSessionState, endSessionContext } = useLockInSession();
+  const { sessionState, currentDevice, updateSessionState, endSessionContext } =
+    useLockInSession();
 
-  const isLocked = currentDevice?.status === 'locked' && !!sessionState;
-  const isOpen = currentDevice?.status === 'open' && !!sessionState;
+  const isLocked = currentDevice?.status === "locked" && !!sessionState;
+  const isOpen = currentDevice?.status === "open" && !!sessionState;
   const isInSession = isLocked || isOpen;
 
   const handleEndSession = async () => {
     if (!authUser) return;
-    const { supabase } = await import('../lib/supabaseClient');
+    const { supabase } = await import("../lib/supabaseClient");
     await supabase
-      .from('user_devices')
-      .update({ status: 'lobby', lock_until: null })
-      .eq('user_id', authUser.id);
+      .from("user_devices")
+      .update({ status: "lobby", lock_until: null })
+      .eq("user_id", authUser.id);
     await endSessionContext();
-    navigate('/lock_in');
+    navigate("/lock_in");
   };
 
   const handleTakeBreak = async () => {
     if (!sessionState) return;
     if (sessionState.breaks_taken >= sessionState.breaks_allowed) return;
-    await updateSessionState({ current_break_started_at: new Date().toISOString() });
+    await updateSessionState({
+      current_break_started_at: new Date().toISOString(),
+    });
   };
 
   const handleEndBreak = async () => {
@@ -157,8 +194,10 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
     const isShortBreak = durationMs < 2 * 60 * 1000;
     await updateSessionState({
       current_break_started_at: null,
-      breaks_taken: isShortBreak ? sessionState.breaks_taken : sessionState.breaks_taken + 1,
-      paused_duration_ms: sessionState.paused_duration_ms + durationMs
+      breaks_taken: isShortBreak
+        ? sessionState.breaks_taken
+        : sessionState.breaks_taken + 1,
+      paused_duration_ms: sessionState.paused_duration_ms + durationMs,
     });
   };
 
@@ -172,8 +211,8 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
       const name =
         profile?.name ||
         authUser.user_metadata?.full_name ||
-        authUser.email?.split('@')[0] ||
-        'Student';
+        authUser.email?.split("@")[0] ||
+        "Student";
 
       setDisplayName(name);
       setUsername(profile?.username ?? null);
@@ -193,12 +232,12 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
   const handleSignOut = async () => {
     await signOut();
     localStorage.clear();
-    navigate('/login');
+    navigate("/login");
   };
 
   const isActive = (path: string) =>
-    path === '/dashboard'
-      ? location.pathname === '/dashboard'
+    path === "/dashboard"
+      ? location.pathname === "/dashboard"
       : location.pathname.startsWith(path);
 
   return (
@@ -207,18 +246,25 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
       <aside
         onMouseEnter={() => setSidebarExpanded(true)}
         onMouseLeave={() => setSidebarExpanded(false)}
-        className={`hidden lg:flex lg:flex-col lg:fixed lg:inset-y-0 lg:z-[60] border-r border-gray-200/80 dark:border-gray-700/80 bg-white/95 dark:bg-gray-900/95 backdrop-blur-sm overflow-hidden transition-[width,box-shadow,background-color] duration-500 ease-in-out ${sidebarExpanded ? 'w-72 shadow-xl shadow-slate-200/50 dark:shadow-slate-950/50' : 'w-20'
-          }`}
+        className={`hidden lg:flex lg:flex-col lg:fixed lg:inset-y-0 lg:z-[60] border-r border-gray-200/80 dark:border-gray-700/80 bg-white/95 dark:bg-gray-900/95 backdrop-blur-sm overflow-hidden transition-[width,box-shadow,background-color] duration-500 ease-in-out ${
+          sidebarExpanded
+            ? "w-72 shadow-xl shadow-slate-200/50 dark:shadow-slate-950/50"
+            : "w-20"
+        }`}
       >
         <div className="flex h-20 items-center border-b border-gray-200/80 dark:border-gray-700/80 transition-all duration-500 px-4 justify-start">
           <span className="flex h-12 w-12 flex-shrink-0 items-center justify-center">
             <img src="/logo.svg" alt="Learnmates" className="h-12 w-12" />
           </span>
-          <div className={`overflow-hidden transition-all duration-500 ease-in-out ${sidebarExpanded ? 'max-w-[220px] opacity-100 ml-3' : 'max-w-0 opacity-0 ml-0'}`}>
+          <div
+            className={`overflow-hidden transition-all duration-500 ease-in-out ${sidebarExpanded ? "max-w-[220px] opacity-100 ml-3" : "max-w-0 opacity-0 ml-0"}`}
+          >
             <p className="text-base font-bold bg-blue-600 bg-clip-text text-transparent whitespace-nowrap">
               Learnmates
             </p>
-            <p className="text-sm text-gray-500 dark:text-gray-400 whitespace-nowrap">Dashboard</p>
+            <p className="text-sm text-gray-500 dark:text-gray-400 whitespace-nowrap">
+              Dashboard
+            </p>
           </div>
         </div>
 
@@ -238,7 +284,9 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
                   <span className="flex h-6 w-20 min-w-[5rem] flex-shrink-0 items-center justify-start pl-5">
                     <Icon className="h-6 w-6" />
                   </span>
-                  <span className={`flex items-center gap-2 overflow-hidden transition-all duration-500 ease-in-out ${sidebarExpanded ? 'opacity-100 max-w-[220px] ml-1' : 'opacity-0 max-w-0'}`}>
+                  <span
+                    className={`flex items-center gap-2 overflow-hidden transition-all duration-500 ease-in-out ${sidebarExpanded ? "opacity-100 max-w-[220px] ml-1" : "opacity-0 max-w-0"}`}
+                  >
                     <span className="whitespace-nowrap">{item.name}</span>
                     <span className="whitespace-nowrap rounded-full bg-gray-100 dark:bg-gray-800 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-gray-400 dark:text-gray-500">
                       Soon
@@ -253,15 +301,18 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
                 key={item.name}
                 to={item.href}
                 title={item.name}
-                className={`group flex items-center rounded-xl py-3.5 text-sm font-medium transition-all duration-300 ease-in-out ${active
-                  ? 'bg-blue-400 dark:bg-blue-900 text-white shadow-md shadow-blue-500/20'
-                  : 'text-gray-700 dark:text-gray-300 hover:bg-blue-50 dark:hover:bg-gray-800'
-                  } px-0 justify-start`}
+                className={`group flex items-center rounded-xl py-3.5 text-sm font-medium transition-all duration-300 ease-in-out ${
+                  active
+                    ? "bg-blue-400 dark:bg-blue-900 text-white shadow-md shadow-blue-500/20"
+                    : "text-gray-700 dark:text-gray-300 hover:bg-blue-50 dark:hover:bg-gray-800"
+                } px-0 justify-start`}
               >
                 <span className="flex h-6 w-20 min-w-[5rem] flex-shrink-0 items-center justify-start pl-5">
                   <Icon className="h-6 w-6" />
                 </span>
-                <span className={`flex items-center gap-2 overflow-hidden transition-all duration-500 ease-in-out ${sidebarExpanded ? 'opacity-100 max-w-[220px] ml-1' : 'opacity-0 max-w-0'}`}>
+                <span
+                  className={`flex items-center gap-2 overflow-hidden transition-all duration-500 ease-in-out ${sidebarExpanded ? "opacity-100 max-w-[220px] ml-1" : "opacity-0 max-w-0"}`}
+                >
                   <span className="whitespace-nowrap">{item.name}</span>
                   {item.beta && (
                     <span className="whitespace-nowrap rounded-full bg-blue-100 dark:bg-blue-900/30 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-blue-600 dark:text-blue-400">
@@ -302,7 +353,7 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
               initial={{ x: -280 }}
               animate={{ x: 0 }}
               exit={{ x: -280 }}
-              transition={{ type: 'spring', stiffness: 320, damping: 32 }}
+              transition={{ type: "spring", stiffness: 320, damping: 32 }}
               className="fixed inset-y-0 left-0 z-50 w-72 bg-white dark:bg-gray-900 border-r border-gray-200 dark:border-gray-700 lg:hidden flex flex-col"
             >
               <div className="flex h-16 items-center justify-between px-5 border-b border-gray-200 dark:border-gray-700">
@@ -420,39 +471,48 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
             </div>
           </header>
         )}
-        <main className="flex-1">{children}</main>
+        <main className="flex-1">
+          {children}
+        </main>
       </div>
     </div>
   );
 }
 
-function LockInHeader({ setSidebarOpen }: { setSidebarOpen: (open: boolean) => void }) {
-  const { sessionState, currentDevice, updateSessionState, endSessionContext } = useLockInSession();
+function LockInHeader({
+  setSidebarOpen,
+}: {
+  setSidebarOpen: (open: boolean) => void;
+}) {
+  const { sessionState, currentDevice, updateSessionState, endSessionContext } =
+    useLockInSession();
   const { user: authUser } = useAuth();
   const navigate = useNavigate();
   const { isDarkMode, toggleDarkMode } = useDarkMode();
-  const [timeLeft, setTimeLeft] = useState<string>('00:00:00');
+  const [timeLeft, setTimeLeft] = useState<string>("00:00:00");
 
-  const isLocked = currentDevice?.status === 'locked' && !!sessionState;
-  const isOpen = currentDevice?.status === 'open' && !!sessionState;
+  const isLocked = currentDevice?.status === "locked" && !!sessionState;
+  const isOpen = currentDevice?.status === "open" && !!sessionState;
   const isInSession = isLocked || isOpen;
   const isBreak = !!sessionState?.current_break_started_at;
 
   const handleEndSession = async () => {
     if (!authUser) return;
-    const { supabase } = await import('../lib/supabaseClient');
+    const { supabase } = await import("../lib/supabaseClient");
     await supabase
-      .from('user_devices')
-      .update({ status: 'lobby', lock_until: null })
-      .eq('user_id', authUser.id);
+      .from("user_devices")
+      .update({ status: "lobby", lock_until: null })
+      .eq("user_id", authUser.id);
     await endSessionContext();
-    navigate('/lock_in');
+    navigate("/lock_in");
   };
 
   const handleTakeBreak = async () => {
     if (!sessionState) return;
     if (sessionState.breaks_taken >= sessionState.breaks_allowed) return;
-    await updateSessionState({ current_break_started_at: new Date().toISOString() });
+    await updateSessionState({
+      current_break_started_at: new Date().toISOString(),
+    });
   };
 
   const handleEndBreak = async () => {
@@ -463,8 +523,10 @@ function LockInHeader({ setSidebarOpen }: { setSidebarOpen: (open: boolean) => v
     const isShortBreak = durationMs < 2 * 60 * 1000;
     await updateSessionState({
       current_break_started_at: null,
-      breaks_taken: isShortBreak ? sessionState.breaks_taken : sessionState.breaks_taken + 1,
-      paused_duration_ms: sessionState.paused_duration_ms + durationMs
+      breaks_taken: isShortBreak
+        ? sessionState.breaks_taken
+        : sessionState.breaks_taken + 1,
+      paused_duration_ms: sessionState.paused_duration_ms + durationMs,
     });
   };
 
@@ -473,35 +535,45 @@ function LockInHeader({ setSidebarOpen }: { setSidebarOpen: (open: boolean) => v
 
     const updateTimer = () => {
       const now = new Date().getTime();
-      const end = new Date(currentDevice.lock_until).getTime() + (sessionState?.paused_duration_ms || 0);
+      const end =
+        new Date(currentDevice.lock_until).getTime() +
+        (sessionState?.paused_duration_ms || 0);
       const distance = end - now;
 
       if (distance < 0 && !isBreak) {
-        setTimeLeft('00:00:00');
+        setTimeLeft("00:00:00");
         handleEndSession();
         return;
       } else if (distance < 0) {
-        setTimeLeft('00:00:00');
+        setTimeLeft("00:00:00");
         return;
       }
 
-      const hours = Math.floor((distance % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
+      const hours = Math.floor(
+        (distance % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60),
+      );
       const minutes = Math.floor((distance % (1000 * 60 * 60)) / (1000 * 60));
       const seconds = Math.floor((distance % (1000 * 60)) / 1000);
 
       setTimeLeft(
-        `${hours.toString().padStart(2, '0')}:${minutes
+        `${hours.toString().padStart(2, "0")}:${minutes
           .toString()
-          .padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`
+          .padStart(2, "0")}:${seconds.toString().padStart(2, "0")}`,
       );
     };
 
     updateTimer();
     const interval = setInterval(updateTimer, 1000);
     return () => clearInterval(interval);
-  }, [currentDevice?.lock_until, sessionState?.paused_duration_ms, isBreak, handleEndSession]);
+  }, [
+    currentDevice?.lock_until,
+    sessionState?.paused_duration_ms,
+    isBreak,
+    handleEndSession,
+  ]);
 
-  const breaksRemaining = (sessionState?.breaks_allowed || 0) - (sessionState?.breaks_taken || 0);
+  const breaksRemaining =
+    (sessionState?.breaks_allowed || 0) - (sessionState?.breaks_taken || 0);
   const canTakeBreak = breaksRemaining > 0 && !isBreak;
 
   if (!isInSession) return null;
@@ -532,7 +604,7 @@ function LockInHeader({ setSidebarOpen }: { setSidebarOpen: (open: boolean) => v
                 </span>
               )}
               <span className="text-sm font-medium text-gray-900 dark:text-white">
-                {isLocked ? 'Locked In' : 'Device Open'}
+                {isLocked ? "Locked In" : "Device Open"}
               </span>
             </div>
             <div className="w-px h-6 bg-gray-300 dark:bg-gray-600 mx-2" />
@@ -541,7 +613,7 @@ function LockInHeader({ setSidebarOpen }: { setSidebarOpen: (open: boolean) => v
             </span>
             <div className="w-px h-6 bg-gray-300 dark:bg-gray-600 mx-2" />
             <span className="text-sm text-gray-600 dark:text-gray-400">
-              {breaksRemaining} break{breaksRemaining !== 1 ? 's' : ''} left
+              {breaksRemaining} break{breaksRemaining !== 1 ? "s" : ""} left
             </span>
           </div>
         </div>

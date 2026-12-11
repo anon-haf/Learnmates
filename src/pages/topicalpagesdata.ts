@@ -200,6 +200,236 @@ export const topicalConfigs: SubjectConfig[] = [
   }
   ,
   {
+    "subject": "Further Mathematics",
+    "board": "edexcel",
+    "level": "a-level",
+    "units": [
+      {
+        "unit": "Further Pure 1",
+        "topics": [
+          {
+            "topic": "1 Complex numbers",
+            "subtopics": [
+              { "subtopic": "1.1 Complex numbers and the Argand diagram", "search": "1.1 Complex numbers and the Argand diagram" },
+              { "subtopic": "1.2 Complex roots of quadratics", "search": "1.2 Complex roots of quadratics" },
+              { "subtopic": "1.3 Roots of cubics and quartics", "search": "1.3 Roots of cubics and quartics" }
+            ]
+          },
+          {
+            "topic": "2 Roots of quadratic equations",
+            "subtopics": [
+              { "subtopic": "2.1 Sum and product of roots", "search": "2.1 Sum and product of roots" },
+              { "subtopic": "2.2 Manipulating root expressions", "search": "2.2 Manipulating root expressions" },
+              { "subtopic": "2.3 Forming new quadratic equations", "search": "2.3 Forming new quadratic equations" }
+            ]
+          },
+          {
+            "topic": "3 Numerical solution of equations",
+            "subtopics": [
+              { "subtopic": "3.1 Interval bisection", "search": "3.1 Interval bisection" },
+              { "subtopic": "3.2 Linear interpolation", "search": "3.2 Linear interpolation" },
+              { "subtopic": "3.3 Newton–Raphson method", "search": "3.3 Newton–Raphson method" }
+            ]
+          },
+          {
+            "topic": "4 Coordinate systems",
+            "subtopics": [
+              { "subtopic": "4.1 Parabola and rectangular hyperbola", "search": "4.1 Parabola and rectangular hyperbola" },
+              { "subtopic": "4.2 Parametric and focus–directrix forms", "search": "4.2 Parametric and focus–directrix forms" },
+              { "subtopic": "4.3 Tangents and normals", "search": "4.3 Tangents and normals" }
+            ]
+          },
+          {
+            "topic": "5 Matrix algebra integration",
+            "subtopics": [
+              { "subtopic": "5.1 Matrix operations", "search": "5.1 Matrix operations" },
+              { "subtopic": "5.2 Determinants and inverses", "search": "5.2 Determinants and inverses" }
+            ]
+          },
+          {
+            "topic": "6 Transformations using matrices",
+            "subtopics": [
+              { "subtopic": "6.1 Geometrical transformations", "search": "6.1 Geometrical transformations" },
+              { "subtopic": "6.2 Combined transformations", "search": "6.2 Combined transformations" },
+              { "subtopic": "6.3 Inverse transformations", "search": "6.3 Inverse transformations" }
+            ]
+          },
+          {
+            "topic": "7 Series",
+            "subtopics": [
+              { "subtopic": "7.1 Finite series summation", "search": "7.1 Finite series summation" }
+            ]
+          },
+          {
+            "topic": "8 Proof",
+            "subtopics": [
+              { "subtopic": "8.1 Induction for series and divisibility", "search": "8.1 Induction for series and divisibility" },
+              { "subtopic": "8.2 Induction for sequences and matrices", "search": "8.2 Induction for sequences and matrices" }
+            ]
+          }
+        ]
+      },
+      {
+        "unit": "Further Pure 2",
+        "topics": [
+          {
+            "topic": "1 Inequalities",
+            "subtopics": [
+              { "subtopic": "1.1 Algebraic inequalities", "search": "1.1 Algebraic inequalities" },
+              { "subtopic": "1.2 Modulus inequalities", "search": "1.2 Modulus inequalities" }
+            ]
+          },
+          {
+            "topic": "2 Series",
+            "subtopics": [
+              { "subtopic": "2.1 Method of differences", "search": "2.1 Method of differences" }
+            ]
+          },
+          {
+            "topic": "3 Further complex numbers",
+            "subtopics": [
+              { "subtopic": "3.1 De Moivre's theorem", "search": "3.1 De Moivre's theorem" },
+              { "subtopic": "3.2 Argand diagram loci", "search": "3.2 Argand diagram loci" },
+              { "subtopic": "3.3 Complex transformations", "search": "3.3 Complex transformations" }
+            ]
+          },
+          {
+            "topic": "4 First order differential equations",
+            "subtopics": [
+              { "subtopic": "4.1 Separable differential equations", "search": "4.1 Separable differential equations" },
+              { "subtopic": "4.2 Integrating factor method", "search": "4.2 Integrating factor method" },
+              { "subtopic": "4.3 Substitution methods", "search": "4.3 Substitution methods" }
+            ]
+          },
+          {
+            "topic": "5 Second order differential equations",
+            "subtopics": [
+              { "subtopic": "5.1 Linear second order equations", "search": "5.1 Linear second order equations" },
+              { "subtopic": "5.2 Substitution methods", "search": "5.2 Substitution methods" }
+            ]
+          },
+          {
+            "topic": "6 Maclaurin and Taylor series",
+            "subtopics": [
+              { "subtopic": "6.1 Maclaurin series", "search": "6.1 Maclaurin series" },
+              { "subtopic": "6.2 Taylor series", "search": "6.2 Taylor series" },
+              { "subtopic": "6.3 Series solutions of differential equations", "search": "6.3 Series solutions of differential equations" }
+            ]
+          },
+          {
+            "topic": "7 Polar coordinates",
+            "subtopics": [
+              { "subtopic": "7.1 Polar curves", "search": "7.1 Polar curves" },
+              { "subtopic": "7.2 Polar areas and tangents", "search": "7.2 Polar areas and tangents" }
+            ]
+          }
+        ]
+      },
+      {
+        "unit": "Further Pure 3",
+        "topics": [
+          {
+            "topic": "1 Hyperbolic functions",
+            "subtopics": [
+              { "subtopic": "1.1 Hyperbolic functions and identities", "search": "1.1 Hyperbolic functions and identities" },
+              { "subtopic": "1.2 Inverse hyperbolic functions", "search": "1.2 Inverse hyperbolic functions" }
+            ]
+          },
+          {
+            "topic": "2 Further coordinate systems",
+            "subtopics": [
+              { "subtopic": "2.1 Ellipse and hyperbola equations", "search": "2.1 Ellipse and hyperbola equations" },
+              { "subtopic": "2.2 Focus-directrix properties", "search": "2.2 Focus-directrix properties" },
+              { "subtopic": "2.3 Tangents, normals and loci", "search": "2.3 Tangents, normals and loci" }
+            ]
+          },
+          {
+            "topic": "3 Differentiation",
+            "subtopics": [
+              { "subtopic": "3.1 Hyperbolic differentiation", "search": "3.1 Hyperbolic differentiation" },
+              { "subtopic": "3.2 Inverse function differentiation", "search": "3.2 Inverse function differentiation" }
+            ]
+          },
+          {
+            "topic": "4 Integration",
+            "subtopics": [
+              { "subtopic": "4.1 Hyperbolic and inverse-function integration", "search": "4.1 Hyperbolic and inverse-function integration" },
+              { "subtopic": "4.2 Integration substitutions", "search": "4.2 Integration substitutions" },
+              { "subtopic": "4.3 Reduction formulae and geometric applications", "search": "4.3 Reduction formulae and geometric applications" }
+            ]
+          },
+          {
+            "topic": "5 Vectors",
+            "subtopics": [
+              { "subtopic": "5.1 Vector product and triple scalar product", "search": "5.1 Vector product and triple scalar product" },
+              { "subtopic": "5.2 Lines and skew lines", "search": "5.2 Lines and skew lines" },
+              { "subtopic": "5.3 Planes and intersections", "search": "5.3 Planes and intersections" }
+            ]
+          },
+          {
+            "topic": "6 Further matrix algebra",
+            "subtopics": [
+              { "subtopic": "6.1 Transformations, products and transpose", "search": "6.1 Transformations, products and transpose" },
+              { "subtopic": "6.2 Determinants and inverse matrices", "search": "6.2 Determinants and inverse matrices" },
+              { "subtopic": "6.3 Eigenvalues and diagonalisation", "search": "6.3 Eigenvalues and diagonalisation" }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "subject": "Decision",
+    "board": "edexcel",
+    "level": "a-level",
+    "units": [
+      {
+        "unit": "Decision 1",
+        "topics": [
+          {
+            "topic": "1 Algorithms",
+            "subtopics": [
+              { "subtopic": "1.1 Algorithm concepts and flow charts", "search": "1.1 Algorithm concepts and flow charts" },
+              { "subtopic": "1.2 Bin packing", "search": "1.2 Bin packing" },
+              { "subtopic": "1.3 Sorting and searching", "search": "1.3 Sorting and searching" }
+            ]
+          },
+          {
+            "topic": "2 Algorithms on graphs",
+            "subtopics": [
+              { "subtopic": "2.1 Minimum spanning trees", "search": "2.1 Minimum spanning trees" },
+              { "subtopic": "2.2 Shortest path algorithm", "search": "2.2 Shortest path algorithm" }
+            ]
+          },
+          {
+            "topic": "3 Algorithms on graphs II",
+            "subtopics": [
+              { "subtopic": "3.1 Route inspection", "search": "3.1 Route inspection" },
+              { "subtopic": "3.2 Travelling salesman problem", "search": "3.2 Travelling salesman problem" },
+              { "subtopic": "3.3 Upper and lower bounds", "search": "3.3 Upper and lower bounds" }
+            ]
+          },
+          {
+            "topic": "4 Critical path analysis",
+            "subtopics": [
+              { "subtopic": "4.1 Activity networks", "search": "4.1 Activity networks" },
+              { "subtopic": "4.2 Critical path and event times", "search": "4.2 Critical path and event times" },
+              { "subtopic": "4.3 Float, Gantt charts and scheduling", "search": "4.3 Float, Gantt charts and scheduling" }
+            ]
+          },
+          {
+            "topic": "5 Linear programming",
+            "subtopics": [
+              { "subtopic": "5.1 Formulating linear programs", "search": "5.1 Formulating linear programs" },
+              { "subtopic": "5.2 Graphical solution methods", "search": "5.2 Graphical solution methods" },
+              { "subtopic": "5.3 Integer solutions", "search": "5.3 Integer solutions" }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
     "subject": "Chemistry",
 
     "board": "edexcel",
@@ -212,7 +442,7 @@ export const topicalConfigs: SubjectConfig[] = [
           { "topic": "1 Formulae, Equations and Amount of Substance", "search": "Formulae, Equations and Amount of Substance" },
           { "topic": "2 Atomic Structure and the Periodic Table", "search": "Atomic Structure and the Periodic Table" },
           {
-            "topic": "3 Bonding and strucutre",
+            "topic": "3 Bonding and structure",
             "subtopics": [
               { "subtopic": "3A Ionic Bonding", "search": "Ionic Bonding" },
               { "subtopic": "3B Covalent Bonding", "search": "Covalent Bonding" },
@@ -1076,7 +1306,7 @@ export const topicalConfigs: SubjectConfig[] = [
               { "subtopic": "22.1 Infrared spectroscopy", "search": "22.1 Infrared spectroscopy" },
               { "subtopic": "22.2 Mass spectrometry", "search": "22.2 Mass spectrometry" }
             ]
-          },]
+          }]
       },
       {
         "unit": "A2",
@@ -2596,6 +2826,49 @@ export const topicalConfigs: SubjectConfig[] = [
             "subtopics": [
               { "subtopic": "5.1 Moments", "search": "5.1 Moments" },
               { "subtopic": "5.2 Equilibrium of rigid bodies", "search": "5.2 Equilibrium of rigid bodies" }
+            ]
+          }
+        ]
+      },
+      {
+        "unit": "Mechanics 3",
+        "topics": [
+          {
+            "topic": "1 Further kinematics",
+            "subtopics": [
+              { "subtopic": "1.1 Acceleration as a function of time", "search": "1.1 Acceleration as a function of time" },
+              { "subtopic": "1.2 Acceleration as a function of displacement", "search": "1.2 Acceleration as a function of displacement" }
+            ]
+          },
+          {
+            "topic": "2 Elastic strings and springs",
+            "subtopics": [
+              { "subtopic": "2.1 Hooke's law", "search": "2.1 Hooke's law" },
+              { "subtopic": "2.2 Elastic potential energy", "search": "2.2 Elastic potential energy" },
+              { "subtopic": "2.3 Work–energy problems", "search": "2.3 Work–energy problems" }
+            ]
+          },
+          {
+            "topic": "3 Further dynamics",
+            "subtopics": [
+              { "subtopic": "3.1 Variable force motion", "search": "3.1 Variable force motion" },
+              { "subtopic": "3.2 Simple harmonic motion", "search": "3.2 Simple harmonic motion" },
+              { "subtopic": "3.3 Elastic oscillations", "search": "3.3 Elastic oscillations" }
+            ]
+          },
+          {
+            "topic": "4 Motion in a circle",
+            "subtopics": [
+              { "subtopic": "4.1 Angular speed and radial acceleration", "search": "4.1 Angular speed and radial acceleration" },
+              { "subtopic": "4.2 Horizontal circular motion", "search": "4.2 Horizontal circular motion" },
+              { "subtopic": "4.3 Vertical circular motion", "search": "4.3 Vertical circular motion" }
+            ]
+          },
+          {
+            "topic": "5 Statics of rigid bodies",
+            "subtopics": [
+              { "subtopic": "5.1 Centre of mass", "search": "5.1 Centre of mass" },
+              { "subtopic": "5.2 Rigid body equilibrium", "search": "5.2 Rigid body equilibrium" }
             ]
           }
         ]

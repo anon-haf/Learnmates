@@ -16,6 +16,96 @@ function isPreviewableUrl(url: string): boolean {
   return isLocalPdf(url) || url.includes('drive.google.com');
 }
 
+// Rendering the first page of a PDF is expensive (fetch + parse + canvas
+// paint). The same document can appear more than once on a page — for example
+// the home page marquee duplicates its columns to loop seamlessly — so cache
+// both the finished thumbnail and any render still in flight, keyed by URL.
+const thumbnailCache = new Map<string, string>();
+const thumbnailPromiseCache = new Map<string, Promise<string>>();
+
+// Decoding and painting twelve PDFs at the same moment janks the main thread,
+// so renders are let through a few at a time. Visible ones still fill in fast;
+// the rest queue behind them instead of competing for the same frame.
+const MAX_CONCURRENT_RENDERS = 3;
+let activeRenders = 0;
+const renderQueue: Array<() => void> = [];
+
+function acquireRenderSlot(): Promise<void> {
+  if (activeRenders < MAX_CONCURRENT_RENDERS) {
+    activeRenders += 1;
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolve) => {
+    renderQueue.push(() => {
+      activeRenders += 1;
+      resolve();
+    });
+  });
+}
+
+function releaseRenderSlot(): void {
+  activeRenders = Math.max(0, activeRenders - 1);
+  const next = renderQueue.shift();
+  if (next) next();
+}
+
+async function renderPdfThumbnail(url: string): Promise<string> {
+  const cached = thumbnailCache.get(url);
+  if (cached) return cached;
+
+  const inFlight = thumbnailPromiseCache.get(url);
+  if (inFlight) return inFlight;
+
+  const task = (async () => {
+    await acquireRenderSlot();
+    try {
+      let pdfUrl = url;
+      if (!pdfUrl.startsWith('http') && !pdfUrl.startsWith('blob:')) {
+        pdfUrl = new URL(url, window.location.origin).href;
+      }
+
+      const pdf = await pdfjs.getDocument({
+        ...pdfGetDocumentOptions,
+        url: pdfUrl,
+      }).promise;
+
+      const page = await pdf.getPage(1);
+      const viewport = page.getViewport({ scale: 1 });
+      // Covers are shown at roughly 200-300px wide, so a 640px-wide raster (capped
+      // at 1.5x DPR) is plenty sharp while staying small enough to keep dozens of
+      // moving covers smooth on the home page.
+      const devicePixelRatio = Math.min(window.devicePixelRatio || 1, 1.5);
+      const targetWidth = 640 * devicePixelRatio;
+      const scale = targetWidth / viewport.width;
+      const scaledViewport = page.getViewport({ scale });
+
+      const canvas = document.createElement('canvas');
+      const context = canvas.getContext('2d', { willReadFrequently: true });
+      if (!context) throw new Error('Unable to create a 2D canvas context');
+
+      canvas.width = scaledViewport.width;
+      canvas.height = scaledViewport.height;
+
+      await page.render({
+        canvasContext: context,
+        viewport: scaledViewport,
+        intent: 'display',
+      }).promise;
+
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
+      thumbnailCache.set(url, dataUrl);
+      return dataUrl;
+    } finally {
+      releaseRenderSlot();
+    }
+  })();
+
+  thumbnailPromiseCache.set(url, task);
+  task.catch(() => thumbnailPromiseCache.delete(url));
+
+  return task;
+}
+
 interface ResourcePreviewThumbnailProps {
   url: string;
   title: string;
@@ -43,58 +133,21 @@ const ResourcePreviewThumbnail: React.FC<ResourcePreviewThumbnailProps> = ({
     }
 
     let cancelled = false;
+    setLoading(true);
+    setError(false);
+    setPdfThumbnail(null);
 
-    const renderPdfThumbnail = async () => {
-      try {
-        setLoading(true);
-        setError(false);
-        setPdfThumbnail(null);
-
-        let pdfUrl = url;
-        if (!pdfUrl.startsWith('http') && !pdfUrl.startsWith('blob:')) {
-          pdfUrl = new URL(url, window.location.origin).href;
-        }
-
-        const pdf = await pdfjs.getDocument({
-          ...pdfGetDocumentOptions,
-          url: pdfUrl,
-        }).promise;
-
+    renderPdfThumbnail(url)
+      .then((dataUrl) => {
         if (cancelled) return;
-
-        const page = await pdf.getPage(1);
-        const viewport = page.getViewport({ scale: 1 });
-        const devicePixelRatio = Math.min(window.devicePixelRatio || 1, 2);
-        const targetWidth = 1000 * devicePixelRatio;
-        const scale = targetWidth / viewport.width;
-        const scaledViewport = page.getViewport({ scale });
-
-        const canvas = document.createElement('canvas');
-        const context = canvas.getContext('2d', { willReadFrequently: true });
-        if (!context) return;
-
-        canvas.width = scaledViewport.width;
-        canvas.height = scaledViewport.height;
-
-        (canvas as any).mozOpaque = true;
-
-        await page.render({
-          canvasContext: context,
-          viewport: scaledViewport,
-          intent: 'display'
-        }).promise;
-
-        if (!cancelled) {
-          setPdfThumbnail(canvas.toDataURL('image/jpeg', 0.95));
-        }
-      } catch {
-        if (!cancelled) setError(true);
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    };
-
-    renderPdfThumbnail();
+        setPdfThumbnail(dataUrl);
+        setLoading(false);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setError(true);
+        setLoading(false);
+      });
 
     return () => {
       cancelled = true;
@@ -109,6 +162,7 @@ const ResourcePreviewThumbnail: React.FC<ResourcePreviewThumbnailProps> = ({
           src={driveThumbnail}
           alt={title}
           className="absolute inset-0 w-full h-full object-cover"
+          decoding="async"
           onError={() => {
             setError(true);
             setLoading(false);
@@ -125,7 +179,7 @@ const ResourcePreviewThumbnail: React.FC<ResourcePreviewThumbnailProps> = ({
   if (isLocalPdf(url) && pdfThumbnail && !error) {
     return (
       <div className={`relative bg-gray-100 dark:bg-gray-700 overflow-hidden ${className}`}>
-        <img src={pdfThumbnail} alt={title} className="absolute inset-0 w-full h-full object-cover" />
+        <img src={pdfThumbnail} alt={title} className="absolute inset-0 w-full h-full object-cover" decoding="async" />
       </div>
     );
   }

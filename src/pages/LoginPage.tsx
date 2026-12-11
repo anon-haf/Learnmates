@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabaseClient';
 import { motion, AnimatePresence } from 'framer-motion';
-import { ArrowLeft, CheckCircle, BookOpen, Loader2, FlaskConical, Dna, Rocket, Sigma, PieChart, Gauge, User, FileText, Settings, Check } from 'lucide-react';
+import { ArrowLeft, ArrowRight, CheckCircle, Eye, EyeOff, Loader2, LockKeyhole, Mail, FlaskConical, Dna, Rocket, Sigma, PieChart, Gauge, User, FileText, Settings, Check } from 'lucide-react';
 import {
   getAvailableLevels,
   getAvailableBoardsForLevel,
@@ -12,6 +12,7 @@ import {
 } from '../utils/curriculumData';
 import {
   ensureProfile,
+  isValidDisplayName,
   isUsernameAvailable,
 } from '../utils/authHelpers';
 import { saveFavoriteSubjects } from '../utils/favoriteSubjects';
@@ -30,12 +31,6 @@ const SUBJECT_ICONS: Record<string, React.ReactNode> = {
 };
 
 
-
-const LEVEL_COLORS: Record<string, string> = {
-  'IGCSE': 'bg-blue-500',
-  'A-Level': 'bg-purple-500',
-
-};
 
 const BOARD_COLORS: Record<string, string> = {
   cambridge: 'bg-gray-800',
@@ -57,6 +52,15 @@ const EdexcelLogo = () => (
     alt="Edexcel Logo"
     className="w-9 h-9 text-white"
   />
+);
+
+const GoogleIcon = () => (
+  <svg aria-hidden="true" className="h-5 w-5" viewBox="0 0 48 48">
+    <path fill="#4285F4" d="M43.6 24.5c0-1.6-.1-3.1-.4-4.5H24v8.5h11c-.5 2.7-2 5-4.3 6.5v5.4h7c4.1-3.8 6.5-9.4 6.5-15.9z" />
+    <path fill="#34A853" d="M24 44c5.9 0 10.9-2 14.5-5.5l-7-5.4c-2 1.3-4.5 2-7.5 2-5.7 0-10.5-3.8-12.2-8.9H4.6v5.6C8.2 39.2 15.5 44 24 44z" />
+    <path fill="#FBBC05" d="M11.8 26.2c-.4-1.3-.7-2.7-.7-4.2s.3-2.9.7-4.2v-5.6H4.6C3.1 15.2 2.2 18.5 2.2 22s.9 6.8 2.4 9.8l5.6-4.3 1.6-1.3z" />
+    <path fill="#EA4335" d="M24 9.6c3.2 0 6.1 1.1 8.4 3.3l6.3-6.3C34.9 3.1 29.9 1 24 1 15.5 1 8.2 5.8 4.6 12.2l7.2 5.6C13.5 13.4 18.3 9.6 24 9.6z" />
+  </svg>
 );
 
 
@@ -88,6 +92,7 @@ export function LoginPage() {
   const [success, setSuccess] = useState('');
   const [loading, setLoading] = useState(false);
   const [isCreatingAccount, setIsCreatingAccount] = useState(false);
+  const [showForgotPassword, setShowForgotPassword] = useState(false);
   const { signIn, signUp, signInWithGoogle, verifyOtp, user: authUser, loading: authLoading } = useAuth();
   const [verificationToken, setVerificationToken] = useState('');
   const [showOtpInput, setShowOtpInput] = useState(false);
@@ -111,11 +116,6 @@ export function LoginPage() {
   const inappropriateUsernamePattern = /\b(?:admin|root|support|staff|moderator|god|sex|fuck|shit|bitch|cunt|pussy|dick|asshole)\b/i;
   const sanitizeUsername = (value: string) => value.trim().toLowerCase().replace(/^@+/, '');
   const isValidUsername = (value: string) => usernameValidationPattern.test(value) && !inappropriateUsernamePattern.test(value);
-  const isValidDisplayName = (value: string) => {
-    const trimmed = value.trim();
-    return trimmed.length >= 3 && trimmed.length <= 50 && !inappropriateUsernamePattern.test(trimmed);
-  };
-
   const sessionOptions = ['May/Jun', 'Jan', 'Oct/Nov', 'Feb/Mar'];
   const availableLevels = getAvailableLevels();
   const availableBoards = modalLevel ? getAvailableBoardsForLevel(modalLevel) : [];
@@ -168,6 +168,11 @@ export function LoginPage() {
 
       const profile = await fetchProfile(authUser.id);
       checkedAuthUserId.current = authUser.id;
+
+      if (profile?.username && (profile.name?.trim().length ?? 0) <= 3) {
+        navigate('/dashboard/profile', { replace: true });
+        return;
+      }
 
       if (profile?.username && profile?.profile_complete) {
         navigate('/dashboard', { replace: true });
@@ -227,7 +232,7 @@ export function LoginPage() {
           setSuccess('Account created successfully!');
           // useEffect will redirect to onboarding
         } else {
-          setSuccess('We sent a verification code to your email. Please check your inbox and enter the code below.');
+          setSuccess('');
           setShowOtpInput(true);
         }
       } else {
@@ -248,13 +253,12 @@ export function LoginPage() {
     setLoading(false);
   };
 
-  const handleVerifyToken = async (e: FormEvent) => {
-    e.preventDefault();
+  const handleVerifyToken = async (token: string) => {
     setLoading(true);
     setError('');
 
     try {
-      const { error } = await verifyOtp(email.trim().toLowerCase(), verificationToken);
+      const { error } = await verifyOtp(email.trim().toLowerCase(), token);
 
       if (error) {
         setError(error || 'Invalid verification code. Please check your email and try again.');
@@ -292,7 +296,7 @@ export function LoginPage() {
     }
 
     if (!isValidDisplayName(nameValue)) {
-      setAuthDisplayNameError('Display name must be at least 3 characters and cannot contain inappropriate words.');
+      setAuthDisplayNameError('Display name must be more than 3 characters and cannot contain inappropriate words.');
       return;
     }
 
@@ -431,25 +435,38 @@ export function LoginPage() {
   }
 
   const renderAuthForm = () => (
-    <Card variant="elevated" padding="lg" className="w-full max-w-lg mx-auto">
-      <CardHeader className="text-center mb-8">
-        <p className="text-sm font-semibold uppercase tracking-wider text-primary-600 dark:text-primary-400">
-          Learnmates account
+    <Card
+      variant="elevated"
+      padding="lg"
+      className="mx-auto w-full max-w-lg overflow-hidden rounded-3xl border border-white/80 bg-white/95 p-6 shadow-2xl shadow-slate-900/10 ring-1 ring-slate-900/5 backdrop-blur-xl dark:border-slate-700 dark:bg-slate-900/95 dark:shadow-black/30 dark:ring-white/5 sm:p-8"
+    >
+      <CardHeader className="mb-7 text-center">
+        <p className="text-xs font-bold uppercase tracking-[0.18em] text-blue-700 dark:text-blue-300">
+          {showForgotPassword ? 'Password recovery' : showOtpInput ? 'Verify your email' : 'Learnmates account'}
         </p>
-        <CardTitle className="text-3xl sm:text-4xl">
-          {isCreatingAccount ? 'Create your account' : 'Welcome back'}
+        <CardTitle className="mt-2 text-3xl font-extrabold tracking-tight sm:text-4xl">
+          {showForgotPassword
+            ? 'Reset your password'
+            : showOtpInput
+              ? 'Check your email'
+              : isCreatingAccount
+                ? 'Create your account'
+                : 'Welcome back'}
         </CardTitle>
-        <CardDescription className="mt-3 text-sm max-w-xl mx-auto">
-          {isCreatingAccount
-            ? 'Start learning with a Learnmates account. Use your email to create a new account and access resources instantly.'
-            : 'Sign in to access your personalized dashboard, saved subjects, and topicals generator.'}
+        <CardDescription className="mx-auto mt-3 max-w-sm text-sm leading-relaxed">
+          {showForgotPassword
+            ? "Enter your email and we'll send you a secure link to reset your password."
+            : showOtpInput
+              ? <>Enter the 8-digit code sent to <span className="font-medium text-slate-700 dark:text-slate-200">{email.trim()}</span>.</>
+              : isCreatingAccount
+                ? 'Create an account to save your progress and make your study space your own.'
+                : 'Sign in to pick up where you left off with your subjects, saved questions, and study progress.'}
         </CardDescription>
       </CardHeader>
 
       <CardContent>
         {showOtpInput ? (
           <VerificationForm
-            email={email}
             verificationToken={verificationToken}
             setVerificationToken={setVerificationToken}
             error={error}
@@ -467,12 +484,12 @@ export function LoginPage() {
               setError('');
               const { error } = await supabase.auth.resend({
                 type: 'signup',
-                email: email,
+                email: email.trim().toLowerCase(),
               });
               if (error) {
                 setError(error.message || 'Failed to resend code. Please try again.');
               } else {
-                setSuccess('New verification code sent! Please check your email.');
+                setSuccess('A fresh code has been sent.');
               }
               setLoading(false);
             }}
@@ -487,10 +504,13 @@ export function LoginPage() {
             success={success}
             loading={loading}
             isCreatingAccount={isCreatingAccount}
+            showForgotPassword={showForgotPassword}
+            setShowForgotPassword={setShowForgotPassword}
             handleSubmit={handleSubmit}
             signInWithGoogle={signInWithGoogle}
             onToggleAuth={() => {
               setIsCreatingAccount(!isCreatingAccount);
+              setShowForgotPassword(false);
               setError('');
               setSuccess('');
               setShowOtpInput(false);
@@ -503,17 +523,17 @@ export function LoginPage() {
   );
 
   const steps = [
-    { id: 'username', label: 'Username', icon: <User className="w-6 h-6" /> },
-    { id: 'preferences', label: 'Preferences', icon: <Settings className="w-6 h-6" /> },
-    { id: 'terms', label: 'Terms', icon: <FileText className="w-6 h-6" /> },
-    { id: 'complete', label: 'Complete', icon: <Check className="w-6 h-6" /> },
+    { id: 'username', label: 'Username', icon: <User className="h-4 w-4" /> },
+    { id: 'preferences', label: 'Preferences', icon: <Settings className="h-4 w-4" /> },
+    { id: 'terms', label: 'Terms', icon: <FileText className="h-4 w-4" /> },
+    { id: 'complete', label: 'Complete', icon: <Check className="h-4 w-4" /> },
   ];
 
   const currentStepIndex = steps.findIndex(s => s.id === setupStep);
   const completedSteps = new Set<string>();
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950">
+    <div className="relative isolate min-h-[75vh] bg-slate-50 dark:bg-slate-950">
       <AnimatePresence mode="wait">
         {!showOnboarding ? (
           <motion.div
@@ -521,7 +541,7 @@ export function LoginPage() {
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -20 }}
-            className="min-h-screen flex items-center justify-center px-4 py-10"
+            className="relative z-10 flex min-h-[75vh] items-center justify-center px-4 py-12 sm:px-6"
           >
             {renderAuthForm()}
           </motion.div>
@@ -531,88 +551,72 @@ export function LoginPage() {
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -20 }}
-            className="min-h-screen flex flex-col"
+            className="flex min-h-[75vh] flex-col"
           >
-            {/* Progress Header */}
-            <header className="px-4 py-6 max-w-4xl mx-auto w-full">
-              <div className="flex items-center justify-between mb-6">
-                <div className="flex items-center gap-3">
-                  <span className="text-3xl text-primary-600 dark:text-primary-400">{steps[currentStepIndex]?.icon}</span>
+            <header className="w-full border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+              <div className="mx-auto max-w-4xl px-4 py-6 sm:px-6">
+                <div className="mb-6 flex items-center justify-between gap-4">
                   <div>
-                    <h1 className="text-2xl font-bold text-neutral-900 dark:text-neutral-50">
-                      {steps[currentStepIndex]?.label || 'Welcome'}
-                    </h1>
-                    <p className="text-sm text-neutral-500 dark:text-neutral-400">
-                      Step {currentStepIndex + 1} of {steps.length}
+                    <p className="text-xs font-bold uppercase tracking-[0.16em] text-blue-700 dark:text-blue-300">
+                      Learnmates account
                     </p>
+                    <h1 className="mt-1 text-xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-2xl">
+                      Set up your profile
+                    </h1>
                   </div>
+                  <span className="shrink-0 rounded-full bg-blue-50 px-3 py-1 text-sm font-semibold text-blue-700 dark:bg-blue-950/60 dark:text-blue-300">
+                    Step {currentStepIndex + 1} of {steps.length}
+                  </span>
                 </div>
-              </div>
-
-              {/* Step Indicator Line */}
-              <div className="flex items-center justify-between">
-                {steps.map((step, index) => (
-                  <motion.div
-                    key={step.id}
-                    initial={{ opacity: 0, y: 20 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ delay: index * 0.1 }}
-                    className="flex flex-col items-center flex-1 relative"
-                  >
-                    {/* Connecting line */}
-                    {index < steps.length - 1 && (
-                      <motion.div
-                        className="absolute top-[20px] left-1/2 w-full h-0.5 -translate-y-1/2"
-                        initial={{ scaleX: 0 }}
-                        animate={{ scaleX: index < currentStepIndex ? 1 : 0 }}
-                        transition={{ duration: 0.3, delay: 0.2 }}
-                        style={{ transformOrigin: 'left center' }}
+                <nav aria-label="Onboarding progress">
+                  <ol className="flex items-start">
+                    {steps.map((step, index) => (
+                      <motion.li
+                        key={step.id}
+                        aria-current={index === currentStepIndex ? 'step' : undefined}
+                        initial={{ opacity: 0, y: 8 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ delay: index * 0.06 }}
+                        className="relative flex flex-1 flex-col items-center"
                       >
-                        <div
-                          className="w-full h-full bg-neutral-200 dark:bg-neutral-700 rounded-full"
-                          style={{
-                            background: index < currentStepIndex
-                              ? '#2563eb'
-                              : 'transparent'
-                          }}
-                        />
-                      </motion.div>
-                    )}
-
-                    <div className="relative flex items-center justify-center w-full">
-
-                      {/* Step circle/square */}
-                      <motion.div
-                        initial={{ scale: 0 }}
-                        animate={{ scale: 1 }}
-                        transition={{ type: 'spring', stiffness: 300, damping: 20, delay: index * 0.1 }}
-                        className={`relative w-10 h-10 rounded-full flex items-center justify-center z-10 transition-all ${index < currentStepIndex
-                          ? 'bg-primary-600 text-white'
-                          : index === currentStepIndex
-                            ? 'bg-white dark:bg-neutral-800 border-3 border-blue-500 text-blue-500'
-                            : 'bg-neutral-200 dark:bg-neutral-700 text-neutral-400 dark:text-neutral-500'
-                          }`}
-                      >
-                        {index < currentStepIndex ? (
-                          <CheckCircle className="w-5 h-5" />
-                        ) : (
-                          <span className="flex items-center justify-center">{step.icon}</span>
+                        {index < steps.length - 1 && (
+                          <span
+                            aria-hidden="true"
+                            className={`absolute left-1/2 top-4 h-0.5 w-full sm:top-5 ${
+                              index < currentStepIndex
+                                ? 'bg-blue-600'
+                                : 'bg-slate-200 dark:bg-slate-700'
+                            }`}
+                          />
                         )}
-                      </motion.div>
-                    </div>
-                    <span className={`text-xs font-medium mt-2 transition-colors ${index <= currentStepIndex
-                      ? 'text-neutral-900 dark:text-neutral-50'
-                      : 'text-neutral-400 dark:text-neutral-500'
-                      }`}>
-                      {step.label}
-                    </span>
-                  </motion.div>
-                ))}
+                        <span
+                          className={`relative z-10 grid h-8 w-8 place-items-center rounded-full transition-colors sm:h-10 sm:w-10 ${
+                            index < currentStepIndex
+                              ? 'bg-blue-700 text-white'
+                              : index === currentStepIndex
+                                ? 'border-2 border-blue-600 bg-white text-blue-700 shadow-sm dark:bg-slate-900 dark:text-blue-300'
+                                : 'bg-slate-100 text-slate-400 dark:bg-slate-800 dark:text-slate-500'
+                          }`}
+                        >
+                          {index < currentStepIndex ? <Check className="h-4 w-4" /> : step.icon}
+                        </span>
+                        <span
+                          className={`mt-2 text-center text-[10px] font-medium sm:text-xs ${
+                            index <= currentStepIndex
+                              ? 'text-slate-800 dark:text-slate-200'
+                              : 'text-slate-400 dark:text-slate-500'
+                          }`}
+                        >
+                          {step.label}
+                        </span>
+                      </motion.li>
+                    ))}
+                  </ol>
+                </nav>
               </div>
             </header>
 
-            {/* Onboarding Content */}
-            <main className="flex-1 max-w-4xl mx-auto w-full px-4 py-6">
+            <main className="mx-auto flex w-full max-w-4xl flex-1 items-start px-4 py-8 sm:px-6 sm:py-10">
               <AnimatePresence mode="wait">
                 <motion.div
                   key={setupStep}
@@ -620,7 +624,7 @@ export function LoginPage() {
                   animate={{ opacity: 1, x: 0 }}
                   exit={{ opacity: 0, x: -30 }}
                   transition={{ duration: 0.3 }}
-                  className="w-full"
+                  className="w-full rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-8"
                 >
                   {setupStep === 'username' && (
                     <UsernameStep
@@ -701,13 +705,13 @@ function UsernameStep({
   loading: boolean;
 }) {
   return (
-    <form onSubmit={handleSubmit} className="space-y-6 max-w-md mx-auto">
-      <div className="text-center mb-8">
-        <h2 className="text-3xl font-bold text-neutral-900 dark:text-neutral-50 mb-2">
-          Create your identity
+    <form onSubmit={handleSubmit} className="mx-auto max-w-md space-y-5">
+      <div className="mb-7 text-center">
+        <h2 className="mb-2 text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+          Choose your username
         </h2>
-        <p className="text-neutral-600 dark:text-neutral-400">
-          Choose a unique username and display name. Your username can&apos;t be changed later.
+        <p className="text-sm leading-relaxed text-slate-600 dark:text-slate-400">
+          Add a username and display name. You can change your username once every two weeks.
         </p>
       </div>
 
@@ -729,7 +733,14 @@ function UsernameStep({
         required
         error={authDisplayNameError}
       />
-      <Button type="submit" fullWidth size="lg" className="mt-2" loading={loading}>
+      <Button
+        type="submit"
+        fullWidth
+        size="lg"
+        className="mt-2 bg-blue-700 text-white shadow-sm hover:bg-blue-800 dark:bg-blue-600 dark:hover:bg-blue-500"
+        loading={loading}
+        rightIcon={<ArrowRight className="h-4 w-4" />}
+      >
         Continue
       </Button>
     </form>
@@ -750,39 +761,47 @@ function TermsStep({
   loading: boolean;
 }) {
   return (
-    <div className="space-y-6 max-w-md mx-auto">
-      <div className="text-center mb-4">
-        <h2 className="text-3xl font-bold text-neutral-900 dark:text-neutral-50 mb-2">
-          Privacy & Terms
+    <div className="mx-auto max-w-md space-y-6">
+      <div className="mb-5 text-center">
+        <h2 className="mb-2 text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+          Review the terms
         </h2>
-        <p className="text-neutral-600 dark:text-neutral-400">
-          Please review and accept to continue
+        <p className="text-sm text-slate-600 dark:text-slate-400">
+          Accept to finish setting up your account.
         </p>
       </div>
 
-      <label className="flex items-start gap-3 cursor-pointer p-4 rounded-xl border border-neutral-200 dark:border-neutral-700 hover:border-primary-300 dark:hover:border-primary-700 transition-colors">
+      <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 transition-colors hover:border-blue-300 dark:border-slate-700 dark:bg-slate-800/60 dark:hover:border-blue-700">
         <input
           type="checkbox"
           checked={acceptedTerms}
           onChange={(e) => setAcceptedTerms(e.target.checked)}
-          className="mt-1 w-5 h-5 text-primary-600 border-neutral-300 rounded focus:ring-primary-500"
+          className="mt-1 h-5 w-5 shrink-0 rounded border-slate-300 accent-blue-600 focus:ring-blue-500"
         />
         <div className="flex-1 text-left">
-          <p className="font-medium text-neutral-900 dark:text-neutral-50">
-            I agree to the <a href="/terms" target="_blank" rel="noopener noreferrer" className="text-primary-600 hover:underline underline">Terms of Service</a> and <a href="/privacy" target="_blank" rel="noopener noreferrer" className="text-primary-600 hover:underline underline">Privacy Policy</a>
+          <p className="font-medium text-slate-900 dark:text-slate-100">
+            I agree to the <a href="/terms" target="_blank" rel="noopener noreferrer" className="font-semibold text-blue-700 underline decoration-blue-300 underline-offset-2 hover:text-blue-800 dark:text-blue-300 dark:decoration-blue-700 dark:hover:text-blue-200">Terms of Service</a> and <a href="/privacy" target="_blank" rel="noopener noreferrer" className="font-semibold text-blue-700 underline decoration-blue-300 underline-offset-2 hover:text-blue-800 dark:text-blue-300 dark:decoration-blue-700 dark:hover:text-blue-200">Privacy Policy</a>
           </p>
-          <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1">
+          <p className="mt-2 text-sm leading-relaxed text-slate-500 dark:text-slate-400">
             I understand how Learnmates works, my responsibilities as a user, and what data is collected and how it&apos;s used to improve my learning experience.
           </p>
         </div>
       </label>
 
-      <div className="flex gap-3 pt-4">
-        <Button variant="secondary" fullWidth size="lg" onClick={onBack} leftIcon={<ArrowLeft className="w-5 h-5" />}>
+      <div className="flex gap-3 pt-2">
+        <Button variant="secondary" fullWidth size="lg" onClick={onBack} leftIcon={<ArrowLeft className="h-4 w-4" />}>
           Back
         </Button>
-        <Button variant="primary" fullWidth size="lg" onClick={onContinue} disabled={!acceptedTerms} loading={loading}>
-          Finish
+        <Button
+          variant="primary"
+          fullWidth
+          size="lg"
+          onClick={onContinue}
+          disabled={!acceptedTerms}
+          loading={loading}
+          className="bg-blue-700 text-white hover:bg-blue-800 dark:bg-blue-600 dark:hover:bg-blue-500"
+        >
+          Finish setup
         </Button>
       </div>
     </div>
@@ -853,7 +872,7 @@ function PreferencesStep({
   return (
     <div className="max-w-4xl mx-auto">
       {/* Tab Navigation */}
-      <div className="flex gap-2 mb-6 bg-neutral-100 dark:bg-neutral-800 rounded-xl p-1">
+      <div className="mb-5 flex gap-1 overflow-x-auto rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-slate-700 dark:bg-slate-800">
         {[
           { id: 'level', label: 'Level', disabled: false },
           { id: 'boards', label: 'Boards', disabled: !modalLevel },
@@ -864,11 +883,12 @@ function PreferencesStep({
             key={tab.id}
             onClick={() => !tab.disabled && setActiveTab(tab.id as typeof activeTab)}
             disabled={tab.disabled}
-            className={`flex-1 py-2 px-4 rounded-lg text-sm font-medium transition-all ${activeTab === tab.id
-              ? 'bg-white dark:bg-neutral-700 shadow-sm text-neutral-900 dark:text-neutral-50'
+            aria-pressed={activeTab === tab.id}
+            className={`flex-1 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-semibold transition-colors ${activeTab === tab.id
+              ? 'bg-white text-blue-700 shadow-sm dark:bg-slate-700 dark:text-blue-300'
               : tab.disabled
-                ? 'text-neutral-400 dark:text-neutral-500 cursor-not-allowed'
-                : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-500'
+                ? 'cursor-not-allowed text-slate-400 dark:text-slate-600'
+                : 'text-slate-600 hover:bg-white/70 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-700/70 dark:hover:text-white'
               }`}
           >
             {tab.label}
@@ -877,7 +897,7 @@ function PreferencesStep({
       </div>
 
       {/* Content */}
-      <div className="bg-white dark:bg-neutral-800 rounded-2xl border border-neutral-200 dark:border-neutral-700 p-6">
+      <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-700 dark:bg-slate-950/60 sm:p-6">
         {activeTab === 'level' && (
           <LevelSelection availableLevels={availableLevels} onSelect={handleLevelSelect} modalLevel={modalLevel} />
         )}
@@ -910,27 +930,42 @@ function PreferencesStep({
       </div>
 
       {/* Bottom Navigation */}
-      <div className="flex gap-3 mt-6">
-        <Button variant="secondary" fullWidth size="lg" onClick={onBack} leftIcon={<ArrowLeft className="w-5 h-5" />}>
+      <div className="mt-5 flex gap-3">
+        <Button variant="secondary" fullWidth size="lg" onClick={onBack} leftIcon={<ArrowLeft className="h-4 w-4" />}>
           Back
         </Button>
         {activeTab === 'session' ? (
-          <Button variant="primary" fullWidth size="lg" onClick={onContinue} disabled={!canContinue || loading} loading={loading}>
+          <Button
+            variant="primary"
+            fullWidth
+            size="lg"
+            onClick={onContinue}
+            disabled={!canContinue || loading}
+            loading={loading}
+            className="bg-blue-700 text-white hover:bg-blue-800 dark:bg-blue-600 dark:hover:bg-blue-500"
+          >
             Complete Setup
           </Button>
         ) : (
-          <Button variant="primary" fullWidth size="lg" onClick={() => {
-            const tabs = ['level', 'boards', 'subjects', 'session'];
-            const currentIndex = tabs.indexOf(activeTab);
-            if (currentIndex < tabs.length - 1) {
-              const nextTab = tabs[currentIndex + 1];
-              setActiveTab(nextTab as typeof activeTab);
+          <Button
+            variant="primary"
+            fullWidth
+            size="lg"
+            onClick={() => {
+              const tabs = ['level', 'boards', 'subjects', 'session'];
+              const currentIndex = tabs.indexOf(activeTab);
+              if (currentIndex < tabs.length - 1) {
+                const nextTab = tabs[currentIndex + 1];
+                setActiveTab(nextTab as typeof activeTab);
+              }
+            }}
+            disabled={
+              (activeTab === 'level' && !modalLevel) ||
+              (activeTab === 'boards' && selectedBoards.length === 0) ||
+              (activeTab === 'subjects' && selectedSubjects.length === 0)
             }
-          }} disabled={
-            (activeTab === 'level' && !modalLevel) ||
-            (activeTab === 'boards' && selectedBoards.length === 0) ||
-            (activeTab === 'subjects' && selectedSubjects.length === 0)
-          }>
+            className="bg-blue-700 text-white hover:bg-blue-800 dark:bg-blue-600 dark:hover:bg-blue-500"
+          >
             Continue
           </Button>
         )}
@@ -953,9 +988,10 @@ function BoardSelection({ availableBoards, selectedBoards, onToggle, modalLevel 
             <button
               key={board.id}
               onClick={() => onToggle(board.id)}
-              className={`w-full p-4 rounded-xl border-2 text-left transition-all flex items-center justify-between ${isSelected
-                ? `border-${BOARD_COLORS[board.id] || 'blue'}-500 bg-${BOARD_COLORS[board.id] || 'blue'}-50 dark:bg-${BOARD_COLORS[board.id] || 'blue'}-900/20`
-                : 'border-neutral-200 dark:border-neutral-700 hover:border-primary-300 dark:hover:border-primary-700'
+              aria-pressed={isSelected}
+              className={`flex w-full items-center justify-between rounded-xl border-2 p-4 text-left transition-colors ${isSelected
+                ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/40'
+                : 'border-slate-200 hover:border-blue-300 dark:border-slate-700 dark:hover:border-blue-700'
                 }`}
             >
               <div className="flex items-center gap-3">
@@ -991,17 +1027,18 @@ function LevelSelection({ availableLevels, onSelect, modalLevel }: { availableLe
           <button
             key={level}
             onClick={() => onSelect(level)}
-            className={`p-4 rounded-xl border-2 text-left transition-all ${modalLevel === level
-              ? 'border-primary-500 bg-primary-50 dark:bg-primary-900/20'
-              : 'border-neutral-200 dark:border-neutral-700 hover:border-primary-300 dark:hover:border-primary-700'
+            aria-pressed={modalLevel === level}
+          className={`rounded-xl border-2 p-4 text-left transition-colors ${modalLevel === level
+            ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/40'
+            : 'border-slate-200 hover:border-blue-300 dark:border-slate-700 dark:hover:border-blue-700'
               }`}
           >
-            <div className="flex items-center gap-3">
-              <div className={`w-5 h-5 rounded-xl flex items-center justify-center ${LEVEL_COLORS[level] || 'bg-blue-500'}`}>
-
+          <div className="flex items-center gap-3">
+            <span className={`grid h-5 w-5 shrink-0 place-items-center rounded-full border ${modalLevel === level ? 'border-blue-600 bg-blue-600 text-white' : 'border-slate-300 dark:border-slate-600'}`}>
+              {modalLevel === level && <Check className="h-3 w-3" />}
+            </span>
+            <span className="font-medium text-slate-900 dark:text-slate-100">{level}</span>
               </div>
-              <span className="font-medium text-neutral-900 dark:text-neutral-50">{level}</span>
-            </div>
           </button>
         ))}
       </div>
@@ -1034,12 +1071,10 @@ function SubjectSelection({ availableSubjects, selectedSubjects, onToggle }: { a
           if (!boardSubjects || boardSubjects.length === 0) return null;
 
           const boardName = board.charAt(0).toUpperCase() + board.slice(1);
-          const boardColor = BOARD_COLORS[board] || 'bg-blue-500';
-
           return (
             <div key={board} className="space-y-3">
-              <h4 className="flex items-center gap-2 text-sm font-semibold text-neutral-700 dark:text-neutral-300">
-                <span className={`w-2 h-2 rounded-full ${boardColor.replace('bg-', '')}-500`} />
+              <h4 className="flex items-center gap-2 text-sm font-semibold text-slate-700 dark:text-slate-300">
+                <span className="h-2 w-2 rounded-full bg-blue-600" />
                 {boardName} Board
               </h4>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1052,20 +1087,19 @@ function SubjectSelection({ availableSubjects, selectedSubjects, onToggle }: { a
                     <button
                       key={`${item.board}-${item.subject}`}
                       onClick={() => onToggle(item.subject, item.board)}
-                      className={`p-4 rounded-xl border-2 transition-all flex flex-col items-start gap-1 h-full min-h-[80px] ${isSelected
-                        ? 'border-primary-500 bg-primary-50 dark:bg-primary-900/20'
-                        : 'border-neutral-200 dark:border-neutral-700 hover:border-primary-300 dark:hover:border-primary-700'
+                      aria-pressed={isSelected}
+                      className={`flex h-full min-h-[68px] items-center gap-3 rounded-xl border-2 px-3 py-3 text-left transition-colors ${isSelected
+                        ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/40'
+                        : 'border-slate-200 hover:border-blue-300 dark:border-slate-700 dark:hover:border-blue-700'
                         }`}
                     >
-                      <div className="flex items-center w-full">
-                        <div className={`w-12 h-12 rounded-xl flex items-center justify-center ${iconBgColor} flex-shrink-0 w-14yas h-14 dark:text-white text-neutral-900`}>
-                          {IconComponent}
-                        </div>
-                        <div className=" min-w-0 ml-7 ">
-                          <div className="font-medium text-neutral-900 dark:text-neutral-50 truncate">{item.subject}</div>
-                        </div>
-                        {isSelected && <CheckCircle className="w-5 h-5 text-primary-500 ml-auto" />}
-                      </div>
+                      <span className={`grid h-10 w-10 shrink-0 place-items-center rounded-lg ${iconBgColor} text-slate-700 dark:text-slate-100`}>
+                        {IconComponent}
+                      </span>
+                      <span className="min-w-0 flex-1 truncate font-medium text-slate-900 dark:text-slate-100">
+                        {item.subject}
+                      </span>
+                      {isSelected && <CheckCircle className="ml-auto h-5 w-5 shrink-0 text-blue-600 dark:text-blue-400" />}
                     </button>
                   );
                 })}
@@ -1094,17 +1128,18 @@ function SessionSelection({ sessionOptions, selectedBoards, selectedSession, onS
   return (
     <div className="space-y-4">
       <div className="text-center mb-4">
-        <h3 className="text-xl font-semibold text-neutral-900 dark:text-neutral-50 mb-1">Choose your exam session</h3>
-        <p className="text-neutral-600 dark:text-neutral-400">When are you taking your exams?</p>
+        <h3 className="mb-1 text-xl font-semibold text-slate-900 dark:text-slate-100">Choose your exam session</h3>
+        <p className="text-slate-600 dark:text-slate-400">When are you taking your exams?</p>
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         {filteredSessions.map((session) => (
           <button
             key={session}
             onClick={() => onSelect(session)}
-            className={`p-4 rounded-xl border-2 text-center transition-all font-medium ${selectedSession === session
-              ? 'border-primary-500 bg-primary-50 dark:bg-primary-900/20 text-primary-700 dark:text-primary-300'
-              : 'border-neutral-200 dark:border-neutral-700 hover:border-primary-300 dark:hover:border-primary-700 text-neutral-900 dark:text-neutral-50'
+            aria-pressed={selectedSession === session}
+            className={`rounded-xl border-2 p-4 text-center font-medium transition-colors ${selectedSession === session
+              ? 'border-blue-600 bg-blue-50 text-blue-800 dark:bg-blue-950/40 dark:text-blue-200'
+              : 'border-slate-200 text-slate-900 hover:border-blue-300 dark:border-slate-700 dark:text-slate-100 dark:hover:border-blue-700'
               }`}
           >
             {session}
@@ -1121,16 +1156,21 @@ function CompleteStep({ onFinish }: { onFinish: () => void }) {
       initial={{ scale: 0.9, opacity: 0 }}
       animate={{ scale: 1, opacity: 1 }}
       transition={{ type: 'spring', stiffness: 200, damping: 15 }}
-      className="max-w-md mx-auto text-center py-12"
+      className="mx-auto max-w-md py-8 text-center sm:py-12"
     >
-      <div className="w-24 h-24 bg-primary-600 rounded-full flex items-center justify-center mx-auto mb-6 animate-pulse">
-        <CheckCircle className="w-12 h-12 text-white" />
+      <div className="mx-auto mb-5 grid h-16 w-16 place-items-center rounded-2xl bg-blue-700 text-white dark:bg-blue-600">
+        <CheckCircle className="h-8 w-8" />
       </div>
-      <h2 className="text-3xl font-bold text-neutral-900 dark:text-neutral-50 mb-2">All set!</h2>
-      <p className="text-neutral-600 dark:text-neutral-400 mb-6">
-        Welcome to Learnmates!
+      <h2 className="mb-2 text-2xl font-bold tracking-tight text-slate-900 dark:text-white">All set!</h2>
+      <p className="mb-6 text-slate-600 dark:text-slate-400">
+        Your account is ready.
       </p>
-      <Button variant="primary" size="lg" onClick={onFinish} className="mt-4 w-full max-w-xs">
+      <Button
+        variant="primary"
+        size="lg"
+        onClick={onFinish}
+        className="mt-2 w-full max-w-xs bg-blue-700 text-white hover:bg-blue-800 dark:bg-blue-600 dark:hover:bg-blue-500"
+      >
         Finish
       </Button>
     </motion.div>
@@ -1140,19 +1180,17 @@ function CompleteStep({ onFinish }: { onFinish: () => void }) {
 // Auth Forms
 
 interface VerificationFormProps {
-  email: string;
   verificationToken: string;
   setVerificationToken: (value: string) => void;
   error: string;
   success: string;
   loading: boolean;
-  handleVerifyToken: (e: FormEvent) => void;
+  handleVerifyToken: (token: string) => Promise<void>;
   onBack: () => void;
   onResend: () => void;
 }
 
 function VerificationForm({
-  email,
   verificationToken,
   setVerificationToken,
   error,
@@ -1162,72 +1200,123 @@ function VerificationForm({
   onBack,
   onResend,
 }: VerificationFormProps) {
+  const [digits, setDigits] = useState(() =>
+    Array.from({ length: 8 }, (_, index) => verificationToken[index] ?? '')
+  );
+  const inputRefs = useRef<Array<HTMLInputElement | null>>([]);
+
+  const commitDigits = (nextDigits: string[]) => {
+    const code = nextDigits.join('');
+    setDigits(nextDigits);
+    setVerificationToken(code);
+
+    if (nextDigits.every((digit) => digit.length === 1)) {
+      inputRefs.current[7]?.blur();
+      void handleVerifyToken(code);
+    }
+  };
+
+  const fillFrom = (index: number, value: string) => {
+    const enteredDigits = value.replace(/\D/g, '').slice(0, 8 - index).split('');
+    if (!enteredDigits.length) {
+      const nextDigits = [...digits];
+      nextDigits[index] = '';
+      setDigits(nextDigits);
+      setVerificationToken(nextDigits.join(''));
+      return;
+    }
+
+    const nextDigits = [...digits];
+    enteredDigits.forEach((digit, offset) => {
+      nextDigits[index + offset] = digit;
+    });
+
+    const nextIndex = index + enteredDigits.length;
+    if (nextIndex < 8 && !nextDigits[nextIndex]) {
+      inputRefs.current[nextIndex]?.focus();
+    }
+    commitDigits(nextDigits);
+  };
+
   return (
-    <form onSubmit={handleVerifyToken}>
-      <div className="text-center mb-8">
-        <p className="text-sm font-semibold uppercase tracking-wider text-primary-600 dark:text-primary-400">
-          Verify your email
-        </p>
-        <h1 className="mt-4 text-3xl sm:text-4xl font-extrabold text-neutral-900 dark:text-neutral-50">
-          Enter verification code
-        </h1>
-        <p className="mt-3 text-sm text-neutral-600 dark:text-neutral-300 max-w-xl mx-auto">
-          We sent an 8-digit verification code to{' '}
-          <span className="font-medium">{email}</span>
-          . Please enter it below to complete your registration.
-        </p>
-        <p className="mt-2 text-xs text-neutral-500 dark:text-neutral-400">
-          Check your spam folder if you don&apos;t see the email.
-        </p>
-      </div>
-
-      <div className="space-y-6">
-        <div>
-          <label className="block text-sm font-medium text-neutral-700 dark:text-neutral-300 mb-2">
-            Verification Code
-          </label>
-          <input
-            type="text"
-            placeholder="Enter 8-Digit code"
-            value={verificationToken}
-            onChange={(e) => {
-              const value = e.target.value.replace(/[^a-zA-Z0-9]/g, '');
-              setVerificationToken(value.toUpperCase());
-            }}
-            maxLength={8}
-            className="w-full rounded-xl border border-neutral-300 bg-white px-4 py-3 text-neutral-900 shadow-sm outline-none transition focus:border-primary-500 focus:ring-2 focus:ring-primary-500/20 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-100 dark:focus:border-primary-400 dark:focus:ring-primary-400/30 text-center text-2xl tracking-widest font-mono uppercase"
-            required
-            autoFocus
-          />
-          <p className="mt-2 text-xs text-neutral-500 dark:text-neutral-400 text-center">
-            {verificationToken.length}/8 Digits
-          </p>
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!loading && verificationToken.length === 8) {
+          void handleVerifyToken(verificationToken);
+        }
+      }}
+      className="space-y-5"
+    >
+      <fieldset disabled={loading} className="min-w-0">
+        <legend className="mb-3 text-sm font-medium text-slate-700 dark:text-slate-300">
+          Verification code
+        </legend>
+        <div className="grid grid-cols-8 gap-1 sm:gap-2" role="group" aria-label="8-digit verification code">
+          {digits.map((digit, index) => (
+            <input
+              key={index}
+              ref={(element) => {
+                inputRefs.current[index] = element;
+              }}
+              type="text"
+              inputMode="numeric"
+              autoComplete={index === 0 ? 'one-time-code' : 'off'}
+              aria-label={`Digit ${index + 1} of 8`}
+              value={digit}
+              maxLength={8}
+              autoFocus={index === 0}
+              onFocus={(event) => event.currentTarget.select()}
+              onChange={(event) => fillFrom(index, event.currentTarget.value)}
+              onPaste={(event) => {
+                event.preventDefault();
+                fillFrom(index, event.clipboardData.getData('text'));
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'ArrowLeft' && index > 0) {
+                  event.preventDefault();
+                  inputRefs.current[index - 1]?.focus();
+                } else if (event.key === 'ArrowRight' && index < 7) {
+                  event.preventDefault();
+                  inputRefs.current[index + 1]?.focus();
+                } else if (event.key === 'Backspace' && !digit && index > 0) {
+                  event.preventDefault();
+                  inputRefs.current[index - 1]?.focus();
+                }
+              }}
+              className="h-12 w-full min-w-0 rounded-xl border border-slate-300 bg-white px-0 text-center text-lg font-bold tabular-nums text-slate-900 shadow-sm outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-500/15 disabled:opacity-70 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus:border-blue-400"
+              required
+            />
+          ))}
         </div>
+      </fieldset>
 
-        {error && (
-          <div className="rounded-xl border border-danger-300 dark:border-danger-700 px-4 py-3 text-sm bg-danger-50 dark:bg-danger-900/20">
-            <p className="text-danger-600 dark:text-danger-300">{error}</p>
-          </div>
-        )}
+      {loading && (
+        <p role="status" className="flex items-center justify-center gap-2 text-sm text-slate-500 dark:text-slate-400">
+          <Loader2 className="h-4 w-4 animate-spin" />
+          Working…
+        </p>
+      )}
+      {error && (
+        <div role="alert" className="rounded-xl border border-danger-300 bg-danger-50 px-4 py-3 text-sm dark:border-danger-700 dark:bg-danger-900/20">
+          <p className="text-danger-600 dark:text-danger-300">{error}</p>
+        </div>
+      )}
 
-        {success && (
-          <div className="rounded-xl border border-success-300 dark:border-success-700 px-4 py-3 text-sm bg-success-50 dark:bg-success-900/20">
-            <p className="text-success-700 dark:text-success-300">{success}</p>
-          </div>
-        )}
+      {success && (
+        <div role="status" className="rounded-xl border border-success-300 bg-success-50 px-4 py-3 text-sm dark:border-success-700 dark:bg-success-900/20">
+          <p className="text-success-700 dark:text-success-300">{success}</p>
+        </div>
+      )}
 
-        <Button type="submit" fullWidth size="lg" loading={loading} disabled={verificationToken.length < 8}>
-          Verify Code
+      <div className="flex items-center justify-between border-t border-slate-200 pt-3 dark:border-slate-700">
+        <Button type="button" variant="ghost" size="sm" onClick={onBack}>
+          <ArrowLeft className="h-4 w-4" />
+          Back
         </Button>
-
-        <div className="flex flex-col gap-3">
-          <Button type="button" variant="ghost" fullWidth size="sm" onClick={onBack}>
-            ← Back to sign in
-          </Button>
-          <Button type="button" variant="ghost" fullWidth size="sm" onClick={onResend} loading={loading}>
-            Resend verification code
-          </Button>
-        </div>
+        <Button type="button" variant="ghost" size="sm" onClick={onResend} loading={loading}>
+          Resend code
+        </Button>
       </div>
     </form>
   );
@@ -1242,6 +1331,8 @@ interface LoginFormProps {
   success: string;
   loading: boolean;
   isCreatingAccount: boolean;
+  showForgotPassword: boolean;
+  setShowForgotPassword: (value: boolean) => void;
   handleSubmit: (e: FormEvent) => void;
   signInWithGoogle: () => void;
   onToggleAuth: () => void;
@@ -1256,16 +1347,18 @@ function LoginForm({
   success,
   loading,
   isCreatingAccount,
+  showForgotPassword,
+  setShowForgotPassword,
   handleSubmit,
   signInWithGoogle,
   onToggleAuth,
 }: LoginFormProps) {
   const { resetPassword } = useAuth();
-  const [showForgotPassword, setShowForgotPassword] = useState(false);
   const [forgotEmail, setForgotEmail] = useState('');
   const [forgotError, setForgotError] = useState('');
   const [forgotSuccess, setForgotSuccess] = useState('');
   const [forgotLoading, setForgotLoading] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
 
   const handleForgotPassword = async (e: FormEvent) => {
     e.preventDefault();
@@ -1292,61 +1385,55 @@ function LoginForm({
 
   if (showForgotPassword) {
     return (
-      <div className="space-y-6">
-        <div className="text-center mb-8">
-          <p className="text-sm font-semibold uppercase tracking-wider text-primary-600 dark:text-primary-400">
-            Reset password
-          </p>
-          <h1 className="mt-4 text-3xl sm:text-4xl font-extrabold text-neutral-900 dark:text-neutral-50">
-            Forgot your password?
-          </h1>
-          <p className="mt-3 text-sm text-neutral-600 dark:text-neutral-300 max-w-xl mx-auto">
-            Enter your email and we&apos;ll send you a link to reset your password.
-          </p>
-        </div>
-
-        <form onSubmit={handleForgotPassword} className="space-y-6">
+      <div>
+        <form onSubmit={handleForgotPassword} className="space-y-5">
           <Input
             label="Email address"
             type="email"
             value={forgotEmail}
             onChange={(e) => setForgotEmail(e.target.value)}
+            leftIcon={<Mail className="h-4 w-4 text-slate-400" />}
+            autoComplete="email"
             required
             autoFocus
           />
 
           {forgotError && (
-            <div className="rounded-xl border border-danger-300 dark:border-danger-700 px-4 py-3 text-sm bg-danger-50 dark:bg-danger-900/20">
+            <div role="alert" className="rounded-xl border border-danger-300 bg-danger-50 px-4 py-3 text-sm dark:border-danger-700 dark:bg-danger-900/20">
               <p className="text-danger-600 dark:text-danger-300">{forgotError}</p>
             </div>
           )}
 
           {forgotSuccess && (
-            <div className="rounded-xl border border-success-300 dark:border-success-700 px-4 py-3 text-sm bg-success-50 dark:bg-success-900/20">
+            <div role="status" className="rounded-xl border border-success-300 bg-success-50 px-4 py-3 text-sm dark:border-success-700 dark:bg-success-900/20">
               <p className="text-success-700 dark:text-success-300">{forgotSuccess}</p>
             </div>
           )}
 
-          <Button type="submit" fullWidth size="lg" loading={forgotLoading}>
+          <Button
+            type="submit"
+            fullWidth
+            size="lg"
+            loading={forgotLoading}
+            rightIcon={<ArrowRight className="h-4 w-4" />}
+            className="bg-blue-700 text-white shadow-md shadow-blue-900/15 hover:bg-blue-800 dark:bg-blue-600 dark:hover:bg-blue-500"
+          >
             Send reset link
           </Button>
 
-          <div className="flex flex-col gap-3">
-            <Button
-              type="button"
-              variant="ghost"
-              fullWidth
-              size="sm"
-              onClick={() => {
-                setShowForgotPassword(false);
-                setForgotError('');
-                setForgotSuccess('');
-                setForgotEmail('');
-              }}
-            >
-              ← Back to sign in
-            </Button>
-          </div>
+          <button
+            type="button"
+            className="flex w-full items-center justify-center gap-2 rounded-lg py-2 text-sm font-semibold text-slate-600 transition hover:text-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:text-slate-300 dark:hover:text-blue-300"
+            onClick={() => {
+              setShowForgotPassword(false);
+              setForgotError('');
+              setForgotSuccess('');
+              setForgotEmail('');
+            }}
+          >
+            <ArrowLeft className="h-4 w-4" />
+            Back to sign in
+          </button>
         </form>
       </div>
     );
@@ -1354,19 +1441,34 @@ function LoginForm({
 
   return (
     <form onSubmit={handleSubmit}>
-      <div className="space-y-6">
+      <div className="space-y-5">
         <Input
           label="Email address"
           type="email"
           value={email}
           onChange={(e) => setEmail(e.target.value)}
+          leftIcon={<Mail className="h-4 w-4 text-slate-400" />}
+          autoComplete="email"
           required
         />
         <Input
           label="Password"
-          type="password"
+          type={showPassword ? 'text' : 'password'}
           value={password}
           onChange={(e) => setPassword(e.target.value)}
+          leftIcon={<LockKeyhole className="h-4 w-4 text-slate-400" />}
+          rightAction={
+            <button
+              type="button"
+              onClick={() => setShowPassword((visible) => !visible)}
+              aria-label={showPassword ? 'Hide password' : 'Show password'}
+              aria-pressed={showPassword}
+              className="rounded-md p-1 text-slate-400 transition hover:text-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:text-slate-500 dark:hover:text-blue-300"
+            >
+              {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+            </button>
+          }
+          autoComplete={isCreatingAccount ? 'new-password' : 'current-password'}
           required
         />
 
@@ -1382,45 +1484,64 @@ function LoginForm({
           </div>
         )}
 
-        <Button type="submit" fullWidth size="lg" loading={loading}>
+        <Button
+          type="submit"
+          fullWidth
+          size="lg"
+          loading={loading}
+          rightIcon={<ArrowRight className="h-4 w-4" />}
+          className="bg-blue-700 text-white shadow-md shadow-blue-900/15 hover:bg-blue-800 dark:bg-blue-600 dark:hover:bg-blue-500"
+        >
           {isCreatingAccount ? 'Create account' : 'Sign in'}
         </Button>
       </div>
 
-      <div className="mt-5 space-y-3">
+      <div className="my-6 flex items-center gap-3" aria-hidden="true">
+        <span className="h-px flex-1 bg-slate-200 dark:bg-slate-700" />
+        <span className="text-xs font-medium text-slate-400">or continue with</span>
+        <span className="h-px flex-1 bg-slate-200 dark:bg-slate-700" />
+      </div>
+
+      <div>
         <Button
           type="button"
           variant="secondary"
           fullWidth
           size="lg"
           onClick={signInWithGoogle}
+          leftIcon={<GoogleIcon />}
+          className="border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
         >
-          Sign in with Google
+          {isCreatingAccount ? 'Continue with Google' : 'Sign in with Google'}
         </Button>
       </div>
 
-      <div className="mt-6 flex flex-col items-center justify-between gap-3 sm:flex-row">
-        <p className="text-sm text-neutral-600 dark:text-neutral-400">
-          {isCreatingAccount ? 'Already have an account?' : "Don't have an account?"}
-        </p>
-        <Button type="button" variant="outline" size="sm" onClick={onToggleAuth}>
-          {isCreatingAccount ? 'Back to sign in' : 'Create account'}
-        </Button>
-      </div>
-
-      {!isCreatingAccount && (
-        <div className="mt-4 text-center">
-          <Button
+      <div className="mt-6 flex flex-col items-center justify-between gap-3 border-t border-slate-200 pt-5 dark:border-slate-700 sm:flex-row">
+        <p className="text-sm text-slate-600 dark:text-slate-400">
+          {isCreatingAccount ? 'Already have an account?' : 'New to Learnmates?'}
+          <button
             type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => setShowForgotPassword(true)}
-            className="text-sm"
+            onClick={onToggleAuth}
+            className="ml-1 font-semibold text-blue-700 hover:text-blue-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:text-blue-300 dark:hover:text-blue-200"
+          >
+            {isCreatingAccount ? 'Sign in' : 'Create account'}
+          </button>
+        </p>
+        {!isCreatingAccount && (
+          <button
+            type="button"
+            onClick={() => {
+              setForgotEmail(email);
+              setForgotError('');
+              setForgotSuccess('');
+              setShowForgotPassword(true);
+            }}
+            className="rounded-md px-2 py-1 text-sm font-semibold text-blue-700 transition hover:bg-blue-50 hover:text-blue-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:text-blue-300 dark:hover:bg-blue-950/50 dark:hover:text-blue-200"
           >
             Forgot password?
-          </Button>
-        </div>
-      )}
+          </button>
+        )}
+      </div>
     </form>
   );
 }

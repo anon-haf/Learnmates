@@ -8,6 +8,7 @@ type DropdownValue = string | number;
 interface DropdownOption {
   value: DropdownValue;
   label: string;
+  dotClassName?: string;
 }
 
 interface DropdownProps {
@@ -131,6 +132,9 @@ const Dropdown: React.FC<DropdownProps> = ({
                   className="flex cursor-pointer items-center gap-2 px-3 py-2 rounded-md text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700"
                 >
                   <TopicalCheckbox checked={isSelected} onChange={() => pick(option.value)} />
+                  {option.dotClassName && (
+                    <span className={`w-2 h-2 rounded-full shrink-0 ${option.dotClassName}`} aria-hidden="true" />
+                  )}
                   <span>{option.label}</span>
                 </label>
               );
@@ -144,7 +148,12 @@ const Dropdown: React.FC<DropdownProps> = ({
                   isSelected ? 'font-medium text-blue-600 dark:text-blue-400' : ''
                 }`}
               >
-                <span>{option.label}</span>
+                <span className="flex items-center gap-2">
+                  {option.dotClassName && (
+                    <span className={`w-2 h-2 rounded-full shrink-0 ${option.dotClassName}`} aria-hidden="true" />
+                  )}
+                  <span>{option.label}</span>
+                </span>
                 {isSelected && <Check className="w-4 h-4 shrink-0" />}
               </button>
             );

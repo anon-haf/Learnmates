@@ -2,6 +2,7 @@ import React from 'react';
 import Dropdown from './Dropdown';
 import { getSubjectQualificationCode } from '../../data/examTimings';
 import { formatLevelLabel } from '../../utils/topicalHelpers';
+import { toDisplaySubject } from '../../utils/unifiedMathSubject';
 
 interface LevelBoardSubjectPickerProps {
   levels: string[];
@@ -31,9 +32,16 @@ const LevelBoardSubjectPicker: React.FC<LevelBoardSubjectPickerProps> = ({
   const hasLevel = !!selectedLevel;
   const hasBoard = !!selectedBoard;
   const subjectLabel = (subject: string) => {
+    // Grouped subjects (Edexcel IAL Mathematics) show only the unified label,
+    // without the branch-specific qualification code.
+    const display = toDisplaySubject(selectedLevel, selectedBoard, subject);
+    if (display !== subject) return display;
     const code = getSubjectQualificationCode(selectedLevel, selectedBoard, subject);
     return code ? `${subject} · ${code}` : subject;
   };
+  const selectedSubjectDisplay = selectedSubject
+    ? toDisplaySubject(selectedLevel, selectedBoard, selectedSubject)
+    : '';
 
   return (
     <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -66,7 +74,7 @@ const LevelBoardSubjectPicker: React.FC<LevelBoardSubjectPickerProps> = ({
           fullWidth
           buttonLabel={selectedSubject ? subjectLabel(selectedSubject) : 'Select Subject'}
           options={subjectsForLevelBoard(selectedLevel, selectedBoard).map(s => ({ value: s, label: subjectLabel(s) }))}
-          selectedValue={selectedSubject}
+          selectedValue={selectedSubjectDisplay}
           onSelect={onSubjectChange}
           disabled={!hasLevel || !hasBoard}
         />

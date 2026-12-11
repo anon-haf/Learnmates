@@ -1,7 +1,6 @@
 import React from 'react';
 import { motion } from 'framer-motion';
-import { Link } from 'react-router-dom';
-import { Button } from '@/components/ui';
+import LegalNav from '@/components/LegalNav';
 
 const PrivacyPolicy: React.FC = () => {
   const sections = [
@@ -297,6 +296,9 @@ You have the right to request what personal information we have collected, reque
         </div>
       </motion.div>
 
+      {/* Legal Pages Nav */}
+      <LegalNav />
+
       {/* Main Content */}
       <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
         <motion.div
@@ -358,34 +360,6 @@ You have the right to request what personal information we have collected, reque
           ))}
         </motion.div>
       </div>
-
-      {/* CTA Section */}
-      <motion.div
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 0.5 }}
-        className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-16"
-      >
-        <div className="relative overflow-hidden bg-gradient-to-br from-blue-600 to-blue-700 dark:from-blue-800 dark:to-blue-900 rounded-2xl shadow-2xl p-8 sm:p-12 text-center">
-          <div className="absolute top-0 right-0 w-96 h-96 bg-blue-400 rounded-full opacity-10 blur-3xl -translate-y-1/2 -translate-x-1/2"></div>
-          <div className="relative">
-            <h2 className="text-3xl font-bold text-white mb-4">
-              Questions About Your Privacy?
-            </h2>
-            <p className="text-blue-100 mb-8 max-w-xl mx-auto text-lg">
-              We're committed to protecting your data and answering any questions you may have.
-            </p>
-            <div className="flex flex-col sm:flex-row gap-4 justify-center">
-              <Button variant="secondary" asChild>
-                <a href="mailto:learnmates.share@gmail.com">Email Us</a>
-              </Button>
-              <Button asChild>
-                <Link to="/contact">Contact Form</Link>
-              </Button>
-            </div>
-          </div>
-        </div>
-      </motion.div>
     </div>
   );
 };

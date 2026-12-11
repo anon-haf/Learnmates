@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState, ReactNode } fro
 import { Session, User } from '@supabase/supabase-js';
 import { getAuthRedirectUrl, supabase } from '../lib/supabaseClient';
 import { updateStreak } from '../utils/streakUtils';
+import { reconcileQuestionProgressForUser } from '../utils/questionProgress';
 
 interface AuthContextType {
   user: User | null;
@@ -23,6 +24,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(true);
   const streakUpdatedUserIds = useRef(new Set<string>());
+  const progressSyncedUserIds = useRef(new Set<string>());
 
   useEffect(() => {
     let subscription: { unsubscribe: () => void } | null = null;
@@ -33,6 +35,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       void updateStreak().catch((error) => {
         streakUpdatedUserIds.current.delete(userId);
         console.error('Failed to update user streak:', error);
+      });
+    };
+
+    const syncQuestionProgressForUser = (userId: string) => {
+      if (progressSyncedUserIds.current.has(userId)) return;
+      progressSyncedUserIds.current.add(userId);
+      void reconcileQuestionProgressForUser(userId).catch((error) => {
+        progressSyncedUserIds.current.delete(userId);
+        console.error('Failed to sync question progress:', error);
       });
     };
 
@@ -97,6 +108,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setLoading(false);
       if (session?.user) {
         updateStreakForUser(session.user.id);
+        syncQuestionProgressForUser(session.user.id);
       }
     };
 
@@ -113,6 +125,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setLoading(false);
         if (session?.user) {
           updateStreakForUser(session.user.id);
+          syncQuestionProgressForUser(session.user.id);
         }
       }
     );

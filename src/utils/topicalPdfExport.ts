@@ -5,7 +5,12 @@ import { fetchR2AsBlobUrl, resolveFromR2, getAssetAuthHeaders } from '../utils/r
 import { commitDownloadAward, logDownload, formatPaperOrTopicalUrl } from './awardDownloadXP';
 import { topicalConfigs } from '../pages/topicalpagesdata';
 import { embedVisiblePage } from './pdfContentCrop';
-import { PERIODIC_TABLE_URL, isCambridgeAlevelPhysics, getAlevelPhysicsDataSheetUrls, shouldAppendPeriodicTable, addReferencePagesAsA4, insertReferencePagesAsA4 } from './referenceSheets';
+import {
+  prependCambridgeChemSectionBToPdfBytes,
+  shouldPrependCambridgeChemSectionB,
+} from './cambridgeChemSectionB';
+import { PERIODIC_TABLE_URL, isCambridgeAlevelPhysics, getAlevelPhysicsDataSheetUrls, shouldAppendPeriodicTable, addReferencePagesAsA4, insertReferencePagesAsA4, getExportMathFormulaSheetUrl } from './referenceSheets';
+import { formatDifficultyLabel } from './topicalHelpers';
 
 export type ExportType = 'questions' | 'markschemes';
 
@@ -18,6 +23,7 @@ export interface ExportFilters {
   limit?: string;
   months?: string[];
   variants?: number[];
+  difficulties?: number[];
 }
 
 export interface ExportProgress {
@@ -284,6 +290,55 @@ const formatTopicHeaderText = (topicMatches: string[] = []): string => {
   return topicCodes.join(', ');
 };
 
+const buildRoundedRectPath = (rectWidth: number, rectHeight: number, radius: number): string => {
+  const r = Math.min(radius, rectWidth / 2, rectHeight / 2);
+  return `M ${r} 0 ` +
+    `L ${rectWidth - r} 0 ` +
+    `A ${r} ${r} 0 0 1 ${rectWidth} ${r} ` +
+    `L ${rectWidth} ${rectHeight - r} ` +
+    `A ${r} ${r} 0 0 1 ${rectWidth - r} ${rectHeight} ` +
+    `L ${r} ${rectHeight} ` +
+    `A ${r} ${r} 0 0 1 0 ${rectHeight - r} ` +
+    `L 0 ${r} ` +
+    `A ${r} ${r} 0 0 1 ${r} 0 Z`;
+};
+
+// Flat rounded card with optional fill + border (no gradients).
+const drawRoundedRect = (
+  page: PDFPage,
+  x: number,
+  y: number,
+  rectWidth: number,
+  rectHeight: number,
+  radius: number,
+  options: { fill?: ReturnType<typeof rgb>; border?: ReturnType<typeof rgb>; borderWidth?: number } = {}
+) => {
+  page.drawSvgPath(buildRoundedRectPath(rectWidth, rectHeight, radius), {
+    x,
+    y: y + rectHeight,
+    color: options.fill,
+    borderColor: options.border,
+    borderWidth: options.borderWidth ?? 0,
+  });
+};
+
+const wrapTextToWidth = (text: string, font: PDFFont, size: number, maxWidth: number): string[] => {
+  const words = text.split(/\s+/).filter(Boolean);
+  const lines: string[] = [];
+  let current = '';
+  for (const word of words) {
+    const candidate = current ? `${current} ${word}` : word;
+    if (current && font.widthOfTextAtSize(candidate, size) > maxWidth) {
+      lines.push(current);
+      current = word;
+    } else {
+      current = candidate;
+    }
+  }
+  if (current) lines.push(current);
+  return lines.length ? lines : [''];
+};
+
 export const createCoverPage = async (
   pdf: PDFDocument,
   type: ExportType,
@@ -294,14 +349,60 @@ export const createCoverPage = async (
   filters?: ExportFilters,
   questionCount = 0
 ) => {
-  const width = 612; // Standard letter width
-  const height = 792; // Standard letter height
-  let page = pdf.addPage([width, height]);
-  const coverPages: PDFPage[] = [page];
+  const width = 595.28; // A4 — matches the worksheet + paper page size
+  const height = 841.89;
+  const MARGIN = 46;
+  const CONTENT_WIDTH = width - MARGIN * 2;
+  const CONTENT_BOTTOM = 62;
 
-  page.drawRectangle({ x: 0, y: 0, width, height, color: rgb(0.98, 0.98, 0.98) });
+  // Brand palette — flat solids, no gradients.
+  const INK = rgb(0.09, 0.11, 0.15);
+  const MUTED = rgb(0.42, 0.46, 0.52);
+  const FAINT = rgb(0.6, 0.64, 0.7);
+  const NAVY = rgb(0.055, 0.094, 0.141);
+  const NAVY_SOFT = rgb(0.72, 0.76, 0.83);
+  const ACCENT = rgb(0.145, 0.388, 0.921);
+  const ACCENT_SOFT = rgb(0.945, 0.965, 0.995);
+  const BORDER = rgb(0.855, 0.885, 0.92);
+  const WHITE = rgb(1, 1, 1);
 
-  // Load and embed logo
+  const coverPages: PDFPage[] = [];
+
+  const addPage = (): PDFPage => {
+    const p = pdf.addPage([width, height]);
+    p.drawRectangle({ x: 0, y: 0, width, height, color: WHITE });
+    coverPages.push(p);
+    return p;
+  };
+
+  // Continuation pages repeat a slim navy header so multi-page covers stay coherent.
+  const addContinuationPage = (): PDFPage => {
+    const p = addPage();
+    const band = 54;
+    p.drawRectangle({ x: 0, y: height - band, width, height: band, color: NAVY });
+    p.drawRectangle({ x: 0, y: height - band, width, height: 3, color: ACCENT });
+    p.drawText('Learnmates', { x: MARGIN, y: height - band / 2 - 5, size: 13, font: boldFont, color: WHITE });
+    const label = 'Content Covered (continued)';
+    const labelW = regularFont.widthOfTextAtSize(label, 9);
+    p.drawText(label, { x: width - MARGIN - labelW, y: height - band / 2 - 4, size: 9, font: regularFont, color: NAVY_SOFT });
+    return p;
+  };
+
+  const drawSectionTitle = (p: PDFPage, text: string, yy: number) => {
+    drawRoundedRect(p, MARGIN, yy - 1.5, 3.5, 14, 1.75, { fill: ACCENT });
+    p.drawText(text, { x: MARGIN + 13, y: yy, size: 12.5, font: boldFont, color: INK });
+  };
+
+  let page = addPage();
+
+  // ── Header band ──────────────────────────────────────────────
+  const bandH = 96;
+  page.drawRectangle({ x: 0, y: height - bandH, width, height: bandH, color: NAVY });
+  page.drawRectangle({ x: 0, y: height - bandH, width, height: 3, color: ACCENT });
+
+  const boxSize = 46;
+  const boxX = MARGIN;
+  const boxY = height - bandH / 2 - boxSize / 2;
   try {
     const logoUrl = '/logos/logo1.png';
     const logoAbsoluteUrl = new URL(logoUrl, window.location.origin).href;
@@ -319,108 +420,71 @@ export const createCoverPage = async (
       }
 
       if (logoImage) {
-        const imageDims = logoImage.scale(1);
-        const maxLogoWidth = 150;
-        const maxLogoHeight = 100;
-        const scale = Math.min(maxLogoWidth / imageDims.width, maxLogoHeight / imageDims.height, 1);
-
-        const scaledWidth = imageDims.width * scale;
-        const scaledHeight = imageDims.height * scale;
-        const logoX = (width - scaledWidth) / 2;
-        const logoY = height - 150;
-
-        page.drawImage(logoImage, { x: logoX, y: logoY, width: scaledWidth, height: scaledHeight });
-
-        const textLogo = 'Learnmates';
-        const textLogoSize = 20;
-        const textLogoWidth = boldFont.widthOfTextAtSize(textLogo, textLogoSize);
-        page.drawText(textLogo, {
-          x: (width - textLogoWidth) / 2,
-          y: logoY - 30,
-          size: textLogoSize,
-          font: boldFont,
-          color: rgb(0.2, 0.2, 0.2),
-        });
+        drawRoundedRect(page, boxX, boxY, boxSize, boxSize, 12, { fill: WHITE });
+        const pad = 8;
+        page.drawImage(logoImage, { x: boxX + pad, y: boxY + pad, width: boxSize - pad * 2, height: boxSize - pad * 2 });
       }
     }
   } catch (error) {
     console.warn('Failed to load logo:', error);
   }
 
-  // Title
-  const titleText = 'Content Covered';
-  const titleSize = 28;
-  const titleWidth = boldFont.widthOfTextAtSize(titleText, titleSize);
-  page.drawText(titleText, {
-    x: (width - titleWidth) / 2,
-    y: height - 250,
-    size: titleSize,
-    font: boldFont,
-    color: rgb(0, 0.4, 0.8),
-  });
+  page.drawText('Learnmates', { x: boxX + boxSize + 14, y: height - bandH / 2 - 6, size: 19, font: boldFont, color: WHITE });
 
-  // Subject info
-  const subjectText = `${levelBoardSubject.level} - ${levelBoardSubject.board} - ${levelBoardSubject.subject}`;
-  const subjectSize = 14;
-  const subjectWidth = regularFont.widthOfTextAtSize(subjectText, subjectSize);
-  page.drawText(subjectText, {
-    x: (width - subjectWidth) / 2,
-    y: height - 280,
-    size: subjectSize,
-    font: regularFont,
-    color: rgb(0.3, 0.3, 0.3),
-  });
+  const headerTag = 'TOPICAL EXPORT';
+  const headerTagW = boldFont.widthOfTextAtSize(headerTag, 9);
+  page.drawText(headerTag, { x: width - MARGIN - headerTagW, y: height - bandH / 2 - 3, size: 9, font: boldFont, color: NAVY_SOFT });
 
-  // Content type
-  const contentTypeText = type === 'questions' ? 'Question Papers' : 'Mark Schemes';
-  const contentTypeSize = 12;
-  const contentTypeWidth = regularFont.widthOfTextAtSize(contentTypeText, contentTypeSize);
-  page.drawText(contentTypeText, {
-    x: (width - contentTypeWidth) / 2,
-    y: height - 310,
-    size: contentTypeSize,
-    font: regularFont,
-    color: rgb(0.5, 0.5, 0.5),
-  });
+  // ── Title ────────────────────────────────────────────────────
+  let y = height - bandH - 46;
+  page.drawText('Content Covered', { x: MARGIN, y, size: 26, font: boldFont, color: INK });
+  drawRoundedRect(page, MARGIN, y - 16, 46, 3.5, 1.75, { fill: ACCENT });
+  y -= 34;
+  page.drawText(
+    sanitizeForPdf(`${levelBoardSubject.level} \u00B7 ${levelBoardSubject.board} \u00B7 ${levelBoardSubject.subject}`),
+    { x: MARGIN, y, size: 12, font: regularFont, color: MUTED }
+  );
+  y -= 30;
 
+  // ── Resolve topics ───────────────────────────────────────────
   const { topicsStructure, totalTopicCount } = buildTopicsStructure(selectedTopics, levelBoardSubject);
   const sortedUnits = Object.keys(topicsStructure).sort();
 
-  console.log('[CoverPage] selectedTopics:', selectedTopics);
-  console.log('[CoverPage] topicsStructure:', topicsStructure);
-  console.log('[CoverPage] totalTopicCount:', totalTopicCount);
-  console.log('[CoverPage] sortedUnits:', sortedUnits);
-
-  const leftMargin = 42;
-  const contentTop = height - 360;
-  const columnGap = 16;
-  const contentWidth = width - leftMargin * 2 - columnGap;
-  const topicColumnWidth = contentWidth * 0.7;
-  const filterColumnX = leftMargin + topicColumnWidth + columnGap;
-  const filterColumnWidth = contentWidth - topicColumnWidth;
-  const topicColumnX = leftMargin;
-  let topicY = contentTop;
-
-  const questionCountText = `Questions included: ${questionCount}`;
-  const questionCountSize = 10;
-  page.drawText(questionCountText, {
-    x: (width - regularFont.widthOfTextAtSize(questionCountText, questionCountSize)) / 2,
-    y: height - 335,
-    size: questionCountSize,
-    font: regularFont,
-    color: rgb(0.35, 0.4, 0.45),
+  // ── Summary cards ────────────────────────────────────────────
+  const cardGap = 12;
+  const cardW = (CONTENT_WIDTH - cardGap * 2) / 3;
+  const cardH = 56;
+  const cardY = y - cardH;
+  const stats = [
+    { label: 'CONTENT', value: type === 'questions' ? 'Question Papers' : 'Mark Schemes' },
+    { label: 'QUESTIONS', value: String(questionCount) },
+    { label: 'TOPICS', value: String(totalTopicCount) },
+  ];
+  stats.forEach((s, i) => {
+    const cx = MARGIN + i * (cardW + cardGap);
+    drawRoundedRect(page, cx, cardY, cardW, cardH, 10, { fill: ACCENT_SOFT, border: BORDER, borderWidth: 0.8 });
+    page.drawText(s.label, { x: cx + 13, y: cardY + cardH - 20, size: 8, font: boldFont, color: ACCENT });
+    page.drawText(sanitizeForPdf(s.value), { x: cx + 13, y: cardY + 15, size: 15, font: boldFont, color: INK });
   });
 
-  // Draw the applied filters in the right column.
+  y = cardY - 32;
+
+  const ensureSpace = (needed: number) => {
+    if (y - needed < CONTENT_BOTTOM) {
+      page = addContinuationPage();
+      y = height - 92;
+    }
+  };
+
+  // ── Applied filters ──────────────────────────────────────────
   if (filters) {
-    const filterLines: string[] = [];
-    filterLines.push(`Papers: ${filters.papers?.length ? filters.papers.map(p => `P${p}`).join(', ') : 'All'}`);
+    const rows: { label: string; value: string }[] = [];
+    rows.push({ label: 'Papers', value: filters.papers?.length ? filters.papers.map(p => `P${p}`).join(', ') : 'All' });
     if (filters.years?.length) {
       const sortedYears = [...filters.years].sort((a, b) => a - b);
-      const yearRanges = [];
+      const yearRanges: string[] = [];
       let start = sortedYears[0];
       let end = sortedYears[0];
-      
       for (let i = 1; i < sortedYears.length; i++) {
         if (sortedYears[i] === end + 1) {
           end = sortedYears[i];
@@ -431,175 +495,113 @@ export const createCoverPage = async (
         }
       }
       yearRanges.push(start === end ? `${start}` : `${start}-${end}`);
-      filterLines.push(`Years: ${yearRanges.join(', ')}`);
+      rows.push({ label: 'Years', value: yearRanges.join(', ') });
     } else {
-      filterLines.push('Years: All');
+      rows.push({ label: 'Years', value: 'All' });
     }
-    filterLines.push(`Question type: ${filters.questionType === 'mcq' ? 'MCQ' : filters.questionType === 'theory' ? 'Theory' : 'All'}`);
-    filterLines.push(`Order: ${filters.order === 'oldest' ? 'Old -> New' : filters.order === 'random' ? 'Random' : 'New -> Old'}`);
-    filterLines.push(`Max questions: ${filters.limit || 'All'}`);
-    filterLines.push(`Strict: ${filters.strict ? 'On' : 'Off'}`);
-    if (filters.months) filterLines.push(`Months: ${filters.months.length ? filters.months.join(', ') : 'All'}`);
-    if (filters.variants) filterLines.push(`Variants: ${filters.variants.length ? filters.variants.join(', ') : 'All'}`);
-
-    const boxPadding = 10;
-    const filterFontSize = 8;
-    const lineHeight = 11;
-    const textWidth = filterColumnWidth - boxPadding * 2;
-    const wrappedFilterLines = filterLines.flatMap(line => {
-      const words = sanitizeForPdf(line).split(/\s+/);
-      const wrapped: string[] = [];
-      let currentLine = '';
-      for (const word of words) {
-        const candidate = currentLine ? `${currentLine} ${word}` : word;
-        if (currentLine && regularFont.widthOfTextAtSize(candidate, filterFontSize) > textWidth) {
-          wrapped.push(currentLine);
-          currentLine = word;
-        } else {
-          currentLine = candidate;
-        }
-      }
-      if (currentLine) wrapped.push(currentLine);
-      return wrapped;
-    });
-    const boxHeight = wrappedFilterLines.length * lineHeight + boxPadding * 2 + 22;
-    const boxY = contentTop - boxHeight + 8;
-
-    page.drawRectangle({
-      x: filterColumnX,
-      y: boxY,
-      width: filterColumnWidth,
-      height: boxHeight,
-      color: rgb(0.95, 0.95, 0.95),
-      borderColor: rgb(0.7, 0.7, 0.7),
-      borderWidth: 1,
-    });
-
-    page.drawText('Filters Applied', {
-      x: filterColumnX + boxPadding,
-      y: contentTop - 14,
-      size: 10,
-      font: boldFont,
-      color: rgb(0, 0, 0),
-    });
-
-    let filterY = contentTop - 31;
-    for (const line of wrappedFilterLines) {
-      page.drawText(line, {
-        x: filterColumnX + boxPadding,
-        y: filterY,
-        size: filterFontSize,
-        font: regularFont,
-        color: rgb(0.3, 0.3, 0.3),
+    rows.push({ label: 'Question type', value: filters.questionType === 'mcq' ? 'MCQ' : filters.questionType === 'theory' ? 'Theory' : 'All' });
+    rows.push({ label: 'Order', value: filters.order === 'oldest' ? 'Old -> New' : filters.order === 'random' ? 'Random' : 'New -> Old' });
+    rows.push({ label: 'Max questions', value: filters.limit || 'All' });
+    rows.push({ label: 'Strict match', value: filters.strict ? 'On' : 'Off' });
+    if (filters.months) rows.push({ label: 'Months', value: filters.months.length ? filters.months.join(', ') : 'All' });
+    if (filters.variants) rows.push({ label: 'Variants', value: filters.variants.length ? filters.variants.join(', ') : 'All' });
+    if (filters.difficulties) {
+      rows.push({
+        label: 'Difficulty',
+        value: filters.difficulties.length
+          ? filters.difficulties.map(d => formatDifficultyLabel(d)).join(', ')
+          : 'All',
       });
-      filterY -= lineHeight;
     }
+
+    const panelPadX = 16;
+    const panelPadY = 14;
+    const labelW = 96;
+    const colGap = 24;
+    const colW = (CONTENT_WIDTH - panelPadX * 2 - colGap) / 2;
+    const lineH = 12;
+    const rowGap = 7;
+    const perCol = Math.ceil(rows.length / 2);
+
+    const rowLineGroups = rows.map(r => wrapTextToWidth(sanitizeForPdf(r.value), regularFont, 9, colW - labelW));
+    const rowHeights = rowLineGroups.map(lines => lines.length * lineH + rowGap);
+    const colHeights = [0, 0];
+    rows.forEach((_, i) => { colHeights[i < perCol ? 0 : 1] += rowHeights[i]; });
+    const panelH = Math.max(colHeights[0], colHeights[1]) - rowGap + panelPadY * 2;
+
+    ensureSpace(24 + panelH + 30);
+    drawSectionTitle(page, 'Filters Applied', y);
+    y -= 22;
+
+    drawRoundedRect(page, MARGIN, y - panelH, CONTENT_WIDTH, panelH, 10, {
+      fill: rgb(0.985, 0.99, 0.995),
+      border: BORDER,
+      borderWidth: 0.8,
+    });
+
+    const colCursor = [y - panelPadY, y - panelPadY];
+    rows.forEach((r, i) => {
+      const col = i < perCol ? 0 : 1;
+      const rx = MARGIN + panelPadX + col * (colW + colGap);
+      const ry = colCursor[col];
+      page.drawText(sanitizeForPdf(r.label), { x: rx, y: ry - 1, size: 8.5, font: regularFont, color: FAINT });
+      rowLineGroups[i].forEach((ln, li) => {
+        page.drawText(ln, { x: rx + labelW, y: ry - 1 - li * lineH, size: 9, font: boldFont, color: INK });
+      });
+      colCursor[col] -= rowHeights[i];
+    });
+
+    y = y - panelH - 30;
   }
 
-  // Topics use the wider left column.
-  page.drawText('Topics Selected:', {
-    x: topicColumnX,
-    y: topicY,
-    size: 12,
-    font: boldFont,
-    color: rgb(0, 0, 0),
-  });
-  topicY -= 18;
+  // ── Topics selected ──────────────────────────────────────────
+  ensureSpace(34);
+  drawSectionTitle(page, 'Topics Selected', y);
+  y -= 24;
 
-  const unitSize = 10;
-  const mainTopicSize = 9;
-  const topicSize = 8;
-  const topicLineHeight = 11;
-
-  const checkNewPage = (threshold: number) => {
-    if (topicY < threshold) {
-      page = pdf.addPage([width, height]);
-      coverPages.push(page);
-      page.drawRectangle({ x: 0, y: 0, width, height, color: rgb(0.98, 0.98, 0.98) });
-      topicY = height - 80;
-      page.drawText('Topics Selected (continued):', {
-        x: topicColumnX,
-        y: topicY,
-        size: 12,
-        font: boldFont,
-        color: rgb(0, 0, 0),
-      });
-      topicY -= 25;
-    }
-  };
+  if (sortedUnits.length === 0) {
+    page.drawText('No topics selected.', { x: MARGIN, y, size: 9, font: regularFont, color: FAINT });
+    y -= 14;
+  }
 
   sortedUnits.forEach(unit => {
-    checkNewPage(120);
+    ensureSpace(38);
+    drawRoundedRect(page, MARGIN, y - 4, CONTENT_WIDTH, 19, 5, { fill: ACCENT_SOFT });
+    page.drawText(sanitizeForPdf(unit), { x: MARGIN + 10, y: y + 1, size: 10.5, font: boldFont, color: ACCENT });
+    y -= 25;
 
-    page.drawText(sanitizeForPdf(`${unit}`), { x: topicColumnX, y: topicY, size: unitSize, font: boldFont, color: rgb(0, 0.3, 0.6) });
-    topicY -= topicLineHeight;
+    Object.keys(topicsStructure[unit]).sort().forEach(mainTopic => {
+      ensureSpace(20);
+      page.drawText(sanitizeForPdf(mainTopic), { x: MARGIN + 10, y, size: 9.5, font: boldFont, color: INK });
+      y -= 14;
 
-    const mainTopicsForUnit = Object.keys(topicsStructure[unit]).sort();
-    mainTopicsForUnit.forEach(mainTopic => {
-      checkNewPage(100);
-
-      page.drawText(sanitizeForPdf(`${mainTopic}`), { x: topicColumnX + 12, y: topicY, size: mainTopicSize, font: boldFont, color: rgb(0, 0, 0) });
-      topicY -= topicLineHeight;
-
-      const subtopics = topicsStructure[unit][mainTopic].sort();
-      subtopics.forEach(subtopic => {
-        checkNewPage(100);
-        const displayText = `\u2022 ${subtopic}`;
-        const sanitizedDisplayText = sanitizeForPdf(displayText);
-        const availableWidth = topicColumnWidth - 36;
-        page.drawText(sanitizeForPdf(displayText), {
-          x: topicColumnX + 24,
-          y: topicY,
-          size: topicSize,
-          font: regularFont,
-          color: rgb(0.2, 0.2, 0.2),
-          maxWidth: availableWidth,
+      topicsStructure[unit][mainTopic].sort().forEach(subtopic => {
+        const lines = wrapTextToWidth(sanitizeForPdf(`\u2022 ${subtopic}`), regularFont, 8.5, CONTENT_WIDTH - 34);
+        ensureSpace(lines.length * 12 + 2);
+        lines.forEach((ln, li) => {
+          page.drawText(ln, { x: MARGIN + 22 + (li > 0 ? 9 : 0), y, size: 8.5, font: regularFont, color: MUTED });
+          y -= 12;
         });
-        
-        const textWidth = regularFont.widthOfTextAtSize(sanitizedDisplayText, topicSize);
-        const lines = Math.ceil(textWidth / availableWidth);
-        topicY -= topicLineHeight * Math.max(lines, 1);
       });
-
-      topicY -= 2;
+      y -= 4;
     });
-
-    topicY -= 5;
+    y -= 6;
   });
 
   coverPages.forEach((p, index) => {
     const isLastPage = index === coverPages.length - 1;
-    
+    p.drawLine({ start: { x: MARGIN, y: 52 }, end: { x: width - MARGIN, y: 52 }, thickness: 0.75, color: BORDER });
+    p.drawText('Created using Learnmates.org', { x: MARGIN, y: 38, size: 8.5, font: regularFont, color: FAINT });
     if (isLastPage) {
       const topicCountText = `Total Topics: ${totalTopicCount}`;
-      const topicCountSize = 9;
-      const topicCountWidth = regularFont.widthOfTextAtSize(topicCountText, topicCountSize);
-      p.drawText(topicCountText, {
-        x: (width - topicCountWidth) / 2,
-        y: 60,
-        size: topicCountSize,
-        font: regularFont,
-        color: rgb(0.5, 0.5, 0.5),
-      });
+      const topicCountWidth = regularFont.widthOfTextAtSize(topicCountText, 8.5);
+      p.drawText(topicCountText, { x: width - MARGIN - topicCountWidth, y: 38, size: 8.5, font: regularFont, color: FAINT });
     }
-
-    const footerText = 'Created using Learnmates.org';
-    const footerSize = 9;
-    const footerWidth = regularFont.widthOfTextAtSize(footerText, footerSize);
-    p.drawText(footerText, {
-      x: (width - footerWidth) / 2,
-      y: 30,
-      size: footerSize,
-      font: regularFont,
-      color: rgb(0.4, 0.4, 0.4),
-    });
-
-    p.drawLine({
-      start: { x: width / 2 - 100, y: 40 },
-      end: { x: width / 2 + 100, y: 40 },
-      thickness: 0.5,
-      color: rgb(0.7, 0.7, 0.7),
-    });
+    if (coverPages.length > 1) {
+      const pageText = `Page ${index + 1} of ${coverPages.length}`;
+      const pageTextW = regularFont.widthOfTextAtSize(pageText, 8.5);
+      p.drawText(pageText, { x: (width - pageTextW) / 2, y: 38, size: 8.5, font: regularFont, color: FAINT });
+    }
   });
 };
 
@@ -644,7 +646,7 @@ export const mergeTopicalPDFs = async (
   selectedTopics: Set<string>,
   levelBoardSubject: { level: string; board: string; subject: string },
   onProgress?: (progress: ExportProgress) => void,
-  options: { extraPage?: boolean; headerPage?: boolean; mergeHeader?: boolean; headerSize?: number; worksheet?: boolean; interleaveMs?: boolean; headerSeparatePage?: boolean } = {},
+  options: { extraPage?: boolean; headerPage?: boolean; mergeHeader?: boolean; headerSize?: number; worksheet?: boolean; interleaveMs?: boolean; headerSeparatePage?: boolean; includeCoverPage?: boolean } = {},
   filters?: ExportFilters
 ): Promise<Blob> => {
   const mergedPdf = await PDFDocument.create();
@@ -694,10 +696,35 @@ export const mergeTopicalPDFs = async (
     }
   };
 
-  try {
-    await createCoverPage(mergedPdf, type, selectedTopics, levelBoardSubject, boldFont, regularFont, filters, questions.length);
-  } catch (error) {
-    console.warn('Failed to create cover page:', error);
+  // IGCSE Math / Add Math question papers get the formula sheet inserted at the
+  // beginning (right after the cover page), each sheet page on its own full A4 page.
+  const insertMathFormulaSheets = async (insertIndex: number) => {
+    if (type !== 'questions') return;
+    const sheetPath = getExportMathFormulaSheetUrl(
+      levelBoardSubject.level,
+      levelBoardSubject.board,
+      levelBoardSubject.subject,
+    );
+    if (!sheetPath) return;
+    try {
+      const buffer = await fetchFileAsArrayBuffer(new URL(sheetPath, window.location.origin).href);
+      if (!buffer) {
+        console.warn('Math formula sheet PDF could not be fetched for export');
+        return;
+      }
+      const sourcePdf = await PDFDocument.load(buffer);
+      await insertReferencePagesAsA4(mergedPdf, sourcePdf, insertIndex);
+    } catch (error) {
+      console.warn('Failed to insert math formula sheet into export:', error);
+    }
+  };
+
+  if (options.includeCoverPage !== false) {
+    try {
+      await createCoverPage(mergedPdf, type, selectedTopics, levelBoardSubject, boldFont, regularFont, filters, questions.length);
+    } catch (error) {
+      console.warn('Failed to create cover page:', error);
+    }
   }
 
   // Number of cover pages produced — the data sheets go immediately after them.
@@ -708,6 +735,7 @@ export const mergeTopicalPDFs = async (
     question: Question;
     url: string;
     fileType: string;
+    isMarkScheme: boolean;
   }
 
   const fetchTasks: FetchTask[] = [];
@@ -715,7 +743,7 @@ export const mergeTopicalPDFs = async (
     const question = questions[i];
 
     if (type === 'markschemes' && question.mcqAnswer) {
-      fetchTasks.push({ questionIndex: i, question, url: '', fileType: 'mcqAnswer' });
+      fetchTasks.push({ questionIndex: i, question, url: '', fileType: 'mcqAnswer', isMarkScheme: true });
       continue;
     }
 
@@ -727,18 +755,30 @@ export const mergeTopicalPDFs = async (
         ? fileUrl
         : new URL(fileUrl, window.location.origin).href;
 
-      fetchTasks.push({ questionIndex: i, question, url: absoluteUrl, fileType: fileType || 'unknown' });
+      fetchTasks.push({
+        questionIndex: i,
+        question,
+        url: absoluteUrl,
+        fileType: fileType || 'unknown',
+        isMarkScheme: type === 'markschemes',
+      });
     }
 
     if (type === 'questions' && options.interleaveMs) {
       if (question.mcqAnswer) {
-        fetchTasks.push({ questionIndex: i, question, url: '', fileType: 'mcqAnswer' });
+        fetchTasks.push({ questionIndex: i, question, url: '', fileType: 'mcqAnswer', isMarkScheme: true });
       } else if (question.markScheme) {
         const msUrl = question.markScheme;
         const absoluteMsUrl = msUrl.startsWith('http') || msUrl.startsWith('blob:')
           ? msUrl
           : new URL(msUrl, window.location.origin).href;
-        fetchTasks.push({ questionIndex: i, question, url: absoluteMsUrl, fileType: question.markSchemeType || 'unknown' });
+        fetchTasks.push({
+          questionIndex: i,
+          question,
+          url: absoluteMsUrl,
+          fileType: question.markSchemeType || 'unknown',
+          isMarkScheme: true,
+        });
       }
     }
   }
@@ -760,9 +800,24 @@ export const mergeTopicalPDFs = async (
         return { task, arrayBuffer: new ArrayBuffer(0), contentType: 'mcq-answer', error: null };
       }
       try {
-        const arrayBuffer = await fetchFileAsArrayBuffer(task.url);
+        let arrayBuffer = await fetchFileAsArrayBuffer(task.url);
         if (!arrayBuffer) {
           return { task, arrayBuffer: null, contentType: '', error: 'Failed to fetch file' };
+        }
+
+        if (
+          !task.isMarkScheme &&
+          task.fileType === 'pdf' &&
+          shouldPrependCambridgeChemSectionB({
+            level: levelBoardSubject.level,
+            board: levelBoardSubject.board,
+            subject: levelBoardSubject.subject,
+            fileNameOrUrl: task.question.title || task.url,
+            fullPaperOnly: false,
+          })
+        ) {
+          const modified = await prependCambridgeChemSectionBToPdfBytes(arrayBuffer);
+          arrayBuffer = modified.buffer.slice(modified.byteOffset, modified.byteOffset + modified.byteLength) as ArrayBuffer;
         }
 
         let contentType = '';
@@ -792,9 +847,9 @@ export const mergeTopicalPDFs = async (
   // ---------------------------------------------------------------------------
 
   type RenderItem =
-    | { kind: 'pdfPage'; embedded: PDFEmbeddedPage; srcWidth: number; srcHeight: number; question: Question; questionNumber: number; isFirstPage: boolean }
-    | { kind: 'image'; image: any; srcWidth: number; srcHeight: number; question: Question; questionNumber: number }
-    | { kind: 'mcqAnswer'; question: Question; questionNumber: number };
+    | { kind: 'pdfPage'; embedded: PDFEmbeddedPage; srcWidth: number; srcHeight: number; question: Question; questionNumber: number; isFirstPage: boolean; isMarkScheme: boolean }
+    | { kind: 'image'; image: any; srcWidth: number; srcHeight: number; question: Question; questionNumber: number; isMarkScheme: boolean }
+    | { kind: 'mcqAnswer'; question: Question; questionNumber: number; isMarkScheme: boolean };
 
   const renderItems: RenderItem[] = [];
 
@@ -815,7 +870,16 @@ export const mergeTopicalPDFs = async (
 
         for (let i = 0; i < sourcePages.length; i++) {
           const { embedded, width: srcWidth, height: srcHeight } = await embedVisiblePage(mergedPdf, sourcePages[i]);
-          renderItems.push({ kind: 'pdfPage', embedded, srcWidth, srcHeight, question: task.question, questionNumber, isFirstPage: i === 0 });
+          renderItems.push({
+            kind: 'pdfPage',
+            embedded,
+            srcWidth,
+            srcHeight,
+            question: task.question,
+            questionNumber,
+            isFirstPage: i === 0,
+            isMarkScheme: task.isMarkScheme,
+          });
         }
       } else if (task.fileType === 'image') {
         let image;
@@ -827,9 +891,22 @@ export const mergeTopicalPDFs = async (
           try { image = await mergedPdf.embedPng(arrayBuffer); } catch { image = await mergedPdf.embedJpg(arrayBuffer); }
         }
         const imageDims = image.scale(1);
-        renderItems.push({ kind: 'image', image, srcWidth: imageDims.width, srcHeight: imageDims.height, question: task.question, questionNumber });
+        renderItems.push({
+          kind: 'image',
+          image,
+          srcWidth: imageDims.width,
+          srcHeight: imageDims.height,
+          question: task.question,
+          questionNumber,
+          isMarkScheme: task.isMarkScheme,
+        });
       } else if (task.fileType === 'mcqAnswer') {
-        renderItems.push({ kind: 'mcqAnswer', question: task.question, questionNumber });
+        renderItems.push({
+          kind: 'mcqAnswer',
+          question: task.question,
+          questionNumber,
+          isMarkScheme: task.isMarkScheme,
+        });
       }
     } catch (error) {
       console.error(`Error processing question ${questionNumber}:`, error);
@@ -851,14 +928,19 @@ export const mergeTopicalPDFs = async (
   const headerHeight = options.headerPage ? (options.headerSize || 25) : 0;
   const titleSize = 8 + (headerHeight * 0.15);
   const topicSize = 7 + (headerHeight * 0.1);
+  const headerReference = (item: RenderItem) =>
+    `${item.isMarkScheme ? 'Markscheme' : 'Question'} ${item.questionNumber}`;
+  const headerFill = (item: RenderItem) =>
+    item.isMarkScheme ? rgb(1.0, 0.93, 0.73) : rgb(0.92, 0.92, 0.94);
 
   if (!isWorksheet) {
-    let lastQuestionNumber = -1;
+    let lastHeaderKey = '';
     for (let i = 0; i < renderItems.length; i++) {
       const item = renderItems[i];
-      const needsHeader = options.headerPage && item.kind !== 'mcqAnswer' && item.questionNumber !== lastQuestionNumber;
-      if (item.questionNumber !== lastQuestionNumber) {
-        lastQuestionNumber = item.questionNumber;
+      const headerKey = `${item.questionNumber}-${item.isMarkScheme ? 'markscheme' : 'question'}`;
+      const needsHeader = options.headerPage && item.kind !== 'mcqAnswer' && headerKey !== lastHeaderKey;
+      if (item.kind !== 'mcqAnswer') {
+        lastHeaderKey = headerKey;
       }
 
       if (item.kind === 'mcqAnswer') {
@@ -898,10 +980,10 @@ export const mergeTopicalPDFs = async (
         const sepPageW = item.srcWidth;
         const sepPageH = headerHeight; // respect the user's setting exactly
         const hdrPage = mergedPdf.addPage([sepPageW, sepPageH]);
-        drawRoundedHeaderBackground(hdrPage, 0, 0, sepPageW, sepPageH, 5, rgb(0.92, 0.92, 0.94));
+        drawRoundedHeaderBackground(hdrPage, 0, 0, sepPageW, sepPageH, 5, headerFill(item));
 
         const safeTitle = sanitizeForPdf(item.question.title || `Question ${item.questionNumber}`);
-        const safeRef = sanitizeForPdf(`Question ${item.questionNumber}`);
+        const safeRef = sanitizeForPdf(headerReference(item));
         const titleW = boldFont.widthOfTextAtSize(safeTitle, titleSize);
         const textY = sepPageH / 2 - titleSize / 3;
 
@@ -933,10 +1015,10 @@ export const mergeTopicalPDFs = async (
         
         if (needsHeader) {
           const bandY = item.srcHeight;
-          drawRoundedHeaderBackground(p, 0, bandY, item.srcWidth, headerHeight, 5, rgb(0.92, 0.92, 0.94));
+          drawRoundedHeaderBackground(p, 0, bandY, item.srcWidth, headerHeight, 5, headerFill(item));
           
           const safeTitle = sanitizeForPdf(item.question.title || `Question ${item.questionNumber}`);
-          const safeRef = sanitizeForPdf(`Question ${item.questionNumber}`);
+          const safeRef = sanitizeForPdf(headerReference(item));
           const titleW = boldFont.widthOfTextAtSize(safeTitle, titleSize);
           const textY = bandY + headerHeight / 2 - titleSize / 3;
           
@@ -971,6 +1053,7 @@ export const mergeTopicalPDFs = async (
     }
     await appendPeriodicTable();
     await insertPhysicsDataSheets(coverPageCount);
+    await insertMathFormulaSheets(coverPageCount);
     const pdfBytes = await mergedPdf.save();
     return new Blob([pdfBytes as BlobPart], { type: 'application/pdf' });
   }
@@ -986,32 +1069,134 @@ export const mergeTopicalPDFs = async (
 
   const drawHeaderBand = (item: RenderItem & { question: Question; questionNumber: number }, bandWidth: number) => {
     if (!options.headerPage || headerHeight === 0) return;
+    const bandX = Math.max(MARGIN, (A4_WIDTH - bandWidth) / 2);
+    const clampedWidth = Math.min(bandWidth, PRINTABLE_WIDTH);
     const bandY = currentY - headerHeight;
 
-    drawRoundedHeaderBackground(currentPage, MARGIN, bandY, bandWidth, headerHeight, 5, rgb(0.92, 0.92, 0.94));
+    drawRoundedHeaderBackground(currentPage, bandX, bandY, clampedWidth, headerHeight, 5, headerFill(item));
 
     const titleText = item.question.title || `Question ${item.questionNumber}`;
-    const questionRefText = `Question ${item.questionNumber}`;
+    const questionRefText = headerReference(item);
     const safeTitle = sanitizeForPdf(titleText);
     const safeQuestionRef = sanitizeForPdf(questionRefText);
     const titleW = boldFont.widthOfTextAtSize(safeTitle, titleSize);
 
     const textY = bandY + headerHeight / 2 - titleSize / 3;
-    currentPage.drawText(safeQuestionRef, { x: MARGIN + 10, y: textY, size: titleSize, font: boldFont, color: rgb(0.1, 0.15, 0.25) });
-    currentPage.drawText(safeTitle, { x: MARGIN + (bandWidth - titleW) / 2, y: textY, size: titleSize, font: boldFont, color: rgb(0.1, 0.15, 0.25) });
+    currentPage.drawText(safeQuestionRef, { x: bandX + 10, y: textY, size: titleSize, font: boldFont, color: rgb(0.1, 0.15, 0.25) });
+    currentPage.drawText(safeTitle, { x: bandX + (clampedWidth - titleW) / 2, y: textY, size: titleSize, font: boldFont, color: rgb(0.1, 0.15, 0.25) });
 
     const topicsText = item.question.topicMatches && item.question.topicMatches.length > 0
       ? formatTopicHeaderText(item.question.topicMatches) : '';
     if (topicsText) {
-      const maxW = bandWidth - 30 - 150;
+      const maxW = clampedWidth - 30 - 150;
       let rendered = sanitizeForPdf(topicsText);
       while (regularFont.widthOfTextAtSize(rendered, topicSize) > maxW && rendered.length > 0) rendered = rendered.slice(0, -1);
       if (rendered !== topicsText) rendered = `${rendered.trimEnd()}…`;
       const renderedW = regularFont.widthOfTextAtSize(rendered, topicSize);
-      currentPage.drawText(rendered, { x: MARGIN + bandWidth - renderedW - 10, y: textY, size: topicSize, font: regularFont, color: rgb(0.35, 0.4, 0.45) });
+      currentPage.drawText(rendered, { x: bandX + clampedWidth - renderedW - 10, y: textY, size: topicSize, font: regularFont, color: rgb(0.35, 0.4, 0.45) });
     }
 
     currentY -= headerHeight;
+  };
+
+  const placeWorksheetItem = (item: RenderItem) => {
+    if (item.kind === 'mcqAnswer') {
+      const bandH = headerHeight || 25;
+      if (currentY - bandH < MARGIN) newA4Page();
+      const bandY = currentY - bandH;
+
+      // Amber background
+      drawRoundedHeaderBackground(currentPage, MARGIN, bandY, PRINTABLE_WIDTH, bandH, 5, rgb(1.0, 0.93, 0.73));
+
+      const mcqLabel = 'MCQ';
+      const mcqSize = titleSize * 0.85;
+      const mcqLabelW = boldFont.widthOfTextAtSize(mcqLabel, mcqSize);
+      const pillH = mcqSize * 1.6;
+      const pillX = MARGIN + 8;
+      const pillY = bandY + bandH / 2 - pillH / 2;
+      const textY = bandY + bandH / 2 - titleSize / 3;
+
+      // Amber pill
+      drawRoundedHeaderBackground(currentPage, pillX, pillY, mcqLabelW + 8, pillH, 3, rgb(0.95, 0.75, 0.2));
+      currentPage.drawText(mcqLabel, { x: pillX + 4, y: textY, size: mcqSize, font: boldFont, color: rgb(0.5, 0.3, 0.0) });
+
+      // Centre: title
+      const safeTitle = sanitizeForPdf(item.question.title || `Question ${item.questionNumber}`);
+      const safeRef = sanitizeForPdf(`Q${item.questionNumber}`);
+      const titleW = boldFont.widthOfTextAtSize(safeTitle, titleSize);
+      currentPage.drawText(safeRef, { x: pillX + mcqLabelW + 16, y: textY, size: titleSize, font: boldFont, color: rgb(0.25, 0.18, 0.0) });
+      currentPage.drawText(safeTitle, { x: MARGIN + (PRINTABLE_WIDTH - titleW) / 2, y: textY, size: titleSize, font: boldFont, color: rgb(0.25, 0.18, 0.0) });
+
+      // Right: answer
+      const answerText = `Answer: ${item.question.mcqAnswer || '?'}`;
+      const answerW = boldFont.widthOfTextAtSize(answerText, titleSize);
+      currentPage.drawText(answerText, { x: MARGIN + PRINTABLE_WIDTH - answerW - 10, y: textY, size: titleSize, font: boldFont, color: rgb(0.1, 0.4, 0.15) });
+
+      currentY = bandY - SPACING;
+      return;
+    }
+
+    const needsHeader = options.headerPage && item.kind === 'pdfPage' && item.isFirstPage;
+    const itemHeaderHeight = needsHeader ? headerHeight : 0;
+    let scaledWidth: number;
+    let scaledHeight: number;
+
+    if (item.kind === 'pdfPage') {
+      // Preserve 1:1 PDF point scale (72 pt = 1 inch) so physical measurements
+      // (e.g. ruler tool) match the original individual question, only scaling down
+      // if the source page exceeds A4 dimensions.
+      let scale = item.srcWidth > A4_WIDTH ? A4_WIDTH / item.srcWidth : 1;
+      scaledWidth = item.srcWidth * scale;
+      scaledHeight = item.srcHeight * scale;
+
+      const maxFullPageHeight = A4_HEIGHT - itemHeaderHeight;
+      if (scaledHeight > maxFullPageHeight) {
+        scale = maxFullPageHeight / item.srcHeight;
+        scaledWidth = item.srcWidth * scale;
+        scaledHeight = maxFullPageHeight;
+      }
+    } else {
+      let scale = PRINTABLE_WIDTH / item.srcWidth;
+      scaledWidth = PRINTABLE_WIDTH;
+      scaledHeight = item.srcHeight * scale;
+
+      const maxContentHeight = PRINTABLE_HEIGHT - itemHeaderHeight;
+      if (scaledHeight > maxContentHeight) {
+        scale = maxContentHeight / item.srcHeight;
+        scaledWidth = item.srcWidth * scale;
+        scaledHeight = maxContentHeight;
+      }
+    }
+
+    const totalHeight = scaledHeight + itemHeaderHeight;
+    const effectiveBottomMargin = totalHeight > PRINTABLE_HEIGHT
+      ? Math.max(0, (A4_HEIGHT - totalHeight) / 2)
+      : MARGIN;
+
+    if (currentY - totalHeight < effectiveBottomMargin) {
+      if (currentY < A4_HEIGHT - MARGIN) {
+        newA4Page();
+      }
+    }
+
+    if (totalHeight > PRINTABLE_HEIGHT) {
+      currentY = A4_HEIGHT - Math.max(0, (A4_HEIGHT - totalHeight) / 2);
+    }
+
+    if (needsHeader) {
+      drawHeaderBand(item as any, scaledWidth);
+    }
+
+    const x = (A4_WIDTH - scaledWidth) / 2;
+    const y = currentY - scaledHeight;
+
+    if (item.kind === 'pdfPage') {
+      currentPage.drawPage(item.embedded, { x, y, width: scaledWidth, height: scaledHeight });
+    } else {
+      currentPage.drawImage(item.image, { x, y, width: scaledWidth, height: scaledHeight });
+    }
+
+    currentY = y - SPACING;
   };
 
   if (options.extraPage && type === 'questions') {
@@ -1034,76 +1219,7 @@ export const mergeTopicalPDFs = async (
       }
 
       for (const item of group.items) {
-        if (item.kind === 'mcqAnswer') {
-          const bandH = headerHeight || 25;
-          if (currentY - bandH < MARGIN) newA4Page();
-          const bandY = currentY - bandH;
-
-          // Amber background
-          drawRoundedHeaderBackground(currentPage, MARGIN, bandY, PRINTABLE_WIDTH, bandH, 5, rgb(1.0, 0.93, 0.73));
-
-          const mcqLabel = 'MCQ';
-          const mcqSize = titleSize * 0.85;
-          const mcqLabelW = boldFont.widthOfTextAtSize(mcqLabel, mcqSize);
-          const pillH = mcqSize * 1.6;
-          const pillX = MARGIN + 8;
-          const pillY = bandY + bandH / 2 - pillH / 2;
-          const textY = bandY + bandH / 2 - titleSize / 3;
-
-          // Amber pill
-          drawRoundedHeaderBackground(currentPage, pillX, pillY, mcqLabelW + 8, pillH, 3, rgb(0.95, 0.75, 0.2));
-          currentPage.drawText(mcqLabel, { x: pillX + 4, y: textY, size: mcqSize, font: boldFont, color: rgb(0.5, 0.3, 0.0) });
-
-          // Centre: title
-          const safeTitle = sanitizeForPdf(item.question.title || `Question ${item.questionNumber}`);
-          const safeRef = sanitizeForPdf(`Q${item.questionNumber}`);
-          const titleW = boldFont.widthOfTextAtSize(safeTitle, titleSize);
-          currentPage.drawText(safeRef, { x: pillX + mcqLabelW + 16, y: textY, size: titleSize, font: boldFont, color: rgb(0.25, 0.18, 0.0) });
-          currentPage.drawText(safeTitle, { x: MARGIN + (PRINTABLE_WIDTH - titleW) / 2, y: textY, size: titleSize, font: boldFont, color: rgb(0.25, 0.18, 0.0) });
-
-          // Right: answer
-          const answerText = `Answer: ${item.question.mcqAnswer || '?'}`;
-          const answerW = boldFont.widthOfTextAtSize(answerText, titleSize);
-          currentPage.drawText(answerText, { x: MARGIN + PRINTABLE_WIDTH - answerW - 10, y: textY, size: titleSize, font: boldFont, color: rgb(0.1, 0.4, 0.15) });
-
-          currentY = bandY - SPACING;
-          continue;
-        }
-
-        let scale = PRINTABLE_WIDTH / item.srcWidth;
-        let scaledWidth = PRINTABLE_WIDTH;
-        let scaledHeight = item.srcHeight * scale;
-
-        const maxContentHeight = PRINTABLE_HEIGHT - headerHeight;
-        if (scaledHeight > maxContentHeight) {
-          scale = maxContentHeight / item.srcHeight;
-          scaledWidth = item.srcWidth * scale;
-          scaledHeight = maxContentHeight;
-        }
-
-        const needsHeader = options.headerPage && item.kind === 'pdfPage' && item.isFirstPage;
-        const totalHeight = scaledHeight + (needsHeader ? headerHeight : 0);
-
-        if (currentY - totalHeight < MARGIN) {
-          if (currentY < A4_HEIGHT - MARGIN) {
-            newA4Page();
-          }
-        }
-
-        if (needsHeader) {
-          drawHeaderBand(item as any, scaledWidth);
-        }
-
-        const x = MARGIN + (PRINTABLE_WIDTH - scaledWidth) / 2;
-        const y = currentY - scaledHeight;
-
-        if (item.kind === 'pdfPage') {
-          currentPage.drawPage(item.embedded, { x, y, width: scaledWidth, height: scaledHeight });
-        } else {
-          currentPage.drawImage(item.image, { x, y, width: scaledWidth, height: scaledHeight });
-        }
-
-        currentY = y - SPACING;
+        placeWorksheetItem(item);
       }
 
       await addBlankPageToPdf(mergedPdf, A4_WIDTH, A4_HEIGHT);
@@ -1113,81 +1229,13 @@ export const mergeTopicalPDFs = async (
     }
   } else {
     for (const item of renderItems) {
-      if (item.kind === 'mcqAnswer') {
-        const bandH = headerHeight || 25;
-        if (currentY - bandH < MARGIN) newA4Page();
-        const bandY = currentY - bandH;
-
-        // Amber background
-        drawRoundedHeaderBackground(currentPage, MARGIN, bandY, PRINTABLE_WIDTH, bandH, 5, rgb(1.0, 0.93, 0.73));
-
-        const mcqLabel = 'MCQ';
-        const mcqSize = titleSize * 0.85;
-        const mcqLabelW = boldFont.widthOfTextAtSize(mcqLabel, mcqSize);
-        const pillH = mcqSize * 1.6;
-        const pillX = MARGIN + 8;
-        const pillY = bandY + bandH / 2 - pillH / 2;
-        const textY = bandY + bandH / 2 - titleSize / 3;
-
-        // Amber pill
-        drawRoundedHeaderBackground(currentPage, pillX, pillY, mcqLabelW + 8, pillH, 3, rgb(0.95, 0.75, 0.2));
-        currentPage.drawText(mcqLabel, { x: pillX + 4, y: textY, size: mcqSize, font: boldFont, color: rgb(0.5, 0.3, 0.0) });
-
-        // Centre: title
-        const safeTitle = sanitizeForPdf(item.question.title || `Question ${item.questionNumber}`);
-        const safeRef = sanitizeForPdf(`Q${item.questionNumber}`);
-        const titleW = boldFont.widthOfTextAtSize(safeTitle, titleSize);
-        currentPage.drawText(safeRef, { x: pillX + mcqLabelW + 16, y: textY, size: titleSize, font: boldFont, color: rgb(0.25, 0.18, 0.0) });
-        currentPage.drawText(safeTitle, { x: MARGIN + (PRINTABLE_WIDTH - titleW) / 2, y: textY, size: titleSize, font: boldFont, color: rgb(0.25, 0.18, 0.0) });
-
-        // Right: answer
-        const answerText = `Answer: ${item.question.mcqAnswer || '?'}`;
-        const answerW = boldFont.widthOfTextAtSize(answerText, titleSize);
-        currentPage.drawText(answerText, { x: MARGIN + PRINTABLE_WIDTH - answerW - 10, y: textY, size: titleSize, font: boldFont, color: rgb(0.1, 0.4, 0.15) });
-
-        currentY = bandY - SPACING;
-        continue;
-      }
-
-      let scale = PRINTABLE_WIDTH / item.srcWidth;
-      let scaledWidth = PRINTABLE_WIDTH;
-      let scaledHeight = item.srcHeight * scale;
-
-      const maxContentHeight = PRINTABLE_HEIGHT - headerHeight;
-      if (scaledHeight > maxContentHeight) {
-        scale = maxContentHeight / item.srcHeight;
-        scaledWidth = item.srcWidth * scale;
-        scaledHeight = maxContentHeight;
-      }
-
-      const needsHeader = options.headerPage && item.kind === 'pdfPage' && item.isFirstPage;
-      const totalHeight = scaledHeight + (needsHeader ? headerHeight : 0);
-
-      if (currentY - totalHeight < MARGIN) {
-        if (currentY < A4_HEIGHT - MARGIN) {
-          newA4Page();
-        }
-      }
-
-      if (needsHeader) {
-        drawHeaderBand(item as any, scaledWidth);
-      }
-
-      const x = MARGIN + (PRINTABLE_WIDTH - scaledWidth) / 2;
-      const y = currentY - scaledHeight;
-
-      if (item.kind === 'pdfPage') {
-        currentPage.drawPage(item.embedded, { x, y, width: scaledWidth, height: scaledHeight });
-      } else {
-        currentPage.drawImage(item.image, { x, y, width: scaledWidth, height: scaledHeight });
-      }
-
-      currentY = y - SPACING;
+      placeWorksheetItem(item);
     }
   }
 
   await appendPeriodicTable();
   await insertPhysicsDataSheets(coverPageCount);
+  await insertMathFormulaSheets(coverPageCount);
   const pdfBytes = await mergedPdf.save();
   return new Blob([pdfBytes as BlobPart], { type: 'application/pdf' });
 };

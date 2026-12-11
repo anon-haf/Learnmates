@@ -1,108 +1,314 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Link, useNavigate } from 'react-router-dom';
 import { Helmet } from 'react-helmet-async';
 import {
   ArrowRight,
   Bookmark,
-  BookOpen,
   CheckCircle,
-  ChevronRight,
+  Compass,
+  Download,
   Flame,
-  FileText,
   MessageSquare,
-  Play,
+  Pencil,
+  Ruler,
+  Sparkles,
+  SplitSquareHorizontal,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useReducedMotion } from '../context/ReducedMotionContext';
 import { fetchProfile } from '../utils/profileSync';
 import { Button } from '@/components/ui';
+import HomeScrollFeature from '../components/HomeScrollFeature';
+import HomeReferenceShelf from '../components/HomeReferenceShelf';
+import HomeResourceMarquee from '../components/HomeResourceMarquee';
+import NibrasIcon from '../assets/logos/nibras.svg?react';
 
-const featureShowcase = [
+const EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
+
+// Annotation palette mirrors the reader toolbar: black, red, blue, green.
+const ANNOTATION_COLORS = ['#111827', '#ff4d4f', '#3b9dff', '#38d66b'];
+
+const FEATURE_CHIPS = [
+  'Topical questions',
+  'Past papers & mark schemes',
+  'Notes and data sheets',
+  'Annotate on the page',
+  'Nibras AI help',
+];
+
+// Soft tinted card system. Every box keeps a solid, saturated accent so it
+// reads clearly against the page background without any gradients.
+const TINT = {
+  blue: {
+    card: 'border-blue-200 bg-blue-50 dark:border-blue-900/70 dark:bg-blue-950/30',
+    divider: 'border-blue-200 dark:border-blue-900/70',
+    icon: 'bg-blue-600 text-white',
+    link: 'text-blue-700 hover:text-blue-900 dark:text-blue-300 dark:hover:text-blue-200',
+  },
+  amber: {
+    card: 'border-amber-200 bg-amber-50 dark:border-amber-900/70 dark:bg-amber-950/30',
+    divider: 'border-amber-200 dark:border-amber-900/70',
+    icon: 'bg-amber-500 text-white',
+    link: 'text-amber-700 hover:text-amber-900 dark:text-amber-300 dark:hover:text-amber-200',
+  },
+  emerald: {
+    card: 'border-emerald-200 bg-emerald-50 dark:border-emerald-900/70 dark:bg-emerald-950/30',
+    divider: 'border-emerald-200 dark:border-emerald-900/70',
+    icon: 'bg-emerald-600 text-white',
+    link: 'text-emerald-700 hover:text-emerald-900 dark:text-emerald-300 dark:hover:text-emerald-200',
+  },
+  violet: {
+    card: 'border-violet-200 bg-violet-50 dark:border-violet-900/70 dark:bg-violet-950/30',
+    divider: 'border-violet-200 dark:border-violet-900/70',
+    icon: 'bg-violet-600 text-white',
+    link: 'text-violet-700 hover:text-violet-900 dark:text-violet-300 dark:hover:text-violet-200',
+  },
+} as const;
+
+type TintName = keyof typeof TINT;
+
+// Short, real worked examples so the Nibras panel shows the kind of reasoning
+// it actually gives, not a marketing screenshot.
+const NIBRAS_SAMPLES = [
   {
-    icon: <BookOpen className="h-5 w-5" />,
-    title: 'Topical questions',
-    description:
-      'Pick one topic and practise the exact bit you are working on.',
-    previewLabel: 'IGCSE CHEMISTRY / RATES OF REACTION',
-    previewTitle: 'Why do reactions speed up when it gets warmer?',
-    previewText: 'A focused question from your topic practice.',
-    previewItems: ['Question 04', 'Mark scheme ready to check'],
-    linkLabel: 'Try topical questions',
-    href: '/topicals',
+    label: 'Physics',
+    question: 'Why does a skydiver stop speeding up?',
+    answer:
+      'Air resistance grows the faster they fall. Once it balances their weight there is no resultant force, so the acceleration stops and they fall at a steady terminal velocity.',
   },
   {
-    icon: <FileText className="h-5 w-5" />,
-    title: 'Past papers',
-    description:
-      'Get used to the real thing with questions from past exams.',
-    previewLabel: 'CAMBRIDGE IGCSE / CHEMISTRY',
-    previewTitle: 'Paper 4 · May/June 2024',
-    previewText: 'Jump into a question, then check your answer against the mark scheme.',
-    previewItems: ['Question 06 · 4 marks', 'Question 07 · 6 marks'],
-    linkLabel: 'Browse past papers',
-    href: '/pastpapers',
-  },
-  {
-    icon: <Play className="h-5 w-5" />,
-    title: 'Notes & videos',
-    description:
-      'Find notes, videos, and other resources together on topic pages.',
-    previewLabel: 'A-LEVEL BIOLOGY / CELL STRUCTURE',
-    previewTitle: 'Get the big picture first.',
-    previewText: 'Pick the way you like to learn, then dive into the details.',
-    previewItems: ['Revision notes', 'Video lesson · 8 min'],
-    linkLabel: 'Explore topic resources',
-    href: '/curriculum',
-  },
-  {
-    icon: <CheckCircle className="h-5 w-5" />,
-    title: 'Quick quizzes',
-    description:
-      'Give yourself a quick check and find out what has stuck.',
-    previewLabel: 'QUICK CHECK / ENERGY CHANGES',
-    previewTitle: 'Which change releases energy?',
-    previewText: 'Pick the process that releases heat.',
-    previewItems: ['Choose an answer', 'Check it when you are ready'],
-    linkLabel: 'Try a quiz',
-    href: '/curriculum',
-  },
-  {
-    icon: <MessageSquare className="h-5 w-5" />,
-    title: 'Ask Nibras',
-    description:
-      'Get another explanation when a tricky idea just is not clicking.',
-    previewLabel: 'NIBRAS / YOUR STUDY HELPER',
-    previewTitle: 'Can you explain activation energy?',
-    previewText: 'More particles have enough energy to react, so successful collisions happen more often.',
-    previewItems: ['Ask about a topic', 'Get a clear explanation'],
-    linkLabel: 'Ask Nibras',
-    href: '/nibras',
-  },
-  {
-    icon: <Bookmark className="h-5 w-5" />,
-    title: 'Saved questions',
-    description:
-      'Keep the questions you want to come back to, all in one spot.',
-    previewLabel: 'YOUR SAVED QUESTIONS',
-    previewTitle: 'For another day (or another try)',
-    previewText: 'Questions you bookmark are easy to find again from your home page.',
-    previewItems: ['Rates of reaction · Question 04', 'Cell structure · Question 02'],
-    linkLabel: 'Find questions to save',
-    href: '/topicals',
+    label: 'Chemistry',
+    question: 'Why is magnesium harder to ionise than aluminium?',
+    answer:
+      "Magnesium loses a 3s electron from a filled sub-shell, which sits slightly lower in energy than aluminium's lone 3p electron. Lower energy means more energy is needed to remove it.",
   },
 ];
+
+const GridPattern: React.FC<{ className?: string }> = ({ className }) => {
+  const patternId = `lm-home-grid-${React.useId().replace(/:/g, '')}`;
+
+  return (
+    <svg
+      aria-hidden="true"
+      className={
+        className ??
+        'pointer-events-none absolute inset-0 z-0 h-full w-full text-slate-400/25 dark:text-slate-600/25'
+      }
+    >
+      <defs>
+        <pattern id={patternId} width="44" height="44" patternUnits="userSpaceOnUse">
+          <path d="M44 0H0v44" fill="none" stroke="currentColor" strokeWidth="1" />
+        </pattern>
+      </defs>
+      <rect width="100%" height="100%" fill={`url(#${patternId})`} />
+    </svg>
+  );
+};
+
+/**
+ * Reveal each section once as it enters view, without tying its position or
+ * opacity to the scroll position.
+ */
+interface ScrollCrossfadeProps {
+  children: React.ReactNode;
+  className?: string;
+  'aria-labelledby'?: string;
+}
+
+const ScrollCrossfade: React.FC<ScrollCrossfadeProps> = ({ children, className, ...rest }) => {
+  const { isReducedMotion } = useReducedMotion();
+
+  return (
+    <motion.section
+      initial={isReducedMotion ? false : { opacity: 0, y: 16 }}
+      whileInView={{ opacity: 1, y: 0 }}
+      viewport={{ once: true, amount: 0.08 }}
+      transition={{ duration: isReducedMotion ? 0 : 0.45, ease: EASE }}
+      className={className}
+      {...rest}
+    >
+      {children}
+    </motion.section>
+  );
+};
+
+const HeroVisual: React.FC = () => {
+  const { isReducedMotion } = useReducedMotion();
+
+  return (
+    <div className="relative mx-auto w-full max-w-md">
+      <motion.div
+        initial={isReducedMotion ? false : { opacity: 0, y: 24 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.6, ease: EASE }}
+        className="relative rounded-2xl border-2 border-blue-200 bg-white p-2 shadow-2xl shadow-blue-900/10 dark:border-slate-700 dark:bg-slate-900 dark:shadow-black/40"
+      >
+        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-700">
+          <img
+            src="/home-demos/past-paper-1.png"
+            alt="A past-paper question open in the Learnmates reader"
+            className="block h-auto w-full"
+            loading="eager"
+          />
+        </div>
+
+        {/* Annotation toolbar sitting over the page edge. */}
+        <div className="absolute -left-3 bottom-8 flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-2 shadow-lg">
+          <Pencil className="h-3.5 w-3.5 text-slate-500" />
+          {ANNOTATION_COLORS.map((color) => (
+            <span
+              key={color}
+              className="h-3.5 w-3.5 rounded-full ring-1 ring-black/10"
+              style={{ backgroundColor: color }}
+            />
+          ))}
+        </div>
+
+        {/* Mark scheme ready badge. */}
+        <motion.div
+          initial={isReducedMotion ? false : { opacity: 0, y: -8 }}
+          animate={isReducedMotion ? { opacity: 1 } : { opacity: 1, y: [0, -5, 0] }}
+          transition={
+            isReducedMotion
+              ? { duration: 0 }
+              : { y: { duration: 4, repeat: Infinity, ease: 'easeInOut' }, opacity: { duration: 0.5, delay: 0.4 } }
+          }
+          className="absolute -right-3 top-8 flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 shadow-lg"
+        >
+          <CheckCircle className="h-3.5 w-3.5 text-green-600" />
+          Mark scheme
+        </motion.div>
+      </motion.div>
+    </div>
+  );
+};
+
+interface ToolkitCardProps {
+  icon: React.ReactNode;
+  title: string;
+  body: string;
+  visual: React.ReactNode;
+  tint: TintName;
+}
+
+const ToolkitCard: React.FC<ToolkitCardProps> = ({ icon, title, body, visual, tint }) => {
+  const { isReducedMotion } = useReducedMotion();
+  const t = TINT[tint];
+
+  return (
+    <motion.div
+      variants={{
+        hidden: { opacity: 0, y: 20 },
+        show: { opacity: 1, y: 0, transition: { duration: 0.45, ease: EASE } },
+      }}
+      whileHover={isReducedMotion ? undefined : { y: -4 }}
+      transition={{ type: 'spring', stiffness: 300, damping: 24 }}
+      className={`flex flex-col overflow-hidden rounded-2xl border-2 ${t.card}`}
+    >
+      <div
+        className={`flex min-h-[7rem] items-center justify-center border-b-2 bg-white/60 p-5 dark:bg-white/5 ${t.divider}`}
+      >
+        {visual}
+      </div>
+      <div className="flex flex-1 flex-col p-5">
+        <div className="flex items-center gap-2.5">
+          <span className={`flex h-9 w-9 items-center justify-center rounded-lg ${t.icon}`}>
+            {icon}
+          </span>
+          <h3 className="font-bold text-slate-900 dark:text-slate-50">{title}</h3>
+        </div>
+        <p className="mt-3 text-sm leading-relaxed text-slate-700 dark:text-slate-200">{body}</p>
+      </div>
+    </motion.div>
+  );
+};
+
+/** Interactive Nibras panel: pick a subject to see a real worked exchange. */
+const NibrasSamples: React.FC = () => {
+  const { isReducedMotion } = useReducedMotion();
+  const [active, setActive] = useState(0);
+  const sample = NIBRAS_SAMPLES[active];
+
+  return (
+    <div className="rounded-2xl border-2 border-violet-200 bg-white p-5 shadow-sm dark:border-violet-900/70 dark:bg-slate-900">
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <span className="relative grid h-9 w-9 place-items-center">
+            <span aria-hidden="true" className="lm-home-ring absolute inset-0 rounded-full border-2 border-violet-400" />
+            <NibrasIcon className="h-7 w-7" aria-hidden="true" />
+          </span>
+          <span className="text-sm font-bold text-slate-900 dark:text-slate-50">Nibras</span>
+        </div>
+        <span className="flex items-center gap-1.5 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+          <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+          Ready
+        </span>
+      </div>
+
+      <div className="mt-4 flex flex-wrap gap-2" role="tablist" aria-label="Nibras example subjects">
+        {NIBRAS_SAMPLES.map((item, index) => {
+          const selected = index === active;
+          return (
+            <button
+              key={item.label}
+              type="button"
+              role="tab"
+              aria-selected={selected}
+              onClick={() => setActive(index)}
+              className={`rounded-full border-2 px-3 py-1 text-xs font-semibold transition-colors ${
+                selected
+                  ? 'border-violet-600 bg-violet-600 text-white'
+                  : 'border-violet-200 bg-violet-50 text-violet-800 hover:border-violet-400 dark:border-violet-900/70 dark:bg-violet-950/40 dark:text-violet-200'
+              }`}
+            >
+              {item.label}
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="mt-4 space-y-3">
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={`q-${active}`}
+            initial={isReducedMotion ? false : { opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={isReducedMotion ? undefined : { opacity: 0, y: -8 }}
+            transition={{ duration: isReducedMotion ? 0 : 0.2 }}
+            className="flex justify-end"
+          >
+            <p className="max-w-[85%] rounded-2xl rounded-br-sm bg-blue-600 px-3.5 py-2 text-sm font-medium text-white">
+              {sample.question}
+            </p>
+          </motion.div>
+        </AnimatePresence>
+
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={`a-${active}`}
+            initial={isReducedMotion ? false : { opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={isReducedMotion ? undefined : { opacity: 0, y: -8 }}
+            transition={{ duration: isReducedMotion ? 0 : 0.2, delay: isReducedMotion ? 0 : 0.06 }}
+            className="flex justify-start"
+          >
+            <p className="max-w-[90%] rounded-2xl rounded-bl-sm border-2 border-violet-200 bg-violet-50 px-3.5 py-2 text-sm leading-relaxed text-slate-700 dark:border-violet-900/70 dark:bg-violet-950/40 dark:text-slate-200">
+              {sample.answer}
+            </p>
+          </motion.div>
+        </AnimatePresence>
+      </div>
+    </div>
+  );
+};
 
 const Home: React.FC = () => {
   const { user: authUser, loading: authLoading } = useAuth();
   const { isReducedMotion } = useReducedMotion();
   const navigate = useNavigate();
-  const [showDemoResult, setShowDemoResult] = useState(false);
-  const [activeFeatureIndex, setActiveFeatureIndex] = useState(0);
-  const [pauseShowcase, setPauseShowcase] = useState(false);
-  const activeFeature = featureShowcase[activeFeatureIndex];
 
-  useEffect(() => {
+  React.useEffect(() => {
     if (authLoading || !authUser) return;
 
     const redirectIfComplete = async () => {
@@ -117,401 +323,389 @@ const Home: React.FC = () => {
     redirectIfComplete();
   }, [authUser, authLoading, navigate]);
 
-  useEffect(() => {
-    const hasTimedDemo = ['Ask Nibras', 'Quick quizzes'].includes(activeFeature.title);
-    if (isReducedMotion || !hasTimedDemo) {
-      setShowDemoResult(true);
-      return;
-    }
-
-    setShowDemoResult(false);
-    let answerTimer = window.setTimeout(() => setShowDemoResult(true), 1600);
-    const cycleTimer = window.setInterval(() => {
-      setShowDemoResult(false);
-      answerTimer = window.setTimeout(() => setShowDemoResult(true), 1600);
-    }, 6500);
-
-    return () => {
-      window.clearTimeout(answerTimer);
-      window.clearInterval(cycleTimer);
-    };
-  }, [activeFeature.title, isReducedMotion]);
-
-  useEffect(() => {
-    if (isReducedMotion || pauseShowcase) return;
-
-    const featureTimer = window.setInterval(() => {
-      setActiveFeatureIndex((index) => (index + 1) % featureShowcase.length);
-    }, 6500);
-
-    return () => window.clearInterval(featureTimer);
-  }, [isReducedMotion, pauseShowcase]);
-
   if (authLoading || authUser) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-900">
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 dark:bg-slate-900">
         <div className="text-center">
-          <div className="w-16 h-16 bg-primary-600 rounded-full animate-pulse mx-auto mb-4" />
-          <p className="text-gray-600 dark:text-gray-400">Loading...</p>
+          <div className="mx-auto mb-4 h-16 w-16 animate-pulse rounded-full bg-blue-600" />
+          <p className="text-slate-600 dark:text-slate-400">Loading...</p>
         </div>
       </div>
     );
   }
 
-  return (
-    <div className="flex flex-col min-h-screen bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100">
-      <Helmet>
-        <title>Learnmates | Free IGCSE and A-Level Learning Resources</title>
-        <meta
-          name="description"
-          content="Learnmates provides free, curriculum-aligned IGCSE and A-Level resources, quizzes, videos, and study tools."
-        />
-        <meta name="keywords" content="Learnmates, IGCSE, A-Level, education, learning resources" />
-      </Helmet>
+  const progressFeatures = [
+    {
+      icon: <CheckCircle className="h-5 w-5" />,
+      title: 'Topic progress',
+      description: "See which topics you've covered and which ones are still open.",
+      tint: 'emerald' as TintName,
+    },
+    {
+      icon: <Flame className="h-5 w-5" />,
+      title: 'Study streaks',
+      description: 'A short session a day is enough to keep the habit going.',
+      tint: 'amber' as TintName,
+    },
+    {
+      icon: <Bookmark className="h-5 w-5" />,
+      title: 'Saved questions',
+      description: 'Keep the questions you want to revisit close to hand.',
+      tint: 'blue' as TintName,
+    },
+  ];
 
-      <motion.section
-        initial={{ opacity: 0, y: 12 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.45 }}
-        className="bg-blue-700 dark:bg-slate-950 text-white"
-      >
-        <div className="mx-auto max-w-5xl px-4 py-20 text-center sm:px-6 sm:py-28 lg:px-8">
-            <p className="text-sm font-semibold uppercase tracking-[0.16em] text-blue-100">
-              IGCSE + A-Level revision, without the tab chaos
-            </p>
-            <h1 className="mx-auto mt-5 max-w-4xl text-4xl font-extrabold tracking-tight sm:text-6xl">
-              Turn “I don&apos;t get it” into “I&apos;ve got this.”
-            </h1>
-            <p className="mx-auto mt-6 max-w-2xl text-lg leading-relaxed text-blue-50 sm:text-xl">
-              Pick a topic, try a few questions, or ask Nibras to explain the
-              confusing bit. Your next study session starts here.
-            </p>
-            <div className="mt-8 flex flex-col justify-center gap-3 sm:flex-row">
-              <Button
-                size="lg"
-                asChild
-                variant="primary"
-                className="bg-white text-blue-800 hover:bg-blue-50 dark:bg-white dark:text-blue-900 dark:hover:bg-blue-100"
-              >
-                <Link to="/topicals" className="flex items-center justify-center gap-2">
-                  Pick a topic
-                  <ArrowRight className="h-5 w-5" />
-                </Link>
-              </Button>
-              <Button
-                size="lg"
-                asChild
-                variant="outline"
-                className="border-white text-white hover:bg-white/10 dark:border-white dark:text-white dark:hover:bg-white/10"
-              >
-                <Link to="/login" className="flex items-center justify-center">
-                  Save my progress
-                </Link>
-              </Button>
-            </div>
-            <p className="mt-8 flex flex-wrap items-center justify-center gap-x-3 gap-y-2 text-sm font-medium text-blue-100">
-              <span>Topical questions</span>
-              <span aria-hidden="true">·</span>
-              <span>Past papers</span>
-              <span aria-hidden="true">·</span>
-              <span>Notes &amp; videos</span>
-              <span aria-hidden="true">·</span>
-              <span>Nibras</span>
-            </p>
+  return (
+    <div className="lm-home-font relative flex min-h-screen flex-col bg-slate-50 text-slate-900 dark:bg-slate-900 dark:text-slate-100">
+      <div className="relative z-10 flex min-h-screen flex-col">
+        <Helmet>
+          <title>Learnmates | Free IGCSE and A-Level Learning Resources</title>
+          <meta
+            name="description"
+            content="Practise real IGCSE and A-Level past papers and topical questions, mark yourself with the official mark schemes, annotate the pages, and ask Nibras whenever a question will not click."
+          />
+          <meta name="keywords" content="Learnmates, IGCSE, A-Level, past papers, mark schemes, topical questions, education" />
+        </Helmet>
+
+        {/* ---------------------------------------------------------------- */}
+        {/* Hero                                                              */}
+        {/* ---------------------------------------------------------------- */}
+        <section className="relative overflow-hidden border-b border-blue-100 bg-blue-50 text-slate-900 dark:border-transparent dark:bg-slate-950 dark:text-white">
+          <span aria-hidden="true" className="absolute inset-x-0 top-0 z-10 h-1 bg-blue-600" />
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-px bg-gradient-to-r from-transparent via-blue-500/70 to-transparent"
+          />
+          <div className="relative z-10 mx-auto max-w-7xl px-4 py-16 sm:px-6 sm:py-24 lg:px-8">
+          <div className="grid items-center gap-12 lg:grid-cols-[1.05fr_0.95fr]">
+            <motion.div
+              initial={isReducedMotion ? false : { opacity: 0, y: 16 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.5, ease: EASE }}
+            >
+              <div className="mb-5 flex items-center gap-3 text-xs font-bold uppercase tracking-[0.22em] text-blue-700 dark:text-blue-300">
+                <span aria-hidden="true" className="h-px w-10 bg-blue-600 dark:bg-blue-400" />
+                IGCSE &amp; A-Level
+              </div>
+              <h1 className="text-4xl font-extrabold leading-[1.05] tracking-tight sm:text-5xl lg:text-6xl">
+                Practise the real papers.
+                <br className="hidden sm:block" /> Understand every mark.
+              </h1>
+
+              <p className="mt-6 max-w-xl text-lg leading-relaxed text-slate-700 dark:text-slate-300">
+                Topical questions, past papers with mark schemes, notes and reference sheets, all
+                in one place. Write on the pages, measure with real tools, and ask Nibras the moment
+                a question stops making sense.
+              </p>
+
+              <div className="mt-8 flex flex-col gap-3 sm:flex-row">
+                <Button
+                  size="lg"
+                  asChild
+                  className="bg-white text-slate-900 hover:bg-slate-100"
+                >
+                  <Link to="/topicals" className="flex items-center justify-center gap-2">
+                    Start practising
+                    <ArrowRight className="h-5 w-5" />
+                  </Link>
+                </Button>
+                <Button
+                  size="lg"
+                  asChild
+                  variant="ghost"
+                  className="border-2 border-slate-300 text-slate-700 hover:bg-blue-100 dark:border-slate-600 dark:text-white dark:hover:bg-slate-800"
+                >
+                  <Link to="/login">Sign in to save progress</Link>
+                </Button>
+              </div>
+
+              <ul className="mt-8 flex flex-wrap gap-x-3 gap-y-2 text-sm font-medium text-slate-700 dark:text-slate-300">
+                {FEATURE_CHIPS.map((chip) => (
+                  <li
+                    key={chip}
+                    className="rounded-full border border-slate-300 bg-white/70 px-3 py-1 dark:border-slate-700 dark:bg-slate-800/40"
+                  >
+                    {chip}
+                  </li>
+                ))}
+              </ul>
+            </motion.div>
+
+            <HeroVisual />
+          </div>
         </div>
-      </motion.section>
+      </section>
 
       <div className="flex-1">
-        <div className="mx-auto max-w-7xl px-4 py-16 sm:px-6 sm:py-20 lg:px-8">
-          <motion.section
-            initial={{ opacity: 0, y: 18 }}
-            whileInView={{ opacity: 1, y: 0 }}
-            viewport={{ once: true, amount: 0.15 }}
-            transition={{ duration: 0.45 }}
-            aria-labelledby="feature-showcase-heading"
+        <div className="relative flex-1">
+          <GridPattern />
+          <div className="relative z-10 mx-auto max-w-7xl px-4 py-16 sm:px-6 sm:py-20 lg:px-8">
+          {/* Scroll-jacked feature: MCQ, then past-paper demo */}
+          <HomeScrollFeature />
+
+          {/* Toolkit */}
+          <ScrollCrossfade
+            className="mt-16 border-t border-slate-200 pt-16 dark:border-slate-700 sm:mt-20 sm:pt-20"
+            aria-labelledby="toolkit-heading"
           >
-            <div className="max-w-2xl">
-              <p className="text-sm font-semibold uppercase tracking-wider text-blue-700 dark:text-blue-300">
-                Pick your next move
-              </p>
-              <h2 id="feature-showcase-heading" className="mt-2 text-3xl font-bold sm:text-4xl">
-                Little demos. Lots to try.
-              </h2>
-              <p className="mt-4 text-lg leading-relaxed text-slate-600 dark:text-slate-300">
-                Tap a feature to take a peek. We&apos;ll keep the previews moving,
-                or you can explore at your own pace.
-              </p>
-            </div>
+            <p className="text-sm font-semibold uppercase tracking-wider text-blue-700 dark:text-blue-300">
+              Inside the reader
+            </p>
+            <h2 id="toolkit-heading" className="mt-2 text-3xl font-bold sm:text-4xl">
+              It works like the real thing.
+            </h2>
+            <p className="mt-3 max-w-2xl text-slate-600 dark:text-slate-300">
+              Papers do not open in a plain frame here. They open in a reader built around how you
+              actually revise.
+            </p>
 
-            <div
-              className="mt-9 grid gap-8 lg:grid-cols-[minmax(220px,0.7fr)_minmax(0,1.3fr)] lg:gap-16"
-              onMouseEnter={() => setPauseShowcase(true)}
-              onMouseLeave={() => setPauseShowcase(false)}
-              onFocusCapture={() => setPauseShowcase(true)}
-              onBlurCapture={() => setPauseShowcase(false)}
+            <motion.div
+              variants={{ hidden: {}, show: { transition: { staggerChildren: 0.08 } } }}
+              initial="hidden"
+              whileInView="show"
+              viewport={{ once: true, amount: 0.15 }}
+              className="mt-8 grid gap-5 sm:grid-cols-2"
             >
-              <div
-                role="group"
-                aria-label="Choose a Learnmates feature"
-                className="flex gap-2 overflow-x-auto pb-2 lg:flex-col lg:gap-1 lg:overflow-visible lg:pb-0"
-              >
-                {featureShowcase.map((feature, index) => (
-                  <button
-                    key={feature.title}
-                    type="button"
-                    id={`feature-tab-${index}`}
-                    aria-label={`${feature.title}: ${feature.description}`}
-                    aria-pressed={activeFeatureIndex === index}
-                    onClick={() => setActiveFeatureIndex(index)}
-                    className={`flex shrink-0 items-center gap-3 border-b-2 px-3 py-3 text-left transition-colors lg:w-full lg:border-b-0 lg:border-l-2 ${
-                      activeFeatureIndex === index
-                        ? 'border-blue-700 font-semibold text-blue-800 dark:border-blue-300 dark:text-blue-200'
-                        : 'border-transparent text-slate-600 hover:text-blue-700 dark:text-slate-300 dark:hover:text-white'
-                    }`}
+              <ToolkitCard
+                tint="blue"
+                icon={<Pencil className="h-5 w-5" />}
+                title="Write straight on the paper"
+                body="Pen, highlighter, shapes and an eraser in the colours you already use. Your marks sit on top of the page, never on the original."
+                visual={
+                  <div className="w-full max-w-[13rem]">
+                    <div className="flex items-center gap-1.5">
+                      {ANNOTATION_COLORS.map((color) => (
+                        <span
+                          key={color}
+                          className="h-4 w-4 rounded-full ring-1 ring-black/10"
+                          style={{ backgroundColor: color }}
+                        />
+                      ))}
+                    </div>
+                    <svg viewBox="0 0 200 26" className="mt-2 h-auto w-full" aria-hidden="true">
+                      <path
+                        d="M6 18 C 56 4, 122 24, 194 8"
+                        fill="none"
+                        stroke="#3b9dff"
+                        strokeWidth="4"
+                        strokeLinecap="round"
+                      />
+                    </svg>
+                  </div>
+                }
+              />
+
+              <ToolkitCard
+                tint="amber"
+                icon={<Ruler className="h-5 w-5" />}
+                title="Measure at true scale"
+                body="A ruler, protractor and compass that stay true to the page. One centimetre on screen is one centimetre on the paper, at any zoom."
+                visual={
+                  <svg viewBox="0 0 220 44" className="h-auto w-full max-w-[13rem]" aria-hidden="true">
+                    <rect x="6" y="10" width="208" height="26" rx="5" fill="#f8fafc" stroke="#cbd5e1" />
+                    {Array.from({ length: 11 }).map((_, i) => {
+                      const x = 16 + i * 18.8;
+                      const tall = i % 2 === 0;
+                      return (
+                        <line
+                          key={i}
+                          x1={x}
+                          y1="10"
+                          x2={x}
+                          y2={tall ? 25 : 18}
+                          stroke="#94a3b8"
+                          strokeWidth="1.5"
+                        />
+                      );
+                    })}
+                    <text x="196" y="33" fontSize="9" fill="#64748b" textAnchor="middle">
+                      cm
+                    </text>
+                  </svg>
+                }
+              />
+
+              <ToolkitCard
+                tint="violet"
+                icon={<SplitSquareHorizontal className="h-5 w-5" />}
+                title="Question beside the answer"
+                body="Open a paper and its mark scheme side by side, then mark both at once with one shared set of tools."
+                visual={
+                  <div className="flex w-full items-stretch gap-2">
+                    <div className="flex-1 rounded-md border border-slate-300 bg-white p-2">
+                      <div className="mb-1.5 h-1.5 w-2/3 rounded bg-slate-300" />
+                      <div className="mb-1.5 h-1.5 w-full rounded bg-slate-200" />
+                      <div className="h-1.5 w-4/5 rounded bg-slate-200" />
+                    </div>
+                    <ArrowRight className="h-4 w-4 flex-shrink-0 self-center text-slate-400" />
+                    <div className="flex-1 rounded-md border border-violet-300 bg-violet-50 p-2">
+                      <div className="mb-1.5 h-1.5 w-1/2 rounded bg-violet-300" />
+                      <div className="mb-1.5 h-1.5 w-full rounded bg-violet-200" />
+                      <div className="h-1.5 w-3/5 rounded bg-violet-200" />
+                    </div>
+                  </div>
+                }
+              />
+
+              <ToolkitCard
+                tint="emerald"
+                icon={<Download className="h-5 w-5" />}
+                title="Turn bookmarks into a worksheet"
+                body="Save the questions you keep getting wrong, then export them as one clean PDF with the questions first and the mark schemes after."
+                visual={
+                  <div className="relative h-16 w-full max-w-[10rem]">
+                    <div className="absolute left-4 top-0 h-12 w-16 rounded-md border border-slate-300 bg-white" />
+                    <div className="absolute left-8 top-2 h-12 w-16 rounded-md border border-slate-300 bg-white" />
+                    <div className="absolute left-12 top-4 grid h-12 w-16 place-items-center rounded-md border border-emerald-300 bg-emerald-50">
+                      <Download className="h-4 w-4 text-emerald-600" />
+                    </div>
+                  </div>
+                }
+              />
+            </motion.div>
+
+            <div className="mt-6 flex items-center gap-2 text-sm font-medium text-slate-500 dark:text-slate-400">
+              <Compass className="h-4 w-4" />
+              Each instrument is something you can pick up and use, not a picture of one.
+            </div>
+          </ScrollCrossfade>
+
+          {/* Reference shelf */}
+          <ScrollCrossfade
+            className="mt-16 border-t border-slate-200 pt-16 dark:border-slate-700 sm:mt-20 sm:pt-20"
+            aria-labelledby="reference-heading"
+          >
+            <p className="text-sm font-semibold uppercase tracking-wider text-blue-700 dark:text-blue-300">
+              The reference shelf
+            </p>
+            <h2 id="reference-heading" className="mt-2 text-3xl font-bold sm:text-4xl">
+              The sheets you always reach for.
+            </h2>
+            <p className="mt-3 max-w-2xl text-slate-600 dark:text-slate-300">
+              The periodic table, formula and data sheets sit right beside your work, so you are not
+              switching tabs to find them.
+            </p>
+            <HomeReferenceShelf />
+          </ScrollCrossfade>
+
+          {/* Resource marquee */}
+          <ScrollCrossfade
+            className="mt-16 border-t border-slate-200 pt-16 dark:border-slate-700 sm:mt-20 sm:pt-20"
+            aria-labelledby="library-heading"
+          >
+            <p className="text-sm font-semibold uppercase tracking-wider text-blue-700 dark:text-blue-300">
+              The library
+            </p>
+            <h2 id="library-heading" className="mt-2 text-3xl font-bold sm:text-4xl">
+              The whole library, shelf after shelf.
+            </h2>
+            <p className="mt-3 max-w-2xl text-slate-600 dark:text-slate-300">
+              Definitions, data sheets, formula booklets and chapter notes from across IGCSE and
+              A-Level. Hover to pause a shelf and read a cover.
+            </p>
+            <div className="mt-8">
+              <HomeResourceMarquee />
+            </div>
+          </ScrollCrossfade>
+
+          {/* Nibras */}
+          <ScrollCrossfade
+            className="mt-16 border-t border-slate-200 pt-16 dark:border-slate-700 sm:mt-20 sm:pt-20"
+            aria-labelledby="nibras-heading"
+          >
+            <div className="grid items-center gap-10 rounded-3xl border-2 border-violet-300 bg-violet-50 p-8 shadow-lg shadow-violet-900/5 dark:border-violet-900/70 dark:bg-violet-950/30 lg:grid-cols-[1fr_minmax(0,26rem)] lg:gap-12 lg:p-12">
+              <div>
+                <p className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wider text-violet-700 dark:text-violet-300">
+                  <Sparkles className="h-4 w-4" />
+                  Nibras
+                </p>
+                <h2 id="nibras-heading" className="mt-2 text-3xl font-bold sm:text-4xl">
+                  Stuck halfway through a question?
+                </h2>
+                <p className="mt-4 max-w-xl leading-relaxed text-slate-700 dark:text-slate-300">
+                  Nibras reads the question you are on and works through it with you, the reasoning
+                  rather than just the answer. A free daily allowance comes with your account.
+                </p>
+
+                <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
+                  <Button
+                    size="lg"
+                    asChild
+                    className="bg-violet-600 text-white hover:bg-violet-700"
                   >
-                    {feature.icon}
-                    <span>{feature.title}</span>
-                    {activeFeatureIndex === index && (
-                      <motion.span
-                        layoutId="feature-tab-indicator"
-                        className="ml-auto hidden lg:block"
-                      >
-                        <ChevronRight className="h-4 w-4" />
-                      </motion.span>
-                    )}
-                  </button>
-                ))}
+                    <Link to="/nibras" className="flex items-center justify-center gap-2">
+                      <MessageSquare className="h-5 w-5" />
+                      Ask Nibras
+                    </Link>
+                  </Button>
+                </div>
               </div>
 
-              <div
-                id="feature-preview"
-                aria-labelledby={`feature-tab-${activeFeatureIndex}`}
-                className="min-h-[340px] border-y border-slate-200 py-7 dark:border-slate-700 sm:py-9"
-              >
-                <AnimatePresence mode="wait" initial={false}>
-                  <motion.div
-                    key={activeFeature.title}
-                    initial={isReducedMotion ? false : { opacity: 0, x: 18 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    exit={isReducedMotion ? undefined : { opacity: 0, x: -18 }}
-                    transition={{ duration: isReducedMotion ? 0 : 0.3 }}
-                  >
-                    <p className="text-xs font-bold uppercase tracking-[0.14em] text-blue-700 dark:text-blue-300">
-                      {activeFeature.previewLabel}
-                    </p>
-                    <h3 className="mt-4 max-w-2xl text-2xl font-bold sm:text-3xl">
-                      {activeFeature.previewTitle}
-                    </h3>
-                    <p className="mt-3 max-w-2xl leading-relaxed text-slate-600 dark:text-slate-300">
-                      {activeFeature.previewText}
-                    </p>
-
-                    {activeFeature.title === 'Ask Nibras' ? (
-                      <div className="mt-7 space-y-4 border-t border-slate-200 pt-5 dark:border-slate-700">
-                        <p className="max-w-lg border-l-2 border-slate-300 pl-4 text-slate-600 dark:border-slate-600 dark:text-slate-300">
-                          Why does increasing temperature speed up a reaction?
-                        </p>
-                        <div className="min-h-12" aria-live="polite">
-                          {showDemoResult ? (
-                            <motion.p
-                              initial={isReducedMotion ? false : { opacity: 0, y: 6 }}
-                              animate={{ opacity: 1, y: 0 }}
-                              className="max-w-xl border-l-2 border-blue-600 pl-4 leading-relaxed text-slate-800 dark:border-blue-300 dark:text-slate-100"
-                            >
-                              More particles have enough energy to react, so
-                              successful collisions happen more often.
-                            </motion.p>
-                          ) : (
-                            <div className="flex items-center gap-2 pl-4 text-sm text-slate-500 dark:text-slate-400" role="status">
-                              <span>Nibras is thinking</span>
-                              <span className="inline-flex gap-1" aria-hidden="true">
-                                {[0, 1, 2].map((dot) => (
-                                  <motion.span
-                                    key={dot}
-                                    className="h-1.5 w-1.5 rounded-full bg-blue-600 dark:bg-blue-300"
-                                    animate={isReducedMotion ? undefined : { y: [0, -4, 0] }}
-                                    transition={{
-                                      duration: 0.7,
-                                      repeat: Infinity,
-                                      delay: dot * 0.12,
-                                    }}
-                                  />
-                                ))}
-                              </span>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    ) : activeFeature.title === 'Quick quizzes' ? (
-                      <div className="mt-7 border-t border-slate-200 pt-2 dark:border-slate-700">
-                        {['Melting ice', 'Burning fuel', 'Boiling water'].map((choice, index) => {
-                          const isCorrect = index === 1;
-                          const showCorrect = isCorrect && showDemoResult;
-                          return (
-                            <motion.div
-                              key={choice}
-                              initial={isReducedMotion ? false : { opacity: 0, x: 10 }}
-                              animate={{ opacity: 1, x: 0 }}
-                              transition={{ duration: 0.25, delay: index * 0.1 }}
-                              className={`flex items-center gap-3 border-b border-slate-200 py-3 text-sm dark:border-slate-700 ${
-                                showCorrect
-                                  ? 'font-semibold text-green-700 dark:text-green-300'
-                                  : 'text-slate-700 dark:text-slate-200'
-                              }`}
-                            >
-                              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-current text-xs font-bold">
-                                {String.fromCharCode(65 + index)}
-                              </span>
-                              <span>{choice}</span>
-                              {showCorrect && (
-                                <motion.span
-                                  initial={isReducedMotion ? false : { scale: 0 }}
-                                  animate={{ scale: 1 }}
-                                  className="ml-auto"
-                                >
-                                  <CheckCircle className="h-5 w-5" />
-                                </motion.span>
-                              )}
-                            </motion.div>
-                          );
-                        })}
-                      </div>
-                    ) : (
-                      <div className="mt-7 border-t border-slate-200 pt-2 dark:border-slate-700">
-                        {activeFeature.previewItems.map((item, index) => (
-                          <motion.div
-                            key={item}
-                            initial={isReducedMotion ? false : { opacity: 0, x: 10 }}
-                            animate={{ opacity: 1, x: 0 }}
-                            transition={{ duration: 0.25, delay: index * 0.1 }}
-                            className="flex items-center justify-between gap-4 border-b border-slate-200 py-4 text-sm text-slate-700 dark:border-slate-700 dark:text-slate-200"
-                          >
-                            <span>{item}</span>
-                            {index === 0 && (
-                              <motion.span
-                                initial={isReducedMotion ? false : { scale: 0 }}
-                                animate={{ scale: 1 }}
-                                transition={{ delay: 0.2, type: 'spring', stiffness: 280 }}
-                                className="h-2.5 w-2.5 shrink-0 rounded-full bg-blue-600 dark:bg-blue-300"
-                                aria-hidden="true"
-                              />
-                            )}
-                          </motion.div>
-                        ))}
-                      </div>
-                    )}
-
-                    <Link
-                      to={activeFeature.href}
-                      className="mt-7 inline-flex items-center gap-2 font-semibold text-blue-700 hover:text-blue-900 dark:text-blue-300 dark:hover:text-blue-200"
-                    >
-                      {activeFeature.linkLabel}
-                      <ArrowRight className="h-4 w-4 shrink-0" />
-                    </Link>
-                    <motion.div
-                      key={`progress-${activeFeature.title}`}
-                      initial={{ scaleX: 0 }}
-                      animate={{ scaleX: 1 }}
-                      transition={
-                        isReducedMotion
-                          ? { duration: 0 }
-                          : { duration: 6.4, ease: 'linear' }
-                      }
-                      className="mt-8 h-1 origin-left bg-blue-600 dark:bg-blue-300"
-                    />
-                  </motion.div>
-                </AnimatePresence>
+              <div className="lm-home-float">
+                <NibrasSamples />
               </div>
             </div>
-          </motion.section>
+          </ScrollCrossfade>
 
-          <motion.section
-            initial={{ opacity: 0, y: 18 }}
-            whileInView={{ opacity: 1, y: 0 }}
-            viewport={{ once: true, amount: 0.2 }}
-            transition={{ duration: 0.45 }}
+          {/* Progress */}
+          <ScrollCrossfade
             className="mt-16 sm:mt-20"
             aria-labelledby="learning-path-heading"
           >
-            <div className="grid gap-8 lg:grid-cols-[0.9fr_1.1fr] lg:items-center lg:gap-16">
-              <div>
-                <p className="text-sm font-semibold uppercase tracking-wider text-blue-700 dark:text-blue-300">
-                  Your little wins add up
-                </p>
-                <h2 id="learning-path-heading" className="mt-2 text-3xl font-bold sm:text-4xl">
-                  Pick up right where you left off.
-                </h2>
-                <p className="mt-4 leading-relaxed text-slate-600 dark:text-slate-300">
-                  Keep an eye on your topic progress, build a study streak, and
-                  save questions for another day. Your study space grows with you.
-                </p>
-                <Link
-                  to="/login"
-                  className="mt-6 inline-flex items-center gap-2 font-semibold text-blue-700 hover:text-blue-900 dark:text-blue-300 dark:hover:text-blue-200"
-                >
-                  Make it yours
-                  <ArrowRight className="h-4 w-4" />
-                </Link>
-              </div>
-              <div className="divide-y divide-slate-200 border-y border-slate-200 dark:divide-slate-700 dark:border-slate-700">
-                {[
-                  {
-                    icon: <CheckCircle className="h-5 w-5" />,
-                    title: 'Topic progress',
-                    description: 'See the topics you have already covered.',
-                  },
-                  {
-                    icon: <Flame className="h-5 w-5" />,
-                    title: 'Study streaks',
-                    description: 'A little practice today keeps the habit going.',
-                  },
-                  {
-                    icon: <Bookmark className="h-5 w-5" />,
-                    title: 'Saved questions',
-                    description: 'Keep the questions you want to revisit close by.',
-                  },
-                ].map((feature) => (
-                  <motion.div
-                    key={feature.title}
-                    initial={isReducedMotion ? false : { opacity: 0, x: 12 }}
-                    whileInView={{ opacity: 1, x: 0 }}
-                    viewport={{ once: true }}
-                    transition={{ duration: isReducedMotion ? 0 : 0.3 }}
-                    className="flex items-start gap-4 py-5"
-                  >
-                    <motion.div
-                      whileHover={isReducedMotion ? undefined : { rotate: -8, scale: 1.08 }}
-                      className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center text-blue-700 dark:text-blue-300"
-                    >
-                      {feature.icon}
-                    </motion.div>
-                    <div>
-                      <h3 className="font-bold">{feature.title}</h3>
-                      <p className="mt-1 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
-                        {feature.description}
-                      </p>
-                    </div>
-                  </motion.div>
-                ))}
-              </div>
-            </div>
-          </motion.section>
+            <div className="rounded-3xl border-2 border-emerald-300 bg-emerald-50 p-8 shadow-lg shadow-emerald-900/5 dark:border-emerald-900/70 dark:bg-emerald-950/30 lg:p-12">
+              <div className="grid gap-8 lg:grid-cols-[0.9fr_1.1fr] lg:items-center lg:gap-16">
+                <div>
+                  <p className="text-sm font-semibold uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+                    Your progress
+                  </p>
+                  <h2 id="learning-path-heading" className="mt-2 text-3xl font-bold sm:text-4xl">
+                    Pick up exactly where you left off.
+                  </h2>
+                  <p className="mt-4 leading-relaxed text-slate-700 dark:text-slate-300">
+                    Topics you have finished, your current streak and the questions you saved are
+                    kept in one place, so starting again takes no effort at all.
+                  </p>
+                  <Button size="lg" asChild className="mt-6 bg-emerald-600 text-white hover:bg-emerald-700">
+                    <Link to="/login" className="flex items-center justify-center gap-2">
+                      Create your free account
+                      <ArrowRight className="h-5 w-5" />
+                    </Link>
+                  </Button>
+                </div>
 
-          <section className="mt-16 border-t border-slate-200 pt-10 text-center dark:border-slate-700 sm:mt-20">
-            <h2 className="text-2xl font-bold sm:text-3xl">Go on, pick a topic.</h2>
-            <p className="mx-auto mt-3 max-w-xl text-slate-600 dark:text-slate-300">
-              Start with one question. See where it takes you.
-            </p>
-            <div className="mt-6 flex flex-col justify-center gap-3 sm:flex-row">
-              <Button size="lg" asChild variant="primary">
-                <Link to="/login">Save my progress</Link>
-              </Button>
-              <Button size="lg" asChild variant="outline">
-                <Link to="/about">What&apos;s Learnmates?</Link>
-              </Button>
+                <div className="grid gap-3">
+                  {progressFeatures.map((feature) => {
+                    const t = TINT[feature.tint];
+                    return (
+                      <motion.div
+                        key={feature.title}
+                        initial={isReducedMotion ? false : { opacity: 0, x: 12 }}
+                        whileInView={{ opacity: 1, x: 0 }}
+                        viewport={{ once: true }}
+                        transition={{ duration: isReducedMotion ? 0 : 0.3 }}
+                        whileHover={isReducedMotion ? undefined : { x: 4 }}
+                        className={`flex items-start gap-4 rounded-2xl border-2 bg-white/70 p-4 dark:bg-slate-900/50 ${t.divider}`}
+                      >
+                        <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${t.icon}`}>
+                          {feature.icon}
+                        </span>
+                        <div>
+                          <h3 className="font-bold text-slate-900 dark:text-slate-50">{feature.title}</h3>
+                          <p className="mt-1 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+                            {feature.description}
+                          </p>
+                        </div>
+                      </motion.div>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
-          </section>
+          </ScrollCrossfade>
+
         </div>
+      </div>
+      </div>
       </div>
     </div>
   );

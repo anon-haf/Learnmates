@@ -1,30 +1,140 @@
 import { PDFDocument, PDFPage } from 'pdf-lib';
+import { embedVisiblePage } from './pdfContentCrop';
 
-// Shared reference-sheet assets (periodic table, A-Level Physics data sheets).
+// Shared reference-sheet assets (periodic table, A-Level Physics data sheets, math formula sheets, IAL booklets).
 
 export const PERIODIC_TABLE_URL = '/documents/Periodic table.pdf';
 export const PHYSICS_AS_DATA_SHEET_URL = '/documents/physics AS data sheet.pdf';
 export const PHYSICS_A2_DATA_SHEET_URL = '/documents/physics A2 data sheet.pdf';
+export const IGCSE_MATH_FORMULA_SHEET_URL = '/documents/IGCSE math formula sheet.pdf';
+export const IGCSE_ADD_MATH_FORMULA_SHEET_URL = '/documents/IGCSE add math formula sheet.pdf';
+export const IAL_MATH_FORMULA_BOOKLET_URL = '/documents/IAL Mathematics Fomula booklet.pdf';
+export const IAL_CHEMISTRY_DATA_BOOKLET_URL = '/documents/IAL Chemistry Data booklet.pdf';
 
 export const A4_WIDTH = 595.28;
 export const A4_HEIGHT = 841.89;
 
 export const isIgcseChemistry = (level?: string, subject?: string) =>
-  level?.toLowerCase() === 'igcse' && Boolean(subject?.toLowerCase().includes('chemistry'));
+  level?.trim().toLowerCase() === 'igcse' && Boolean(subject?.trim().toLowerCase().includes('chemistry'));
 
 export const isCambridgeAlevelChemistry = (level?: string, board?: string, subject?: string) =>
-  level?.toLowerCase() === 'a-level' &&
-  board?.toLowerCase() === 'cambridge' &&
-  Boolean(subject?.toLowerCase().includes('chemistry'));
+  level?.trim().toLowerCase() === 'a-level' &&
+  board?.trim().toLowerCase() === 'cambridge' &&
+  Boolean(subject?.trim().toLowerCase().includes('chemistry'));
 
 // IGCSE Chemistry and Cambridge A-Level Chemistry both get the periodic table.
 export const shouldAppendPeriodicTable = (level?: string, board?: string, subject?: string) =>
   isIgcseChemistry(level, subject) || isCambridgeAlevelChemistry(level, board, subject);
 
 export const isCambridgeAlevelPhysics = (level?: string, board?: string, subject?: string) =>
-  level?.toLowerCase() === 'a-level' &&
-  board?.toLowerCase() === 'cambridge' &&
-  subject?.toLowerCase() === 'physics';
+  level?.trim().toLowerCase() === 'a-level' &&
+  board?.trim().toLowerCase() === 'cambridge' &&
+  subject?.trim().toLowerCase() === 'physics';
+
+export const isIalLevel = (level?: string) => {
+  const l = level?.trim().toLowerCase();
+  return l === 'a-level' || l === 'ial' || l === 'alevel';
+};
+
+export const isIalMath = (level?: string, board?: string, subject?: string) => {
+  const b = board?.trim().toLowerCase();
+  const s = subject?.trim().toLowerCase() || '';
+  return isIalLevel(level) &&
+    b === 'edexcel' &&
+    (s.includes('math') || s.includes('mechanics') || s.includes('statistics'));
+};
+
+export const isIalChemistry = (level?: string, board?: string, subject?: string) => {
+  const b = board?.trim().toLowerCase();
+  const s = subject?.trim().toLowerCase() || '';
+  return isIalLevel(level) &&
+    b === 'edexcel' &&
+    s.includes('chemistry');
+};
+
+export const isIgcseMath = (level?: string, board?: string, subject?: string) =>
+  level?.trim().toLowerCase() === 'igcse' &&
+  board?.trim().toLowerCase() === 'cambridge' &&
+  subject?.trim().toLowerCase() === 'mathematics';
+
+export const isIgcseAddMath = (level?: string, board?: string, subject?: string) =>
+  level?.trim().toLowerCase() === 'igcse' &&
+  board?.trim().toLowerCase() === 'cambridge' &&
+  subject?.trim().toLowerCase() === 'additional mathematics';
+
+export const shouldAppendMathFormulaSheet = (level?: string, board?: string, subject?: string) =>
+  isIgcseMath(level, board, subject);
+
+export const shouldAppendAddMathFormulaSheet = (level?: string, board?: string, subject?: string) =>
+  isIgcseAddMath(level, board, subject);
+
+// Viewer formula sheet/booklet URL (includes IGCSE Math, IGCSE Add Math, and IAL Math).
+export const getMathFormulaSheetUrl = (level?: string, board?: string, subject?: string): string | null => {
+  if (isIgcseMath(level, board, subject)) return IGCSE_MATH_FORMULA_SHEET_URL;
+  if (isIgcseAddMath(level, board, subject)) return IGCSE_ADD_MATH_FORMULA_SHEET_URL;
+  if (isIalMath(level, board, subject)) return IAL_MATH_FORMULA_BOOKLET_URL;
+  return null;
+};
+
+// Export-only formula sheet URL: only IGCSE Math and IGCSE Add Math are printed in exports.
+export const getExportMathFormulaSheetUrl = (level?: string, board?: string, subject?: string): string | null => {
+  if (isIgcseMath(level, board, subject)) return IGCSE_MATH_FORMULA_SHEET_URL;
+  if (isIgcseAddMath(level, board, subject)) return IGCSE_ADD_MATH_FORMULA_SHEET_URL;
+  return null;
+};
+
+export interface DataSheetViewerInfo {
+  url: string;
+  title: string;
+  buttonLabel: string;
+  shortLabel: string;
+  tooltip: string;
+}
+
+export const getDataSheetViewerInfo = (
+  level?: string,
+  board?: string,
+  subject?: string,
+  unit?: string | null,
+): DataSheetViewerInfo | null => {
+  if (isCambridgeAlevelPhysics(level, board, subject)) {
+    return {
+      url: getAlevelPhysicsDataSheetUrl(unit),
+      title: 'Data Sheet',
+      buttonLabel: 'Data Sheet',
+      shortLabel: 'DS',
+      tooltip: 'Open the physics data sheet',
+    };
+  }
+  if (isIalChemistry(level, board, subject)) {
+    return {
+      url: IAL_CHEMISTRY_DATA_BOOKLET_URL,
+      title: 'Data Booklet',
+      buttonLabel: 'Data Booklet',
+      shortLabel: 'DB',
+      tooltip: 'Open the chemistry data booklet',
+    };
+  }
+  return null;
+};
+
+export const getLevelBoardSubjectFromUrl = (
+  url?: string,
+): { level: string; board: string; subject: string } | null => {
+  if (!url) return null;
+  try {
+    const pathname = new URL(url, window.location.origin).pathname;
+    const parts = pathname.split('/').filter(Boolean).map(part => decodeURIComponent(part));
+    if (parts.length < 4) return null;
+    const root = parts[0].toLowerCase();
+    if (root !== 'topicals' && root !== 'questions') return null;
+    const [, rawLevel, board, subject] = parts;
+    const level = rawLevel.toLowerCase() === 'alevel' ? 'a-level' : rawLevel;
+    return { level, board, subject };
+  } catch {
+    return null;
+  }
+};
 
 // AS / A2 (including the *_Practical units) map to their respective data sheet.
 // Anything that is not explicitly A2 falls back to the AS sheet.
@@ -52,13 +162,13 @@ export const addReferencePagesAsA4 = async (
   const created: PDFPage[] = [];
   const copiedPages = await targetDoc.copyPages(sourcePdf, sourcePdf.getPageIndices());
   for (const page of copiedPages) {
-    const { width, height } = page.getSize();
+    const { embedded, width, height } = await embedVisiblePage(targetDoc, page);
+    if (width <= 0 || height <= 0) continue;
     const newPage = targetDoc.addPage([A4_WIDTH, A4_HEIGHT]);
-    const embeddedPage = await targetDoc.embedPage(page);
     const scale = Math.min(A4_WIDTH / width, A4_HEIGHT / height);
     const drawWidth = width * scale;
     const drawHeight = height * scale;
-    newPage.drawPage(embeddedPage, {
+    newPage.drawPage(embedded, {
       x: (A4_WIDTH - drawWidth) / 2,
       y: (A4_HEIGHT - drawHeight) / 2,
       width: drawWidth,

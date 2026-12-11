@@ -4,6 +4,7 @@ import type { StoredAnnotationPage } from './pdfIndexedDBStorage';
 import {
   applyStoredAnnotation,
   eraseIntersectingVectorActions,
+  getCanvasPageBuffer,
 } from './pdfVectorAnnotationStorage';
 import type { VectorAction } from './pdfVectorAnnotationStorage';
 
@@ -62,6 +63,8 @@ export function usePdfAnnotationHistory() {
       ...(base?.pdfPageWidthAtScale1
         ? { pdfPageWidthAtScale1: base.pdfPageWidthAtScale1 }
         : {}),
+      ...(base?.pageBufferWidth ? { pageBufferWidth: base.pageBufferWidth } : {}),
+      ...(base?.pageBufferHeight ? { pageBufferHeight: base.pageBufferHeight } : {}),
       ...(base?.rasterFallback ? { rasterFallback: base.rasterFallback } : {}),
     };
   }, []);
@@ -146,21 +149,26 @@ export function usePdfAnnotationHistory() {
     let actionsAfter = actionsBefore;
     if (vectorAction) {
       const canvas = canvasMapRef.current.get(pageNumber);
+      const buffer = getCanvasPageBuffer(canvas);
+      const refWidth = buffer?.width ?? canvas?.width ?? 0;
+      const refHeight = buffer?.height ?? canvas?.height ?? 0;
       let base = cachedPagesRef.current[pageNumber];
       if (!base && canvas) {
         base = {
-          width: canvas.width,
-          height: canvas.height,
+          width: refWidth,
+          height: refHeight,
           actions: [],
           pdfPageWidthAtScale1,
+          pageBufferWidth: refWidth,
+          pageBufferHeight: refHeight,
         };
         cachedPagesRef.current[pageNumber] = base;
       }
       if (base && pdfPageWidthAtScale1 && pdfPageWidthAtScale1 > 0) {
         base.pdfPageWidthAtScale1 = pdfPageWidthAtScale1;
       }
-      const scaleX = canvas && base?.width ? base.width / canvas.width : 1;
-      const scaleY = canvas && base?.height ? base.height / canvas.height : 1;
+      const scaleX = canvas && base?.width && refWidth ? base.width / refWidth : 1;
+      const scaleY = canvas && base?.height && refHeight ? base.height / refHeight : 1;
       const scaledAction: VectorAction =
         vectorAction.type === 'freehand'
           ? {
@@ -410,6 +418,60 @@ export function usePdfAnnotationHistory() {
     syncAvailability();
   }, [syncAvailability]);
 
+  const replacePageActions = useCallback((
+    pageNumber: number,
+    actionsAfter: VectorAction[],
+    pdfPageWidthAtScale1?: number
+  ) => {
+    if (pdfPageWidthAtScale1 && pdfPageWidthAtScale1 > 0) {
+      pdfPageWidthsRef.current[pageNumber] = pdfPageWidthAtScale1;
+    }
+    const actionsBefore = vectorActionsRef.current[pageNumber] ?? [];
+    const canvas = canvasMapRef.current.get(pageNumber);
+    const base = cachedPagesRef.current[pageNumber];
+    if (!base && canvas) {
+      const pageBuffer = getCanvasPageBuffer(canvas);
+      cachedPagesRef.current[pageNumber] = {
+        width: canvas.width,
+        height: canvas.height,
+        actions: [],
+        pdfPageWidthAtScale1,
+        pageBufferWidth: pageBuffer?.width ?? canvas.width,
+        pageBufferHeight: pageBuffer?.height ?? canvas.height,
+      };
+    }
+    vectorActionsRef.current[pageNumber] = actionsAfter;
+    pastRef.current.push({
+      pageNumber,
+      vectorActionsBefore: actionsBefore,
+      vectorActionsAfter: actionsAfter,
+    });
+    if (pastRef.current.length > MAX_HISTORY) {
+      pastRef.current.shift();
+    }
+    futureRef.current = [];
+    dirtyPagesRef.current.add(pageNumber);
+    setIsDirty(true);
+    syncAvailability();
+
+    if (canvas) {
+      const ctx = canvas.getContext('2d');
+      const updated = buildStoredPage(pageNumber, canvas.width, canvas.height);
+      if (ctx) {
+        if (updated) {
+          void applyStoredAnnotation(
+            ctx,
+            canvas,
+            updated,
+            pdfPageWidthsRef.current[pageNumber] ?? pdfPageWidthAtScale1
+          );
+        } else {
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+        }
+      }
+    }
+  }, [buildStoredPage, syncAvailability]);
+
   const exportAll = useCallback(() => {
     const pages: Record<number, StoredAnnotationPage> = { ...cachedPagesRef.current };
 
@@ -438,6 +500,7 @@ export function usePdfAnnotationHistory() {
     pushAction,
     updateVectorAction,
     removeVectorAction,
+    replacePageActions,
     undo,
     redo,
     clearAll,

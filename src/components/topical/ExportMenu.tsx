@@ -58,8 +58,349 @@ const WORKSHEET_EXPLANATION =
   "When disabled, every question starts on a fresh page with standard margins.";
 
 const INTERLEAVE_MS_EXPLANATION =
-  "Exports each question followed immediately by its mark scheme (Q1, MS1, Q2, MS2...). " +
-  "Ideal for targeted practice where you want the answer key right next to each problem.";
+  "Exports each question followed by its mark scheme. The preview shows a sample question and mark scheme together on one page.";
+
+type ExportPreviewPaperType = 'question' | 'markScheme';
+type ExportPreviewPageKind = ExportPreviewPaperType | 'combined' | 'header';
+
+interface ExportPreviewPage {
+  id: string;
+  kind: ExportPreviewPageKind;
+  questionNumber: number;
+  headerFor?: ExportPreviewPaperType;
+}
+
+interface ExportPreviewProps {
+  worksheetEnabled: boolean;
+  headerPageEnabled: boolean;
+  headerSeparatePageEnabled: boolean;
+  headerSize: number;
+  interleaveMsEnabled: boolean;
+}
+
+const ExportPreviewHeader: React.FC<{
+  height: number;
+  questionNumber: number;
+  markScheme?: boolean;
+  detached?: boolean;
+  rotation?: number;
+  hovered?: boolean;
+  left?: number;
+  top?: number;
+  zIndex?: number;
+  index?: number;
+  onHoverStart?: () => void;
+  onHoverEnd?: () => void;
+}> = ({
+  height,
+  questionNumber,
+  markScheme = false,
+  detached = false,
+  rotation = 0,
+  hovered = false,
+  left = 0,
+  top = 0,
+  zIndex = 0,
+  index = 0,
+  onHoverStart,
+  onHoverEnd,
+}) => (
+    <motion.div
+      initial={{ height: 0, opacity: 0, y: detached ? 32 : 0 }}
+      animate={{
+        height,
+        opacity: 1,
+        y: detached && hovered ? -5 : 0,
+        rotate: detached ? rotation : 0,
+        scale: detached && hovered ? 1.025 : 1,
+      }}
+      exit={{ height: 0, opacity: 0, y: -12 }}
+      transition={{ type: 'spring', stiffness: 250, damping: 22, delay: index * 0.045 }}
+      className={`flex shrink-0 flex-col overflow-hidden ${detached ? 'absolute w-[90px]' : 'mx-auto w-[90%]'}`}
+      style={detached ? { left: left + 17, top, zIndex } : undefined}
+      onHoverStart={detached ? onHoverStart : undefined}
+      onHoverEnd={detached ? onHoverEnd : undefined}
+      aria-label={markScheme ? `Markscheme ${questionNumber} header` : `Question ${questionNumber} header`}
+    >
+      <div
+        className={`flex w-full items-center gap-1 overflow-hidden rounded-[4px] px-1 ${markScheme ? 'bg-[#ffe6a8] text-[#5a4708]' : 'bg-[#e7e9f0] text-gray-700'}`}
+        style={{ height }}
+      >
+        <span className={`h-full w-[3px] shrink-0 rounded-full ${markScheme ? 'bg-amber-500' : 'bg-slate-400'}`} />
+        <span className={`shrink-0 whitespace-nowrap font-bold leading-none ${markScheme ? 'text-[4px]' : 'text-[5px]'}`}>
+          {markScheme ? `Markscheme ${questionNumber}` : `Question ${questionNumber}`}
+        </span>
+        <span className="min-w-0 flex-1 truncate text-center text-[5px] font-semibold leading-none opacity-70">
+          Jun 2026 P41 Q1
+        </span>
+      </div>
+    </motion.div>
+);
+
+const ExportPreviewSheet: React.FC<{
+  page: ExportPreviewPage;
+  left: number;
+  top: number;
+  rotation: number;
+  index: number;
+  paperType: ExportPreviewPaperType;
+  hovered: boolean;
+  onHoverStart: () => void;
+  onHoverEnd: () => void;
+  worksheetEnabled: boolean;
+  headerPageEnabled: boolean;
+  headerSeparatePageEnabled: boolean;
+  headerSize: number;
+}> = ({
+  page,
+  left,
+  top,
+  rotation,
+  index,
+  paperType,
+  hovered,
+  onHoverStart,
+  onHoverEnd,
+  worksheetEnabled,
+  headerPageEnabled,
+  headerSeparatePageEnabled,
+  headerSize,
+}) => {
+  const isQuestion = page.kind === 'question' || page.kind === 'combined';
+  const label = page.kind === 'combined' ? 'Q + MS' : isQuestion ? 'Q' : 'MS';
+  const headerOnOwnPage = !worksheetEnabled && headerPageEnabled && headerSeparatePageEnabled;
+  const showAttachedHeader = headerPageEnabled && !headerOnOwnPage;
+  const headerHeight = headerSize;
+  const sheetZIndex = page.kind === 'question' ? 5 : page.kind === 'markScheme' ? 2 : index + 1;
+
+  if (page.kind === 'header') {
+    return (
+      <ExportPreviewHeader
+        detached
+        height={headerHeight}
+        questionNumber={page.questionNumber}
+        markScheme={paperType === 'markScheme'}
+        rotation={rotation}
+        hovered={hovered}
+        left={left}
+        top={top}
+        zIndex={index + 10}
+        index={index}
+        onHoverStart={onHoverStart}
+        onHoverEnd={onHoverEnd}
+      />
+    );
+  }
+
+  return (
+    <motion.div
+      layout
+      initial={{ opacity: 0, x: 8, y: 32, rotate: rotation + 5, scale: 0.96 }}
+      animate={{ opacity: 1, x: 0, y: hovered ? -5 : 0, rotate: rotation, scale: hovered ? 1.025 : 1 }}
+      exit={{ opacity: 0, x: -8, y: -12, rotate: rotation - 4, scale: 0.96 }}
+      transition={{ type: 'spring', stiffness: 250, damping: 22, delay: index * 0.055 }}
+      onHoverStart={onHoverStart}
+      onHoverEnd={onHoverEnd}
+      className="absolute flex h-[172px] w-[124px] flex-col overflow-hidden rounded-[4px] border border-gray-200/90 bg-white shadow-[0_14px_30px_-10px_rgba(15,23,42,0.35)] dark:border-gray-600"
+      style={{ left, top, zIndex: sheetZIndex }}
+      aria-label={`${label} sample page`}
+    >
+      {showAttachedHeader && (
+        <ExportPreviewHeader
+          height={headerHeight}
+          questionNumber={page.questionNumber}
+          markScheme={page.kind === 'markScheme'}
+        />
+      )}
+
+      <div className={`flex flex-1 flex-col overflow-hidden pt-2.5 ${worksheetEnabled ? 'px-2' : 'px-3'}`}>
+        {isQuestion && (
+          <>
+            <div className="flex items-start gap-1">
+              <span className="mt-[0.5px] shrink-0 text-[6px] font-bold leading-none text-gray-600">1</span>
+              <div className="flex-1 space-y-[3px] pt-[1px]">
+                <div className="h-[3px] w-full rounded-full bg-gray-300" />
+                <div className="h-[3px] w-[62%] rounded-full bg-gray-300" />
+              </div>
+              <span className="shrink-0 text-[6px] font-semibold leading-none text-gray-400">[2]</span>
+            </div>
+            <div className="mt-2.5 space-y-[7px]">
+              <div className="h-px w-full bg-gray-200" />
+              <div className="h-px w-full bg-gray-200" />
+              <div className="h-px w-full bg-gray-200" />
+              <div className="h-px w-full bg-gray-200" />
+            </div>
+          </>
+        )}
+        {page.kind === 'combined' && (
+          <>
+            <div className="space-y-[7px]">
+              <div className="h-px w-full bg-gray-200" />
+              <div className="h-px w-full bg-gray-200" />
+            </div>
+            <div className="mt-2 border-t border-dashed border-purple-300/70 pt-2">
+              <div className="mb-1.5 text-[7px] font-bold uppercase tracking-wide text-purple-600">Mark scheme</div>
+              <div className="flex gap-1.5">
+                <span className="mt-[1px] h-2.5 w-2.5 shrink-0 rounded-[2px] bg-purple-200" />
+                <div className="flex-1 space-y-[4px] pt-[1px]">
+                  <div className="h-[3px] w-full rounded-full bg-purple-300" />
+                  <div className="h-[3px] w-3/4 rounded-full bg-gray-200" />
+                </div>
+              </div>
+            </div>
+          </>
+        )}
+        {page.kind === 'markScheme' && (
+          <div className="space-y-2">
+            <div className="flex gap-1.5">
+              <span className="mt-[1px] h-2.5 w-2.5 shrink-0 rounded-[2px] bg-purple-200" />
+              <div className="flex-1 space-y-[4px] pt-[1px]">
+                <div className="h-[3px] w-full rounded-full bg-purple-300" />
+                <div className="h-[3px] w-2/3 rounded-full bg-gray-200" />
+              </div>
+            </div>
+            <div className="flex gap-1.5">
+              <span className="mt-[1px] h-2.5 w-2.5 shrink-0 rounded-[2px] bg-purple-200" />
+              <div className="flex-1 space-y-[4px] pt-[1px]">
+                <div className="h-[3px] w-4/5 rounded-full bg-purple-300" />
+                <div className="h-[3px] w-1/2 rounded-full bg-gray-200" />
+              </div>
+            </div>
+          </div>
+        )}
+
+        <span
+          className={`absolute bottom-1 right-1 rounded-[3px] px-1 py-[1px] text-[6px] font-bold leading-none ${
+            page.kind === 'markScheme'
+              ? 'bg-purple-100 text-purple-600'
+              : page.kind === 'combined'
+              ? 'bg-indigo-100 text-indigo-600'
+              : 'bg-blue-100 text-blue-600'
+          }`}
+        >
+          {label}
+        </span>
+      </div>
+    </motion.div>
+  );
+};
+
+const ExportPreview: React.FC<ExportPreviewProps> = ({
+  worksheetEnabled,
+  headerPageEnabled,
+  headerSeparatePageEnabled,
+  headerSize,
+  interleaveMsEnabled,
+}) => {
+  const [hoveredPaper, setHoveredPaper] = useState<ExportPreviewPaperType | null>(null);
+  const headerOnOwnPage = !worksheetEnabled && headerPageEnabled && headerSeparatePageEnabled;
+  const questionHeader: ExportPreviewPage = {
+    id: 'question-header',
+    kind: 'header',
+    questionNumber: 1,
+    headerFor: 'question',
+  };
+  const markSchemeHeader: ExportPreviewPage = {
+    id: 'mark-scheme-header',
+    kind: 'header',
+    questionNumber: 1,
+    headerFor: 'markScheme',
+  };
+  const pages: ExportPreviewPage[] = interleaveMsEnabled
+    ? [
+        ...(headerOnOwnPage ? [questionHeader] : []),
+        { id: 'question-and-mark-scheme', kind: 'combined', questionNumber: 1 },
+      ]
+    : [
+        ...(headerOnOwnPage ? [questionHeader] : []),
+        { id: 'question-paper', kind: 'question', questionNumber: 1 },
+        ...(headerOnOwnPage ? [markSchemeHeader] : []),
+        { id: 'mark-scheme-paper', kind: 'markScheme', questionNumber: 1 },
+      ];
+  const previewLabel = interleaveMsEnabled
+    ? 'Question + mark scheme on one page'
+    : 'Question paper · Mark scheme';
+
+  return (
+    <div className="relative overflow-hidden rounded-xl border border-gray-200 bg-gray-50 p-3 shadow-sm dark:border-gray-700 dark:bg-gray-900/50">
+      {/* Dot-grid "print workspace" backdrop (light / dark variants) */}
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-0 opacity-70 dark:hidden"
+        style={{
+          backgroundImage:
+            "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16'%3E%3Cpath d='M16 0H0V16' fill='none' stroke='%23cbd5e1' stroke-width='1'/%3E%3C/svg%3E\")",
+          backgroundSize: '16px 16px',
+        }}
+      />
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-0 hidden opacity-40 dark:block"
+        style={{
+          backgroundImage:
+            "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16'%3E%3Cpath d='M16 0H0V16' fill='none' stroke='%23475569' stroke-width='1'/%3E%3C/svg%3E\")",
+          backgroundSize: '16px 16px',
+        }}
+      />
+      <div className="relative mb-2 flex justify-end">
+        <motion.span
+          key={previewLabel}
+          initial={{ opacity: 0, y: 16 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-white px-2 py-0.5 text-[10px] font-semibold tracking-wide text-gray-600 shadow-sm dark:border-gray-600 dark:bg-gray-800 dark:text-gray-300"
+        >
+          <span className="h-1.5 w-1.5 rounded-full bg-blue-500" />
+          {previewLabel}
+        </motion.span>
+      </div>
+      <div
+        role="img"
+        aria-label={interleaveMsEnabled
+          ? 'A single paper showing a question and its mark scheme on the same page.'
+          : 'Two overlapping papers: the question paper and the mark scheme.'}
+        className={`relative mx-auto w-full max-w-[252px] ${headerOnOwnPage ? 'h-[236px]' : 'h-[204px]'}`}
+      >
+        <div className="absolute inset-x-1 bottom-1 top-2 rounded-xl bg-gray-100/60 dark:bg-gray-800/40" />
+        <AnimatePresence initial={false}>
+          {pages.map((page, index) => {
+            const isSeparateHeader = page.kind === 'header';
+            const isCombined = page.kind === 'combined';
+            const paperType: ExportPreviewPaperType =
+              page.kind === 'markScheme' || page.headerFor === 'markScheme' ? 'markScheme' : 'question';
+            const left = isSeparateHeader
+              ? interleaveMsEnabled ? 64 : page.headerFor === 'markScheme' ? 110 : 18
+              : isCombined ? 64 : headerOnOwnPage ? (page.kind === 'question' ? 18 : 110) : page.kind === 'question' ? 28 : 92;
+            const top = isSeparateHeader
+              ? 8
+              : headerOnOwnPage ? headerSize + 14 : isCombined ? 18 : page.kind === 'question' ? 10 : 22;
+            const rotation = isCombined || (isSeparateHeader && interleaveMsEnabled)
+              ? -2
+              : paperType === 'question' ? -4 : 4;
+
+            return (
+              <ExportPreviewSheet
+                key={page.id}
+                page={page}
+                left={left}
+                top={top}
+                rotation={rotation}
+                index={index}
+                paperType={paperType}
+                hovered={hoveredPaper === paperType}
+                onHoverStart={() => setHoveredPaper(paperType)}
+                onHoverEnd={() => setHoveredPaper(null)}
+                worksheetEnabled={worksheetEnabled}
+                headerPageEnabled={headerPageEnabled}
+                headerSeparatePageEnabled={headerSeparatePageEnabled}
+                headerSize={headerSize}
+              />
+            );
+          })}
+        </AnimatePresence>
+      </div>
+    </div>
+  );
+};
 
 const ExportMenu: React.FC<ExportMenuProps> = ({
   onExport,
@@ -389,7 +730,7 @@ const ExportMenu: React.FC<ExportMenuProps> = ({
           animate={{ opacity: 1, x: 0 }}
           exit={{ opacity: 0, x: -8 }}
           transition={{ duration: 0.15, ease: 'easeOut' }}
-          className="fixed inset-x-4 top-24 max-h-[85vh] overflow-y-auto sm:static sm:absolute sm:inset-auto sm:right-full sm:mr-2 sm:top-0 w-auto sm:w-80 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-3.5 shadow-2xl z-50"
+          className="fixed inset-x-4 top-24 max-h-[85vh] overflow-y-auto md:static md:absolute md:inset-auto md:right-full md:mr-2 md:top-0 w-auto md:w-[660px] rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-3.5 shadow-2xl z-[80]"
         >
           {/* Header */}
           <div className="flex items-center justify-between pb-2 border-b border-gray-200 dark:border-gray-700/80 mb-2.5">
@@ -416,7 +757,18 @@ const ExportMenu: React.FC<ExportMenuProps> = ({
             </button>
           </div>
 
-          <div className="space-y-2.5">
+          <div className="grid gap-3 md:grid-cols-[270px_minmax(0,1fr)]">
+            <div className="md:col-start-1 md:row-start-1">
+              <ExportPreview
+                worksheetEnabled={worksheetEnabled}
+                headerPageEnabled={headerPageEnabled}
+                headerSeparatePageEnabled={headerSeparatePageEnabled}
+                headerSize={localHeaderSize}
+                interleaveMsEnabled={interleaveMsEnabled}
+              />
+            </div>
+
+            <div className="space-y-2.5 md:col-start-2 md:row-start-1">
             {/* 1. Worksheet style or not */}
             {showWorksheetOption && (
               <div className="flex items-center justify-between gap-2 rounded-lg p-2 hover:bg-gray-50 dark:hover:bg-gray-700/60 transition-colors">
@@ -546,10 +898,10 @@ const ExportMenu: React.FC<ExportMenuProps> = ({
                 />
                 <div>
                   <div className="text-xs sm:text-sm font-medium text-gray-800 dark:text-gray-200">
-                    MS right after Question
+                    Mark scheme after each question
                   </div>
                   <div className="text-[11px] text-gray-500 dark:text-gray-400">
-                    Interleave mark schemes (Q1, MS1, Q2, MS2...)
+                    Keep each answer with its question
                   </div>
                 </div>
               </label>
@@ -673,6 +1025,7 @@ const ExportMenu: React.FC<ExportMenuProps> = ({
                 </div>
               </div>
             )}
+          </div>
           </div>
 
           {/* Footer with Done button */}

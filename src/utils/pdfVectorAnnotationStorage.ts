@@ -257,6 +257,13 @@ export type StoredVectorPage = {
   actions: VectorAction[];
   pdfPageWidthAtScale1?: number;
   rasterFallback?: string;
+  /** Width/height of the actual PDF page raster inside the (possibly taller)
+   *  annotation canvas. When the canvas is extended with extra annotatable
+   *  space below the page, the page raster is anchored at the canvas top-left
+   *  and these keep stroke sizes/scaling tied to the page rather than the
+   *  extended canvas. */
+  pageBufferWidth?: number;
+  pageBufferHeight?: number;
 };
 
 export type StoredVectorAnnotations = {
@@ -265,6 +272,31 @@ export type StoredVectorAnnotations = {
   savedAt: number;
   pages: Record<string, StoredVectorPage>;
 };
+
+/**
+ * Maps an annotation canvas to the size of the PDF page raster it contains.
+ * The page is always anchored at the canvas top-left, so coordinates are in the
+ * same space; only stroke sizing/scaling needs to know the page region.
+ */
+const canvasPageBuffers = new WeakMap<
+  HTMLCanvasElement,
+  { width: number; height: number }
+>();
+
+export function setCanvasPageBuffer(
+  canvas: HTMLCanvasElement,
+  width: number,
+  height: number
+) {
+  canvasPageBuffers.set(canvas, { width, height });
+}
+
+export function getCanvasPageBuffer(
+  canvas: HTMLCanvasElement | null | undefined
+): { width: number; height: number } | undefined {
+  if (!canvas) return undefined;
+  return canvasPageBuffers.get(canvas);
+}
 
 const STORAGE_PREFIX = 'pdf-annotations-vector:';
 
@@ -357,13 +389,21 @@ export function exportCanvasAnnotation(
 }
 
 /**
- * Redraw all vector actions and raster fallback onto a canvas
+ * Redraw all vector actions and raster fallback onto a canvas.
+ *
+ * `pageBufferWidth`/`pageBufferHeight` describe the size of the actual PDF
+ * page raster inside the annotation canvas. When the canvas is extended with
+ * extra annotatable space below the page, the page raster is anchored at the
+ * canvas top-left, so the page shares the canvas coordinate origin and strokes
+ * are simply sized relative to the page raster (not the extended canvas).
  */
 export function applyStoredAnnotation(
   ctx: CanvasRenderingContext2D,
   canvas: HTMLCanvasElement,
   stored: StoredVectorPage,
-  pdfPageWidthAtScale1?: number
+  pdfPageWidthAtScale1?: number,
+  pageBufferWidth?: number,
+  pageBufferHeight?: number
 ): Promise<void> {
   return new Promise((resolve) => {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -380,37 +420,60 @@ export function applyStoredAnnotation(
     const storedWidth = stored.width > 0 ? stored.width : canvas.width;
     const storedHeight = stored.height > 0 ? stored.height : canvas.height;
 
+    // The page raster may be smaller than the canvas when extra annotatable
+    // space was added below the page. The page shares the canvas top-left
+    // origin, so strokes are sized relative to the page raster only.
+    const canvasBuffer = getCanvasPageBuffer(canvas);
+    const pageW =
+      pageBufferWidth ??
+      canvasBuffer?.width ??
+      stored.pageBufferWidth ??
+      canvas.width;
+    const pageH =
+      pageBufferHeight ??
+      canvasBuffer?.height ??
+      stored.pageBufferHeight ??
+      canvas.height;
+    const offsetX = 0;
+    const offsetY = 0;
+
     const applyVectors = () => {
       for (const action of stored.actions) {
         if (action.type === 'freehand') {
           applyStroke(
             ctx,
             action,
-            canvas.width,
-            canvas.height,
             storedWidth,
             storedHeight,
-            pageWidthScale1
+            pageWidthScale1,
+            offsetX,
+            offsetY,
+            pageW,
+            pageH
           );
         } else if (action.type === 'text') {
           applyText(
             ctx,
             action,
-            canvas.width,
-            canvas.height,
             storedWidth,
             storedHeight,
-            pageWidthScale1
+            pageWidthScale1,
+            offsetX,
+            offsetY,
+            pageW,
+            pageH
           );
         } else {
           applyShape(
             ctx,
             action,
-            canvas.width,
-            canvas.height,
             storedWidth,
             storedHeight,
-            pageWidthScale1
+            pageWidthScale1,
+            offsetX,
+            offsetY,
+            pageW,
+            pageH
           );
         }
       }
@@ -429,7 +492,7 @@ export function applyStoredAnnotation(
       img.onload = () => {
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = 'high';
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, offsetX, offsetY, pageW, pageH);
         applyVectors();
         done();
       };
@@ -439,7 +502,7 @@ export function applyStoredAnnotation(
       };
       img.src = stored.rasterFallback;
       if (img.complete && img.naturalWidth > 0) {
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, offsetX, offsetY, pageW, pageH);
         applyVectors();
         done();
       }
@@ -457,14 +520,22 @@ export function redrawAfterVectorErase(
   remainingActions: VectorAction[],
   storedWidth: number,
   storedHeight: number,
-  pdfPageWidthAtScale1: number
+  pdfPageWidthAtScale1: number,
+  pageBufferWidth?: number,
+  pageBufferHeight?: number
 ) {
   const remainingSet = new Set(remainingActions);
   const erasedActions = previousActions.filter((action) => !remainingSet.has(action));
   if (erasedActions.length === 0) return;
 
+  const canvasBuffer = getCanvasPageBuffer(canvas);
+  const pageW = pageBufferWidth ?? canvasBuffer?.width ?? canvas.width;
+  const pageH = pageBufferHeight ?? canvasBuffer?.height ?? canvas.height;
+  const offsetX = 0;
+  const offsetY = 0;
+
   const coordinateScale =
-    pdfPageWidthAtScale1 > 0 ? storedWidth / pdfPageWidthAtScale1 : 1;
+    pdfPageWidthAtScale1 > 0 ? pageW / pdfPageWidthAtScale1 : 1;
   const erasedBounds = erasedActions.reduce((bounds, action) => {
     const pathBounds = getPathBounds(actionPath(action, coordinateScale));
     const radius = action.type === 'text'
@@ -483,19 +554,19 @@ export function redrawAfterVectorErase(
     maxY: -Infinity,
   });
 
-  const scaleX = storedWidth > 0 ? canvas.width / storedWidth : 1;
-  const scaleY = storedHeight > 0 ? canvas.height / storedHeight : 1;
-  const left = Math.max(0, erasedBounds.minX * scaleX);
-  const top = Math.max(0, erasedBounds.minY * scaleY);
-  const right = Math.min(canvas.width, erasedBounds.maxX * scaleX);
-  const bottom = Math.min(canvas.height, erasedBounds.maxY * scaleY);
+  const scaleX = storedWidth > 0 ? pageW / storedWidth : 1;
+  const scaleY = storedHeight > 0 ? pageH / storedHeight : 1;
+  const left = Math.max(0, erasedBounds.minX * scaleX + offsetX);
+  const top = Math.max(0, erasedBounds.minY * scaleY + offsetY);
+  const right = Math.min(canvas.width, erasedBounds.maxX * scaleX + offsetX);
+  const bottom = Math.min(canvas.height, erasedBounds.maxY * scaleY + offsetY);
   if (right <= left || bottom <= top) return;
 
   const clipBounds = {
-    minX: left / scaleX,
-    minY: top / scaleY,
-    maxX: right / scaleX,
-    maxY: bottom / scaleY,
+    minX: (left - offsetX) / scaleX,
+    minY: (top - offsetY) / scaleY,
+    maxX: (right - offsetX) / scaleX,
+    maxY: (bottom - offsetY) / scaleY,
   };
   ctx.clearRect(left, top, right - left, bottom - top);
   ctx.save();
@@ -521,31 +592,37 @@ export function redrawAfterVectorErase(
       applyStroke(
         ctx,
         action,
-        canvas.width,
-        canvas.height,
         storedWidth,
         storedHeight,
-        pdfPageWidthAtScale1
+        pdfPageWidthAtScale1,
+        offsetX,
+        offsetY,
+        pageW,
+        pageH
       );
     } else if (action.type === 'text') {
       applyText(
         ctx,
         action,
-        canvas.width,
-        canvas.height,
         storedWidth,
         storedHeight,
-        pdfPageWidthAtScale1
+        pdfPageWidthAtScale1,
+        offsetX,
+        offsetY,
+        pageW,
+        pageH
       );
     } else {
       applyShape(
         ctx,
         action,
-        canvas.width,
-        canvas.height,
         storedWidth,
         storedHeight,
-        pdfPageWidthAtScale1
+        pdfPageWidthAtScale1,
+        offsetX,
+        offsetY,
+        pageW,
+        pageH
       );
     }
   }
@@ -730,19 +807,21 @@ export function getVectorTextBounds(
 function applyText(
   ctx: CanvasRenderingContext2D,
   annotation: VectorText,
-  canvasWidth: number,
-  canvasHeight: number,
   storedWidth: number,
   storedHeight: number,
-  pageWidthScale1: number
+  pageWidthScale1: number,
+  offsetX: number,
+  offsetY: number,
+  pageW: number,
+  pageH: number
 ) {
-  const sx = storedWidth > 0 ? canvasWidth / storedWidth : 1;
-  const sy = storedHeight > 0 ? canvasHeight / storedHeight : 1;
+  const sx = storedWidth > 0 ? pageW / storedWidth : 1;
+  const sy = storedHeight > 0 ? pageH / storedHeight : 1;
   drawVectorText(
     ctx,
     annotation,
-    { x: annotation.position.x * sx, y: annotation.position.y * sy },
-    canvasWidth,
+    { x: annotation.position.x * sx + offsetX, y: annotation.position.y * sy + offsetY },
+    pageW,
     pageWidthScale1
   );
 }
@@ -750,16 +829,18 @@ function applyText(
 function applyStroke(
   ctx: CanvasRenderingContext2D,
   stroke: VectorStroke,
-  canvasWidth: number,
-  canvasHeight: number,
   storedWidth: number,
   storedHeight: number,
-  pageWidthScale1: number
+  pageWidthScale1: number,
+  offsetX: number,
+  offsetY: number,
+  pageW: number,
+  pageH: number
 ) {
   if (stroke.points.length === 0) return;
 
-  const sx = storedWidth > 0 ? canvasWidth / storedWidth : 1;
-  const sy = storedHeight > 0 ? canvasHeight / storedHeight : 1;
+  const sx = storedWidth > 0 ? pageW / storedWidth : 1;
+  const sy = storedHeight > 0 ? pageH / storedHeight : 1;
 
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
@@ -769,21 +850,21 @@ function applyStroke(
     ctx.strokeStyle = stroke.color;
     ctx.lineWidth = pdfStrokeWidthInCanvasPixels(
       stroke.size,
-      canvasWidth,
+      pageW,
       pageWidthScale1
     );
   } else {
     ctx.globalCompositeOperation = 'destination-out';
     ctx.lineWidth = pdfStrokeWidthInCanvasPixels(
       stroke.size,
-      canvasWidth,
+      pageW,
       pageWidthScale1
     );
   }
 
   const points = stroke.points.map((point) => ({
-    x: point.x * sx,
-    y: point.y * sy,
+    x: point.x * sx + offsetX,
+    y: point.y * sy + offsetY,
   }));
 
   if (points.length === 1) {
@@ -828,27 +909,29 @@ function applyStroke(
 function applyShape(
   ctx: CanvasRenderingContext2D,
   shape: VectorShape,
-  canvasWidth: number,
-  canvasHeight: number,
   storedWidth: number,
   storedHeight: number,
-  pageWidthScale1: number
+  pageWidthScale1: number,
+  offsetX: number,
+  offsetY: number,
+  pageW: number,
+  pageH: number
 ) {
-  const sx = storedWidth > 0 ? canvasWidth / storedWidth : 1;
-  const sy = storedHeight > 0 ? canvasHeight / storedHeight : 1;
+  const sx = storedWidth > 0 ? pageW / storedWidth : 1;
+  const sy = storedHeight > 0 ? pageH / storedHeight : 1;
 
   ctx.globalCompositeOperation = 'source-over';
   ctx.strokeStyle = shape.color;
   ctx.lineWidth = pdfStrokeWidthInCanvasPixels(
     shape.size,
-    canvasWidth,
+    pageW,
     pageWidthScale1
   );
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
-  const start = { x: shape.start.x * sx, y: shape.start.y * sy };
-  const end = { x: shape.end.x * sx, y: shape.end.y * sy };
+  const start = { x: shape.start.x * sx + offsetX, y: shape.start.y * sy + offsetY };
+  const end = { x: shape.end.x * sx + offsetX, y: shape.end.y * sy + offsetY };
   const width = end.x - start.x;
   const height = end.y - start.y;
 
@@ -869,6 +952,235 @@ function applyShape(
   }
 
   ctx.stroke();
+}
+
+/**
+ * Draw a single vector action straight onto a page canvas whose buffer already
+ * shares the action's coordinate space (no extra scaling). Used to commit
+ * instrument traces (ruler lines, compass circles) onto the ink layer without a
+ * full redraw.
+ */
+export function drawVectorActionOnCanvas(
+  ctx: CanvasRenderingContext2D,
+  canvas: HTMLCanvasElement,
+  action: VectorAction,
+  pdfPageWidthAtScale1?: number
+) {
+  if (action.type === 'text') {
+    applyText(ctx, action, canvas.width, canvas.height, pdfPageWidthAtScale1 ?? canvas.width, 0, 0, canvas.width, canvas.height);
+    return;
+  }
+  if (action.type === 'freehand') {
+    applyStroke(ctx, action, canvas.width, canvas.height, pdfPageWidthAtScale1 ?? canvas.width, 0, 0, canvas.width, canvas.height);
+    return;
+  }
+  applyShape(
+    ctx,
+    action,
+    canvas.width,
+    canvas.height,
+    pdfPageWidthAtScale1 ?? canvas.width,
+    0,
+    0,
+    canvas.width,
+    canvas.height
+  );
+}
+
+/**
+ * Selects indices of vector actions whose path either lies inside the lasso
+ * polygon or is touched by the lasso path as the user moves over it.
+ */
+export function selectVectorActionsByLasso(
+  actions: VectorAction[],
+  lassoPoints: Point[],
+  coordinateScale: number,
+  hitRadius: number
+): number[] {
+  if (lassoPoints.length === 0) return [];
+  const lassoBounds = getPathBounds(lassoPoints);
+  const selected: number[] = [];
+  actions.forEach((action, index) => {
+    if (action.type === 'freehand' && action.tool === 'eraser') return;
+    const path = actionPath(action, coordinateScale);
+    if (path.length === 0) return;
+
+    const actionRadius = (action.size * coordinateScale) / 2;
+    const effectiveRadius = hitRadius + actionRadius;
+    const bounds = getPathBounds(path);
+    const overlaps =
+      bounds.maxX + effectiveRadius >= lassoBounds.minX &&
+      bounds.minX - effectiveRadius <= lassoBounds.maxX &&
+      bounds.maxY + effectiveRadius >= lassoBounds.minY &&
+      bounds.minY - effectiveRadius <= lassoBounds.maxY;
+    if (!overlaps) return;
+
+    if (action.type === 'text') {
+      const touchedText =
+        lassoPoints.some((pt) => pointInPolygon(pt, path)) ||
+        pathsWithinDistance(lassoPoints, path, hitRadius);
+      if (touchedText) selected.push(index);
+      return;
+    }
+
+    const hitByTouch = pathsWithinDistance(lassoPoints, path, effectiveRadius);
+    const insidePolygon =
+      lassoPoints.length >= 3 && path.some((pt) => pointInPolygon(pt, lassoPoints));
+    if (hitByTouch || insidePolygon) {
+      selected.push(index);
+    }
+  });
+  return selected;
+}
+
+export function getVectorActionsBounds(
+  actions: VectorAction[],
+  indices: number[],
+  coordinateScale: number
+): { minX: number; minY: number; maxX: number; maxY: number } | null {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const index of indices) {
+    const action = actions[index];
+    if (!action) continue;
+    const path = actionPath(action, coordinateScale);
+    if (path.length === 0) continue;
+    const b = getPathBounds(path);
+    const pad = (action.size * coordinateScale) / 2;
+    minX = Math.min(minX, b.minX - pad);
+    minY = Math.min(minY, b.minY - pad);
+    maxX = Math.max(maxX, b.maxX + pad);
+    maxY = Math.max(maxY, b.maxY + pad);
+  }
+  if (!Number.isFinite(minX)) return null;
+  return { minX, minY, maxX, maxY };
+}
+
+export function translateVectorAction(
+  action: VectorAction,
+  dx: number,
+  dy: number
+): VectorAction {
+  if (action.type === 'freehand') {
+    return {
+      ...action,
+      points: action.points.map((p) => ({ x: p.x + dx, y: p.y + dy })),
+    };
+  }
+  if (action.type === 'text') {
+    return {
+      ...action,
+      position: { x: action.position.x + dx, y: action.position.y + dy },
+    };
+  }
+  return {
+    ...action,
+    start: { x: action.start.x + dx, y: action.start.y + dy },
+    end: { x: action.end.x + dx, y: action.end.y + dy },
+  };
+}
+
+export function scaleVectorAction(
+  action: VectorAction,
+  originX: number,
+  originY: number,
+  scale: number
+): VectorAction {
+  const scalePt = (p: Point): Point => ({
+    x: originX + (p.x - originX) * scale,
+    y: originY + (p.y - originY) * scale,
+  });
+  if (action.type === 'freehand') {
+    return {
+      ...action,
+      points: action.points.map(scalePt),
+      size: Math.max(0.5, action.size * scale),
+    };
+  }
+  if (action.type === 'text') {
+    return {
+      ...action,
+      position: scalePt(action.position),
+      size: Math.max(4, action.size * scale),
+      ...(action.width ? { width: Math.max(16, action.width * scale) } : {}),
+    };
+  }
+  return {
+    ...action,
+    start: scalePt(action.start),
+    end: scalePt(action.end),
+    size: Math.max(0.5, action.size * scale),
+  };
+}
+
+export function rotateVectorAction(
+  action: VectorAction,
+  centerX: number,
+  centerY: number,
+  angleRad: number,
+  coordinateScale = 1
+): VectorAction {
+  const cos = Math.cos(angleRad);
+  const sin = Math.sin(angleRad);
+  const rotPt = (p: Point): Point => {
+    const dx = p.x - centerX;
+    const dy = p.y - centerY;
+    return {
+      x: centerX + dx * cos - dy * sin,
+      y: centerY + dx * sin + dy * cos,
+    };
+  };
+  if (action.type === 'freehand') {
+    return {
+      ...action,
+      points: action.points.map(rotPt),
+    };
+  }
+  if (action.type === 'text') {
+    return {
+      ...action,
+      position: rotPt(action.position),
+    };
+  }
+  if (action.type === 'line') {
+    return {
+      ...action,
+      start: rotPt(action.start),
+      end: rotPt(action.end),
+    };
+  }
+  // Rectangles and ellipses become rotated polylines so they can rotate to any angle.
+  if (action.type === 'rectangle') {
+    const corners = actionPath(action, coordinateScale);
+    const dense: Point[] = [];
+    const stepsPerEdge = 8;
+    for (let i = 0; i < corners.length - 1; i++) {
+      const a = corners[i];
+      const b = corners[i + 1];
+      for (let s = 0; s < stepsPerEdge; s++) {
+        const t = s / stepsPerEdge;
+        dense.push(rotPt({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }));
+      }
+    }
+    if (corners.length > 0) dense.push(rotPt(corners[0]));
+    return {
+      type: 'freehand',
+      tool: 'pen',
+      points: dense,
+      color: action.color,
+      size: action.size,
+    };
+  }
+  const pts = actionPath(action, coordinateScale).map(rotPt);
+  return {
+    type: 'freehand',
+    tool: 'pen',
+    points: pts,
+    color: action.color,
+    size: action.size,
+  };
 }
 
 export type StoredAnnotationPage = StoredVectorPage;

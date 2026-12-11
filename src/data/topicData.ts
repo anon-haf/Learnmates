@@ -17,7 +17,18 @@ type TopicDataRawEntry = {
 const topicDataRaw: Record<string, TopicDataRawEntry> = {
   "P3-Math-T1": {
     videos: [],
-    resources: [],
+    resources: [
+      {
+        id: "r1",
+        title: "Algebra and functions (a.aseer)",
+        url: "/documents/alevel/edexcel/Pure Mathematics/Pure 3/Algebra and functions (a.aseer).pdf",
+      },
+      {
+        id: "r2",
+        title: "Modulus (a.aseer)",
+        url: "/documents/alevel/edexcel/Pure Mathematics/Pure 3/Modulus (a.aseer).pdf",
+      },
+    ],
     quizzes: [
       {
         id: "q1",
@@ -40,7 +51,13 @@ const topicDataRaw: Record<string, TopicDataRawEntry> = {
 
   "P3-Math-T3": {
     videos: [],
-    resources: [],
+    resources: [
+      {
+        id: "r1",
+        title: "Trigonometry (a.aseer)",
+        url: "/documents/alevel/edexcel/Pure Mathematics/Pure 3/Trigonometry (a.aseer).pdf",
+      },
+    ],
     quizzes: [
       {
         id: "q1",
@@ -54,7 +71,13 @@ const topicDataRaw: Record<string, TopicDataRawEntry> = {
   },
   "P3-Math-T4": {
     videos: [],
-    resources: [],
+    resources: [
+      {
+        id: "r1",
+        title: "Exponential & Natural logarithmic (a.aseer)",
+        url: "/documents/alevel/edexcel/Pure Mathematics/Pure 3/Exponential & Natural logarithmic (a.aseer).pdf",
+      },
+    ],
     quizzes: [
       {
         id: "q1",
@@ -68,7 +91,13 @@ const topicDataRaw: Record<string, TopicDataRawEntry> = {
   },
   "P3-Math-T5": {
     videos: [],
-    resources: [],
+    resources: [
+      {
+        id: "r1",
+        title: "Differentiation (a.aseer)",
+        url: "/documents/alevel/edexcel/Pure Mathematics/Pure 3/Differentiation (a.aseer).pdf",
+      },
+    ],
     quizzes: [
       {
         id: "q1",
@@ -82,7 +111,13 @@ const topicDataRaw: Record<string, TopicDataRawEntry> = {
   },
   "P3-Math-T6": {
     videos: [],
-    resources: [],
+    resources: [
+      {
+        id: "r1",
+        title: "Integration (a.aseer)",
+        url: "/documents/alevel/edexcel/Pure Mathematics/Pure 3/Integration (a.aseer).pdf",
+      },
+    ],
     quizzes: [
       {
         id: "q1",
@@ -96,7 +131,13 @@ const topicDataRaw: Record<string, TopicDataRawEntry> = {
   },
   "P3-Math-T7": {
     videos: [],
-    resources: [],
+    resources: [
+      {
+        id: "r1",
+        title: "Numeric methods (a.aseer)",
+        url: "/documents/alevel/edexcel/Pure Mathematics/Pure 3/Numeric methods (a.aseer).pdf",
+      },
+    ],
     quizzes: [
       {
         id: "q1",
@@ -4324,6 +4365,11 @@ const topicDataRaw: Record<string, TopicDataRawEntry> = {
   "Physics-CH22": {
     videos: [],
     resources: [
+      {
+        id: "r3",
+        title: "Quantum Physics (HAF)",
+        url: "/documents/alevel/cambridge/Physics/22-Quantum physics/Quantum Physics (HAF).pdf",
+      },
       {
         id: "r2",
         title: "Quantum physics notes (Yuhao Yang)",

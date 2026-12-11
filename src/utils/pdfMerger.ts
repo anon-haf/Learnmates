@@ -2,7 +2,11 @@ import { PDFDocument, rgb, StandardFonts } from 'pdf-lib';
 import { resolveFromR2, getAssetAuthHeaders, fetchR2AsBlob } from './r2Utils';
 import { isEdexcelIALPureMathOrMechanics } from './topicalHelpers';
 import { embedVisiblePage } from './pdfContentCrop';
-import { PERIODIC_TABLE_URL, isCambridgeAlevelPhysics, getAlevelPhysicsDataSheetUrl, shouldAppendPeriodicTable, insertReferencePagesAsA4, addReferencePagesAsA4 } from './referenceSheets';
+import {
+  prependCambridgeChemSectionBToPdfBytes,
+  shouldPrependCambridgeChemSectionB,
+} from './cambridgeChemSectionB';
+import { PERIODIC_TABLE_URL, isCambridgeAlevelPhysics, getAlevelPhysicsDataSheetUrl, shouldAppendPeriodicTable, insertReferencePagesAsA4, addReferencePagesAsA4, getExportMathFormulaSheetUrl } from './referenceSheets';
 
 export interface MergeItem {
   id: string; // Used to identify the question number
@@ -239,6 +243,7 @@ export const generateMergedPDF = async (
     subject?: string;
     unit?: string;
     isEdexcelPureOrMech?: boolean;
+    isFullPaper?: boolean;
   }
 ): Promise<Blob> => {
   const mergedPdf = await PDFDocument.create();
@@ -309,6 +314,22 @@ export const generateMergedPDF = async (
       if (!arrayBuffer || arrayBuffer.byteLength === 0) {
         console.warn(`[PDF Merge] No data received for question ${questionNumber}`);
         return null;
+      }
+
+      const parsedQNum = /^\d+$/.test(String(questionNumber)) ? parseInt(String(questionNumber), 10) : null;
+      if (
+        typeLabel === 'Question' &&
+        shouldPrependCambridgeChemSectionB({
+          level: options?.level,
+          board: options?.board,
+          subject: options?.subject,
+          fileNameOrUrl: fileUrl,
+          questionNumber: parsedQNum,
+          fullPaperOnly: Boolean(options?.isFullPaper),
+        })
+      ) {
+        const modified = await prependCambridgeChemSectionBToPdfBytes(arrayBuffer);
+        arrayBuffer = modified.buffer.slice(modified.byteOffset, modified.byteOffset + modified.byteLength) as ArrayBuffer;
       }
 
       console.log(`[PDF Merge] Received ${arrayBuffer.byteLength} bytes for question ${questionNumber}`);
@@ -411,6 +432,65 @@ export const generateMergedPDF = async (
     }
   }
 
+  const placeRenderItem = (item: RenderItem) => {
+    let scaledWidth: number;
+    let scaledHeight: number;
+
+    if (item.type === 'pdfPage') {
+      // Preserve 1:1 PDF point scale (72 pt = 1 inch) so physical measurements
+      // (e.g. ruler tool) match the original individual paper, only scaling down
+      // if the source page exceeds A4 dimensions.
+      let scale = item.width > A4_WIDTH ? A4_WIDTH / item.width : 1;
+      scaledWidth = item.width * scale;
+      scaledHeight = item.height * scale;
+
+      if (scaledHeight > A4_HEIGHT) {
+        scale = A4_HEIGHT / item.height;
+        scaledWidth = item.width * scale;
+        scaledHeight = A4_HEIGHT;
+      }
+    } else {
+      let scale = PRINTABLE_WIDTH / item.width;
+      scaledWidth = PRINTABLE_WIDTH;
+      scaledHeight = item.height * scale;
+
+      // If a single item is taller than a whole A4 page, scale it down to fit the page height
+      if (scaledHeight > PRINTABLE_HEIGHT) {
+        scale = PRINTABLE_HEIGHT / item.height;
+        scaledWidth = item.width * scale;
+        scaledHeight = PRINTABLE_HEIGHT;
+      }
+    }
+
+    const effectiveBottomMargin = scaledHeight > PRINTABLE_HEIGHT
+      ? Math.max(0, (A4_HEIGHT - scaledHeight) / 2)
+      : MARGIN;
+
+    // Check if it fits on the current page
+    if (currentY - scaledHeight < effectiveBottomMargin) {
+      // If the current page isn't empty, create a new one
+      if (currentY < A4_HEIGHT - MARGIN) {
+        currentPage = mergedPdf.addPage([A4_WIDTH, A4_HEIGHT]);
+        currentY = A4_HEIGHT - MARGIN;
+      }
+    }
+
+    if (scaledHeight > PRINTABLE_HEIGHT) {
+      currentY = A4_HEIGHT - Math.max(0, (A4_HEIGHT - scaledHeight) / 2);
+    }
+
+    const x = (A4_WIDTH - scaledWidth) / 2; // Center horizontally
+    const y = currentY - scaledHeight;
+
+    if (item.type === 'pdfPage') {
+      currentPage.drawPage(item.embedded, { x, y, width: scaledWidth, height: scaledHeight });
+    } else {
+      currentPage.drawImage(item.image, { x, y, width: scaledWidth, height: scaledHeight });
+    }
+
+    currentY = y - SPACING;
+  };
+
   if (isEdexcelPureOrMech) {
     // For Edexcel IAL Pure Math & Mechanics past papers:
     // Keep each question on its own page, and if that question takes up > 1/2 of its page, add an additional blank page.
@@ -434,33 +514,7 @@ export const generateMergedPDF = async (
       }
 
       for (const item of group.items) {
-        let scale = PRINTABLE_WIDTH / item.width;
-        let scaledWidth = PRINTABLE_WIDTH;
-        let scaledHeight = item.height * scale;
-
-        if (scaledHeight > PRINTABLE_HEIGHT) {
-          scale = PRINTABLE_HEIGHT / item.height;
-          scaledWidth = item.width * scale;
-          scaledHeight = PRINTABLE_HEIGHT;
-        }
-
-        if (currentY - scaledHeight < MARGIN) {
-          if (currentY < A4_HEIGHT - MARGIN) {
-            currentPage = mergedPdf.addPage([A4_WIDTH, A4_HEIGHT]);
-            currentY = A4_HEIGHT - MARGIN;
-          }
-        }
-
-        const x = MARGIN + (PRINTABLE_WIDTH - scaledWidth) / 2;
-        const y = currentY - scaledHeight;
-
-        if (item.type === 'pdfPage') {
-          currentPage.drawPage(item.embedded, { x, y, width: scaledWidth, height: scaledHeight });
-        } else {
-          currentPage.drawImage(item.image, { x, y, width: scaledWidth, height: scaledHeight });
-        }
-
-        currentY = y - SPACING;
+        placeRenderItem(item);
       }
 
       const usedHeightOnPage = (A4_HEIGHT - MARGIN) - currentY;
@@ -477,36 +531,7 @@ export const generateMergedPDF = async (
     }
   } else {
     for (const item of renderItems) {
-      let scale = PRINTABLE_WIDTH / item.width;
-      let scaledWidth = PRINTABLE_WIDTH;
-      let scaledHeight = item.height * scale;
-
-      // If a single item is taller than a whole A4 page, scale it down to fit the page height
-      if (scaledHeight > PRINTABLE_HEIGHT) {
-        scale = PRINTABLE_HEIGHT / item.height;
-        scaledWidth = item.width * scale;
-        scaledHeight = PRINTABLE_HEIGHT;
-      }
-
-      // Check if it fits on the current page
-      if (currentY - scaledHeight < MARGIN) {
-        // If the current page isn't empty, create a new one
-        if (currentY < A4_HEIGHT - MARGIN) {
-          currentPage = mergedPdf.addPage([A4_WIDTH, A4_HEIGHT]);
-          currentY = A4_HEIGHT - MARGIN;
-        }
-      }
-
-      const x = MARGIN + (PRINTABLE_WIDTH - scaledWidth) / 2; // Center horizontally
-      const y = currentY - scaledHeight;
-
-      if (item.type === 'pdfPage') {
-        currentPage.drawPage(item.embedded, { x, y, width: scaledWidth, height: scaledHeight });
-      } else {
-        currentPage.drawImage(item.image, { x, y, width: scaledWidth, height: scaledHeight });
-      }
-
-      currentY = y - SPACING;
+      placeRenderItem(item);
     }
   }
 
@@ -524,6 +549,21 @@ export const generateMergedPDF = async (
       await insertReferencePagesAsA4(mergedPdf, dataSheetPdf, 0);
     } catch (error) {
       console.warn('Failed to prepend physics data sheet to past-paper export:', error);
+    }
+  }
+
+  // IGCSE Math / Add Math question papers get the formula sheet as the very first page on A4.
+  const mathFormulaSheetUrl = getExportMathFormulaSheetUrl(options?.level, options?.board, options?.subject);
+  if (typeLabel === 'Question' && mathFormulaSheetUrl) {
+    try {
+      const sheetUrl = new URL(mathFormulaSheetUrl, window.location.origin).href;
+      const response = await fetchWithTimeout(sheetUrl, 20000);
+      if (!response.ok) throw new Error(`Math formula sheet request failed: ${response.status}`);
+
+      const sheetPdf = await PDFDocument.load(await response.arrayBuffer());
+      await insertReferencePagesAsA4(mergedPdf, sheetPdf, 0);
+    } catch (error) {
+      console.warn('Failed to prepend math formula sheet to past-paper export:', error);
     }
   }
 

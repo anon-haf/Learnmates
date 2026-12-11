@@ -2,7 +2,11 @@
 import { InstagramLogo, DiscordLogo, GithubLogo } from 'phosphor-react';
 import { Link } from 'react-router-dom';
 
-const Footer: React.FC = () => {
+const Footer: React.FC<{ isHomePage?: boolean }> = ({ isHomePage = false }) => {
+  const footerTheme = isHomePage
+    ? 'border-t border-slate-200 bg-slate-50 text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100'
+    : 'bg-gray-200 dark:bg-gray-800 text-white';
+
   const scrollTop = () => {
     try {
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -12,7 +16,7 @@ const Footer: React.FC = () => {
   };
 
   return (
-    <footer className="bg-gray-200 dark:bg-gray-800 text-white mt-auto">
+    <footer className={`${footerTheme} mt-auto`}>
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
         <div className="flex flex-col md:flex-row justify-between items-start gap-8 md:gap-12">
           {/* Left section - Logo with Help Us and Legal */}
@@ -108,6 +112,15 @@ const Footer: React.FC = () => {
               >
                 About
               </Link>
+              {/* Temporarily hidden
+              <Link
+                to="/team"
+                className="text-gray-600 dark:text-gray-200 hover:text-blue-400 transition-colors duration-200"
+                onClick={scrollTop}
+              >
+                Team
+              </Link>
+              */}
             </div>
 
             {/* Curriculum Subsection */}
@@ -194,7 +207,9 @@ const Footer: React.FC = () => {
         </div>
 
         {/* Divider */}
-        <div className="border-t border-gray-700 mt-8 pt-6">
+        <div
+          className={`border-t ${isHomePage ? 'border-slate-200 dark:border-slate-700' : 'border-gray-700'} mt-8 pt-6`}
+        >
           <p className="text-xs text-gray-500 text-center">Made with passion for learners worldwide</p>
         </div>
       </div>

@@ -244,9 +244,16 @@ const TopicPage: React.FC = () => {
   const topicalSelectionQuery = showTopicalGenerator && topicalBoard && topic
     ? getTopicalSelectionQuery({ subject: topicalSubject, level: routeType, board: topicalBoard }, topic.title)
     : null;
-  const topicalGeneratorTo = topicalSelectionQuery
-    ? `${topicalGeneratorPath}?topics=${encodeURIComponent(topicalSelectionQuery)}`
-    : topicalGeneratorPath;
+  const topicalGeneratorTo = (() => {
+    if (!topicalGeneratorPath) return '';
+    if (!topicalSelectionQuery) return topicalGeneratorPath;
+    const query = `?topics=${encodeURIComponent(topicalSelectionQuery)}`;
+    // The path may carry a branch hash (e.g. .../Mathematics#Pure%20Mathematics);
+    // the query must come before the hash so it is parsed as search params.
+    const hashIndex = topicalGeneratorPath.indexOf('#');
+    if (hashIndex === -1) return `${topicalGeneratorPath}${query}`;
+    return `${topicalGeneratorPath.slice(0, hashIndex)}${query}${topicalGeneratorPath.slice(hashIndex)}`;
+  })();
 
   const [pageMeta, setPageMeta] = useState<any | null>(null);
   useEffect(() => {

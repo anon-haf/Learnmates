@@ -18,6 +18,16 @@ import { filterCountableTopics, isRevisionTopic } from '../utils/subjectProgress
 import { useEngagement } from '../context/EngagementContext';
 import { useRouteBase, withBase } from '../utils/routeBase';
 import { getSubjectPaths, hasTopicalsForSubject } from '../utils/favoriteSubjects';
+import {
+  UNIFIED_MATH_SUBJECT,
+  EDEXCEL_MATH_BRANCHES,
+  isEdexcelMathBranch,
+  isUnifiedMathLabel,
+  isUnifiedMathBranch,
+  readBranchFromHash,
+  toBranchHash,
+  type EdexcelMathBranch,
+} from '../utils/unifiedMathSubject';
 import { Card, Badge, Button } from '@/components/ui';
 
 
@@ -40,17 +50,52 @@ const CurriculumPage: React.FC = () => {
 
   const availableLevels = Object.keys(curriculumData);
   const selectedLevel = typeParam && availableLevels.includes(typeParam) ? typeParam : 'igcse';
+
+  // Edexcel IAL Mathematics is shown as one subject; Pure / Mechanics /
+  // Statistics are switchable branches while the topic data still maps back to
+  // each branch's real subject.
+  const isUnifiedMathGroup = isUnifiedMathLabel(selectedLevel, selectedBoard, selectedSubject);
+  const [mathBranch, setMathBranch] = useState<EdexcelMathBranch>(() => readBranchFromHash(location.hash));
+  const effectiveSubject = isUnifiedMathGroup ? mathBranch : selectedSubject;
+
   const selectedSubjectCode = selectedSubject && selectedBoard
     ? getSubjectQualificationCode(selectedLevel, selectedBoard, selectedSubject)
     : null;
-  const subjectPaths = selectedSubject && selectedBoard
-    ? getSubjectPaths({ subject: selectedSubject, level: selectedLevel, board: selectedBoard }, base)
+  const subjectPaths = effectiveSubject && selectedBoard
+    ? getSubjectPaths({ subject: effectiveSubject, level: selectedLevel, board: selectedBoard }, base)
     : null;
-  const showTopicalLinks = selectedSubject && selectedBoard
-    ? hasTopicalsForSubject({ subject: selectedSubject, level: selectedLevel, board: selectedBoard })
+  const showTopicalLinks = effectiveSubject && selectedBoard
+    ? hasTopicalsForSubject({ subject: effectiveSubject, level: selectedLevel, board: selectedBoard })
     : false;
   const curriculum = curriculumData[selectedLevel as keyof typeof curriculumData];
   const navigate = useNavigate();
+
+  // Legacy branch URLs (/curriculum/a-level/edexcel/Pure%20Mathematics) redirect
+  // to the unified Mathematics URL with the branch carried in the hash.
+  useEffect(() => {
+    if (selectedBoard && subjectParam && isUnifiedMathBranch(selectedLevel, selectedBoard, subjectParam)) {
+      navigate(
+        `${curriculumPath(selectedLevel, selectedBoard, encodeURIComponent(UNIFIED_MATH_SUBJECT))}${toBranchHash(subjectParam)}`,
+        { replace: true }
+      );
+    }
+  }, [selectedLevel, selectedBoard, subjectParam]);
+
+  // Keep the active branch in sync with the URL hash.
+  useEffect(() => {
+    if (!isUnifiedMathGroup) return;
+    setMathBranch(readBranchFromHash(location.hash));
+  }, [location.hash, isUnifiedMathGroup]);
+
+  const handleMathBranchChange = (branch: EdexcelMathBranch) => {
+    setMathBranch(branch);
+    if (selectedBoard) {
+      navigate(
+        `${curriculumPath(selectedLevel, selectedBoard, encodeURIComponent(UNIFIED_MATH_SUBJECT))}${toBranchHash(branch)}`,
+        { replace: true }
+      );
+    }
+  };
 
   const boardTopics = useMemo<Topic[]>(() => {
     return (curriculum && selectedBoard && (selectedBoard === 'cambridge' || selectedBoard === 'edexcel'))
@@ -59,10 +104,20 @@ const CurriculumPage: React.FC = () => {
   }, [curriculum, selectedBoard]);
 
   const subjectTopics = useMemo<Topic[]>(() => {
-    return selectedSubject
-      ? boardTopics.filter((t: Topic) => t.subject === selectedSubject)
+    return effectiveSubject
+      ? boardTopics.filter((t: Topic) => t.subject === effectiveSubject)
       : [];
-  }, [selectedSubject, boardTopics]);
+  }, [effectiveSubject, boardTopics]);
+
+  // Subjects shown on the subject picker, with the Edexcel IAL maths branches
+  // collapsed into a single "Mathematics" entry.
+  const subjectOptions = useMemo<string[]>(() => {
+    const raw: string[] = Array.from(new Set(boardTopics.map((t: Topic) => t.subject)));
+    if (selectedBoard === 'edexcel' && selectedLevel === 'a-level' && raw.some(isEdexcelMathBranch)) {
+      return [...raw.filter((s) => !isEdexcelMathBranch(s)), UNIFIED_MATH_SUBJECT];
+    }
+    return raw;
+  }, [boardTopics, selectedBoard, selectedLevel]);
 
   const getTopicResources = (topicId: string) => topicData[topicId]?.resources ?? [];
 
@@ -173,7 +228,7 @@ const CurriculumPage: React.FC = () => {
   // Step 2: Select Subject
   if (!selectedSubject) {
     if (!curriculum || !selectedBoard) return null;
-    const subjects: string[] = Array.from(new Set(boardTopics.map((t: Topic) => t.subject)));
+    const subjects: string[] = subjectOptions;
     return (
       <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-16 flex flex-col items-center">
         <Helmet>
@@ -208,7 +263,12 @@ const CurriculumPage: React.FC = () => {
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: 0.1 }}
                 className="flex flex-col items-start rounded-2xl shadow-sm bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-6 py-8 sm:px-8 sm:py-10 lg:px-8 lg:py-10 transform hover:-translate-y-1 hover:shadow-md hover:border-blue-300 dark:hover:border-blue-700 transition-all duration-200 focus:outline-none focus:ring-4 focus:ring-blue-100 dark:focus:ring-blue-900 group"
-                onClick={() => navigate(curriculumPath(selectedLevel, selectedBoard!, encodeURIComponent(subject)))}
+                onClick={() => {
+                  const target = curriculumPath(selectedLevel, selectedBoard!, encodeURIComponent(subject));
+                  // Only the Edexcel a-level group gets the default-branch hash;
+                  // Cambridge/IGCSE "Mathematics" is a plain subject.
+                  navigate(isUnifiedMathLabel(selectedLevel, selectedBoard, subject) ? `${target}${toBranchHash(EDEXCEL_MATH_BRANCHES[0])}` : target);
+                }}
               >
                 <div className="flex items-center mb-4">
                   <div className="bg-blue-100 dark:bg-blue-900 w-12 h-12 p-2 rounded-md mr-2 transform transition-transform group-hover:scale-103">
@@ -271,6 +331,27 @@ const CurriculumPage: React.FC = () => {
           {curriculum.description}
         </p>
         <div className="mt-4 text-lg text-neutral-700 dark:text-neutral-300">Board: <span className="font-semibold">{selectedBoard}</span></div>
+        {isUnifiedMathGroup && (
+          <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+            <span className="text-sm font-medium text-neutral-600 dark:text-neutral-300">Branch</span>
+            <div className="inline-flex rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-100 dark:bg-neutral-900 p-1">
+              {EDEXCEL_MATH_BRANCHES.map((branch) => (
+                <button
+                  key={branch}
+                  type="button"
+                  onClick={() => handleMathBranchChange(branch)}
+                  className={`px-3 py-1.5 text-sm rounded-md transition-colors ${
+                    mathBranch === branch
+                      ? 'bg-blue-600 text-white'
+                      : 'text-neutral-700 dark:text-neutral-200 hover:bg-neutral-200 dark:hover:bg-neutral-800'
+                  }`}
+                >
+                  {branch}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         {showTopicalLinks && subjectPaths && (
           <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
             <Button asChild variant="secondary">
@@ -298,6 +379,16 @@ const CurriculumPage: React.FC = () => {
       </motion.div>
 
       {/* Topics Grid */}
+      {isUnifiedMathGroup && subjectTopics.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-neutral-300 dark:border-neutral-700 bg-white dark:bg-slate-800 px-6 py-16 text-center">
+          <h2 className="text-lg font-semibold text-neutral-900 dark:text-white mb-2">
+            {mathBranch} content coming soon
+          </h2>
+          <p className="text-sm text-neutral-500 dark:text-neutral-400">
+            Resources for the {mathBranch} branch of Edexcel IAL Mathematics are on the way. Switch to another branch to keep studying.
+          </p>
+        </div>
+      ) : (
       <TopicGroupList
         topics={subjectTopics}
         focusTopicId={focusTopicId}
@@ -334,7 +425,7 @@ const CurriculumPage: React.FC = () => {
                   <div className={`w-1 rounded-full flex-shrink-0 bg-gradient-to-b ${topicColor}`} style={{ height: '100%', minHeight: '80px' }} />
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-1.5 mb-2 flex-wrap">
-                      <span className="text-xs font-medium text-neutral-600 dark:text-neutral-400 uppercase tracking-wide">{topic.subject}</span>
+                      <span className="text-xs font-medium text-neutral-600 dark:text-neutral-400 uppercase tracking-wide">{selectedSubject}</span>
                       {topic.group && (
                         <Badge variant="outline" size="xs" className="bg-primary-100 dark:bg-primary-900 text-primary-700 dark:text-primary-200">
                           {topic.group}
@@ -371,7 +462,7 @@ const CurriculumPage: React.FC = () => {
                   <div className="flex-1 p-5 flex flex-col bg-white dark:bg-gray-700">
                     <div className="flex items-center gap-2 mb-3 flex-wrap">
                       <span className="text-xs font-medium text-neutral-600 dark:text-neutral-400 uppercase tracking-wide">
-                        {topic.subject}
+                        {selectedSubject}
                       </span>
                       {topic.group && (
                         <Badge variant="outline" size="xs" className="bg-primary-100 dark:bg-primary-900 text-primary-700 dark:text-primary-200">
@@ -419,6 +510,7 @@ const CurriculumPage: React.FC = () => {
           );
         }}
       />
+      )}
 
       {/* Call to Action */}
 

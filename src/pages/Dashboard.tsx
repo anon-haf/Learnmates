@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { motion } from 'framer-motion';
 import { Link, useNavigate } from 'react-router-dom';
 import { Helmet } from 'react-helmet-async';
-import { ArrowRight, Bookmark, Plus, X, Pencil, Sparkles } from 'lucide-react';
+import { ArrowRight, Bookmark, Plus, X, Pencil, Sparkles, Heart } from 'lucide-react';
 import { useUser } from '../context/UserContext';
 import { useAuth } from '../context/AuthContext';
 import { useUserRole } from '../hooks/useUserRole';
@@ -25,12 +25,14 @@ import { getSubjectIcon } from '../utils/subjectIcons';
 import { updateStreakAndDays, StreakData, DayData } from '../utils/streakUtils';
 import AddSubjectModal from '../components/AddSubjectModal';
 import SubjectProgressBars from '../components/SubjectProgressBars';
+import { HomeBookmarks } from '../components/HomeBookmarks';
 import { useEngagementRevision } from '../hooks/useEngagementRevision';
 import { getGroupedSubjectProgress } from '../utils/subjectProgressGroups';
 import { topicData } from '../data/topicData';
 import { getSubjectQualificationCode } from '../data/examTimings';
 import { fetchProfile, loadFavoriteSubjectsForUser, syncFavoriteSubjectsToDb } from '../utils/profileSync';
 import { useRouteBase } from '../utils/routeBase';
+import { isUnifiedMathLabel, isEdexcelMathBranch } from '../utils/unifiedMathSubject';
 import { Card, Button, Badge } from '@/components/ui';
 
 const welcomeVariations = [
@@ -147,7 +149,13 @@ const Dashboard: React.FC = () => {
     const levelKey = getLevelKey(fav.level);
     const curriculum = curriculumData[levelKey];
     if (!curriculum) return [];
-    return curriculum.boards[fav.board]?.topics.filter((topic) => topic.subject === fav.subject) ?? [];
+    const topics = curriculum.boards[fav.board]?.topics ?? [];
+    // The unified "Mathematics" subject aggregates every branch's topics so its
+    // progress reflects the whole subject rather than a single branch.
+    if (isUnifiedMathLabel(fav.level, fav.board, fav.subject)) {
+      return topics.filter((topic) => isEdexcelMathBranch(topic.subject));
+    }
+    return topics.filter((topic) => topic.subject === fav.subject);
   };
 
   const getTopicResources = (topicId: string) => topicData[topicId]?.resources ?? [];
@@ -384,6 +392,44 @@ const Dashboard: React.FC = () => {
           </div>
 
           <div className="lg:col-span-1 space-y-8">
+            <motion.div variants={itemVariants}>
+              <Card
+                variant="elevated"
+                padding="lg"
+                className="overflow-hidden border-rose-200 bg-gradient-to-br from-rose-50 via-white to-orange-50 dark:border-rose-900/60 dark:from-rose-950/40 dark:via-gray-800 dark:to-orange-950/30"
+              >
+                <div className="flex items-start gap-4">
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-rose-100 text-rose-600 dark:bg-rose-900/50 dark:text-rose-300">
+                    <Heart className="h-5 w-5" aria-hidden="true" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold uppercase tracking-[0.18em] text-rose-600 dark:text-rose-300">
+                      Support Learnmates
+                    </p>
+                    <h3 className="mt-1 text-xl font-bold text-neutral-900 dark:text-white">
+                      Built for students, not profit
+                    </h3>
+                  </div>
+                </div>
+                <p className="mt-4 text-sm leading-6 text-neutral-600 dark:text-neutral-300">
+                  Learnmates is independently run and freely available. Your support helps cover hosting,
+                  create better resources, and keep this learning community growing.
+                </p>
+                <Button
+                  asChild
+                  variant="primary"
+                  size="lg"
+                  fullWidth
+                  className="mt-5 bg-rose-600 hover:bg-rose-700 focus-visible:ring-rose-500/30 dark:bg-rose-600 dark:hover:bg-rose-500"
+                >
+                  <Link to="/donate" className="flex items-center justify-center gap-2">
+                    Support Us
+                    <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                  </Link>
+                </Button>
+              </Card>
+            </motion.div>
+
             {streakLoading ? (
               <motion.div variants={itemVariants}>
                 <Card variant="elevated" padding="lg" className="border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
@@ -459,6 +505,10 @@ const Dashboard: React.FC = () => {
                 </Card>
               </motion.div>
             ) : null}
+
+            <motion.div variants={itemVariants}>
+              <HomeBookmarks />
+            </motion.div>
 
             {user && user.recentCourses.length > 0 && (
               <motion.div variants={itemVariants}>

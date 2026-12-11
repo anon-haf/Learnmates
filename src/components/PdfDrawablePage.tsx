@@ -1,13 +1,22 @@
 import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { Page } from 'react-pdf';
+import { RotateCw, Scaling, Trash2 } from 'lucide-react';
 import {
   applyStoredAnnotation,
+  drawVectorActionOnCanvas,
   drawVectorText,
   eraseIntersectingVectorActions,
+  getCanvasPageBuffer,
+  getVectorActionsBounds,
   getVectorTextBounds,
   isPointOnVectorText,
   redrawAfterVectorErase,
+  rotateVectorAction,
+  scaleVectorAction,
+  selectVectorActionsByLasso,
+  setCanvasPageBuffer,
   StoredAnnotationPage,
+  translateVectorAction,
 } from '../utils/pdfVectorAnnotationStorage';
 import type { VectorAction } from '../utils/pdfVectorAnnotationStorage';
 import {
@@ -34,7 +43,7 @@ const A4_ASPECT = 297 / 210;
 // re-encode the whole canvas, which is a major source of jank.
 const encodedPreviewKeys = new Set<string>();
 
-export type DrawTool = 'pen' | 'eraser' | 'line' | 'rectangle' | 'ellipse' | 'text';
+export type DrawTool = 'pen' | 'eraser' | 'line' | 'rectangle' | 'ellipse' | 'text' | 'lasso';
 
 interface PdfDrawablePageProps {
   mode?: 'inline' | 'modal';
@@ -44,6 +53,11 @@ interface PdfDrawablePageProps {
   /** Percentage (100 = 100%). Drives PDF canvas resolution after zoom settles. */
   renderZoom?: number;
   renderScale?: number;
+  /**
+   * Inline-only: stretch this page's annotation surface to fill the empty
+   * space below it so short questions can be annotated in the whitespace.
+   */
+  fillContainer?: boolean;
   pdfCacheKey?: string;
   drawingEnabled?: boolean;
   drawTool?: DrawTool;
@@ -57,6 +71,7 @@ interface PdfDrawablePageProps {
   onTextActionSelect?: (pageNumber: number, actionIndex: number | null, action: VectorAction | null, isEditing?: boolean) => void;
   onTextActionUpdate?: (pageNumber: number, actionIndex: number, action: VectorAction, pdfPageWidthAtScale1: number) => void;
   onTextActionDelete?: (pageNumber: number, actionIndex: number, pdfPageWidthAtScale1: number) => void;
+  onReplacePageActions?: (pageNumber: number, actions: VectorAction[], pdfPageWidthAtScale1: number) => void;
   onCanvasMount?: (pageNumber: number, canvas: HTMLCanvasElement | null) => void;
   onActionComplete?: (
     pageNumber: number,
@@ -68,6 +83,8 @@ interface PdfDrawablePageProps {
   restoredAnnotation?: StoredAnnotationPage | null;
   getRestoredAnnotation?: () => StoredAnnotationPage | null;
   onPageAspectMeasured?: (pageNumber: number, aspect: number) => void;
+  /** Render an A4 blank white page instead of a PDF page (used for user scratchpad pages). */
+  isBlankPage?: boolean;
 }
 
 function shouldAnnotateWithPointer(
@@ -351,6 +368,7 @@ const PdfDrawablePageInner: React.FC<PdfDrawablePageProps> = ({
   pageWidth,
   renderZoom = 100,
   renderScale,
+  fillContainer = false,
   pdfCacheKey,
   drawingEnabled = false,
   drawTool = 'pen',
@@ -363,6 +381,7 @@ const PdfDrawablePageInner: React.FC<PdfDrawablePageProps> = ({
   onTextActionSelect,
   onTextActionUpdate,
   onTextActionDelete,
+  onReplacePageActions,
   onCanvasMount,
   onActionComplete,
   onDrawingActiveChange,
@@ -370,6 +389,7 @@ const PdfDrawablePageInner: React.FC<PdfDrawablePageProps> = ({
   restoredAnnotation = null,
   getRestoredAnnotation,
   onPageAspectMeasured,
+  isBlankPage = false,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const drawCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -399,6 +419,7 @@ const PdfDrawablePageInner: React.FC<PdfDrawablePageProps> = ({
   const onTextActionSelectRef = useRef(onTextActionSelect);
   const onTextActionUpdateRef = useRef(onTextActionUpdate);
   const onTextActionDeleteRef = useRef(onTextActionDelete);
+  const onReplacePageActionsRef = useRef(onReplacePageActions);
   const onActionCompleteRef = useRef(onActionComplete);
   const onDrawingActiveChangeRef = useRef(onDrawingActiveChange);
   const allowTouchNavigationRef = useRef(allowTouchNavigation);
@@ -432,6 +453,10 @@ const PdfDrawablePageInner: React.FC<PdfDrawablePageProps> = ({
   const renderIdentityRef = useRef(renderIdentity);
   renderIdentityRef.current = renderIdentity;
   const [pageHeight, setPageHeight] = useState(() => pageWidth * A4_ASPECT);
+  // On-screen height of the whitespace below the page that should also be
+  // drawable (inline mode only). Kept in screen pixels so it can be added to
+  // the zoom-scaled page height.
+  const [extraDrawHeight, setExtraDrawHeight] = useState(0);
   const [pagePreview, setPagePreview] = useState<{
     pdfKey: string;
     renderKey: string | null;
@@ -444,6 +469,25 @@ const PdfDrawablePageInner: React.FC<PdfDrawablePageProps> = ({
       ? { pdfKey: pdfCacheKey, renderKey: pageRenderCacheKey, src: cached.dataUrl }
       : null;
   });
+  const [lassoSelection, setLassoSelection] = useState<{
+    indices: number[];
+    bounds: { minX: number; minY: number; maxX: number; maxY: number };
+    storedWidth: number;
+    storedHeight: number;
+  } | null>(null);
+  const lassoSelectionRef = useRef(lassoSelection);
+  lassoSelectionRef.current = lassoSelection;
+  const lassoDragRef = useRef<{
+    mode: 'selecting' | 'moving' | 'scaling' | 'rotating';
+    pointerId: number;
+    startStored: Point;
+    lastDx: number;
+    lastDy: number;
+    lastScale: number;
+    startAngle: number;
+    lastAngle: number;
+    unselectedPainted?: boolean;
+  } | null>(null);
   const [textEditor, setTextEditor] = useState<TextEditorState | null>(null);
   const textEditorStateRef = useRef(textEditor);
   textEditorStateRef.current = textEditor;
@@ -492,6 +536,7 @@ const PdfDrawablePageInner: React.FC<PdfDrawablePageProps> = ({
     onTextActionSelectRef.current = onTextActionSelect;
     onTextActionUpdateRef.current = onTextActionUpdate;
     onTextActionDeleteRef.current = onTextActionDelete;
+    onReplacePageActionsRef.current = onReplacePageActions;
     onActionCompleteRef.current = onActionComplete;
     onDrawingActiveChangeRef.current = onDrawingActiveChange;
     allowTouchNavigationRef.current = allowTouchNavigation;
@@ -505,6 +550,7 @@ const PdfDrawablePageInner: React.FC<PdfDrawablePageProps> = ({
     onTextActionSelect,
     onTextActionUpdate,
     onTextActionDelete,
+    onReplacePageActions,
     onActionComplete,
     onDrawingActiveChange,
     allowTouchNavigation,
@@ -582,21 +628,52 @@ const PdfDrawablePageInner: React.FC<PdfDrawablePageProps> = ({
     setPageHeight(pageWidth * aspect);
 
     const cssWidth = pdfCanvas.clientWidth || displayWidth;
-    const cssHeight = pdfCanvas.clientHeight || cssWidth * aspect;
+    const pageCssHeight = pdfCanvas.clientHeight || cssWidth * aspect;
     // Match the PDF canvas raster so the vector strokes we re-draw are not
     // upscaled into a blurry overlay.
-    const buffer = annotationBufferSize(pdfCanvas.width, pdfCanvas.height);
+    const pageBuffer = annotationBufferSize(pdfCanvas.width, pdfCanvas.height);
+    const bufferWidth = pageBuffer.width;
+    let bufferHeight = pageBuffer.height;
+
+    // Inline mode: grow the overlay downwards to cover the empty space below a
+    // short page. The PDF page stays anchored at the canvas top-left, so only
+    // the extra space below becomes drawable.
+    const extra = fillContainer ? extraDrawHeight : 0;
+    // Measure the on-screen zoom from the rendered PDF canvas rather than the
+    // debounced zoom prop, so the extension tracks live pinch/scroll zooming.
+    const renderedHeight = pdfCanvas.getBoundingClientRect().height;
+    const onScreenScale =
+      pageCssHeight > 0 && renderedHeight > 0
+        ? Math.max(0.01, renderedHeight / pageCssHeight)
+        : 1;
+    let containerLayoutHeight = pageCssHeight;
+
+    if (extra > 0) {
+      containerLayoutHeight = pageCssHeight + extra / onScreenScale;
+      bufferHeight = Math.max(
+        bufferHeight,
+        Math.round(bufferWidth * (containerLayoutHeight / cssWidth))
+      );
+    }
+
+    // Only override the container height when we actually extend the page,
+    // otherwise let it size naturally to the rendered PDF.
+    container.style.height = extra > 0 ? `${containerLayoutHeight}px` : '';
+
     const syncCanvas = (canvas: HTMLCanvasElement) => {
       let resized = false;
-      if (canvas.width !== buffer.width || canvas.height !== buffer.height) {
-        canvas.width = buffer.width;
-        canvas.height = buffer.height;
+      if (canvas.width !== bufferWidth || canvas.height !== bufferHeight) {
+        canvas.width = bufferWidth;
+        canvas.height = bufferHeight;
         resized = true;
       }
       canvas.style.top = `${pdfCanvas.offsetTop}px`;
       canvas.style.left = `${pdfCanvas.offsetLeft}px`;
       canvas.style.width = `${cssWidth}px`;
-      canvas.style.height = `${cssHeight}px`;
+      canvas.style.height = `${containerLayoutHeight}px`;
+      // Remember the real page-raster region so stroke scaling and undo/redo
+      // stay tied to the page rather than the taller overlay canvas.
+      setCanvasPageBuffer(canvas, pageBuffer.width, pageBuffer.height);
       return resized;
     };
 
@@ -608,7 +685,14 @@ const PdfDrawablePageInner: React.FC<PdfDrawablePageProps> = ({
     if (live && syncCanvas(live)) {
       liveCtxRef.current = null;
     }
-  }, [displayWidth, onPageAspectMeasured, pageNumber, pageWidth]);
+  }, [
+    displayWidth,
+    extraDrawHeight,
+    fillContainer,
+    onPageAspectMeasured,
+    pageNumber,
+    pageWidth,
+  ]);
 
   const applyRestoredAnnotationToOverlay = useCallback(async () => {
     const stored =
@@ -694,10 +778,89 @@ const PdfDrawablePageInner: React.FC<PdfDrawablePageProps> = ({
   };
 
   useEffect(() => {
+    if (!isBlankPage) return;
+    const blankCanvas = containerRef.current?.querySelector(
+      'canvas.react-pdf__Page__canvas'
+    ) as HTMLCanvasElement | null;
+    if (blankCanvas) {
+      const targetW = Math.max(1, Math.round(displayWidth * outputDevicePixelRatio));
+      const targetH = Math.max(1, Math.round(displayWidth * A4_ASPECT * outputDevicePixelRatio));
+      if (blankCanvas.width !== targetW || blankCanvas.height !== targetH) {
+        blankCanvas.width = targetW;
+        blankCanvas.height = targetH;
+      }
+      const ctx = blankCanvas.getContext('2d');
+      if (ctx) {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, targetW, targetH);
+      }
+    }
+    pdfPageWidthScale1Ref.current = 595;
+    setRenderedIdentity(renderIdentity);
+    setRenderedPdfIdentity(pdfIdentity);
+    requestAnimationFrame(() => {
+      syncOverlayToPdfCanvas();
+      void applyRestoredAnnotationToOverlay();
+    });
+  }, [
+    isBlankPage,
+    renderIdentity,
+    pdfIdentity,
+    displayWidth,
+    outputDevicePixelRatio,
+    syncOverlayToPdfCanvas,
+    applyRestoredAnnotationToOverlay,
+  ]);
+
+  useEffect(() => {
     if (!rendered) return;
     syncOverlayToPdfCanvas();
     void applyRestoredAnnotationToOverlay();
   }, [rendered, drawingEnabled, restoredAnnotation, syncOverlayToPdfCanvas, applyRestoredAnnotationToOverlay]);
+
+  // Measure the empty space below the page inside the scroll container so the
+  // annotation surface can grow into it (inline mode only). Re-runs on layout
+  // changes via a ResizeObserver on the scroll container.
+  useEffect(() => {
+    if (!fillContainer || !rendered) {
+      setExtraDrawHeight(0);
+      return;
+    }
+
+    const container = containerRef.current;
+    const scroller = container?.closest(
+      '[data-pdf-scroll-container]'
+    ) as HTMLElement | null;
+    if (!container || !scroller) return;
+
+    let rafId: number | null = null;
+    const measure = () => {
+      rafId = null;
+      const pdfCanvas = container.querySelector(
+        'canvas.react-pdf__Page__canvas'
+      ) as HTMLCanvasElement | null;
+      if (!pdfCanvas) return;
+      const pageRect = pdfCanvas.getBoundingClientRect();
+      const scrollerRect = scroller.getBoundingClientRect();
+      // Leave a small breathing gap so the surface stays inside the viewport
+      // (and never triggers a scrollbar that would fight layout).
+      const available = Math.max(0, Math.round(scrollerRect.bottom - 24 - pageRect.bottom));
+      setExtraDrawHeight((previous) =>
+        Math.abs(previous - available) > 1 ? available : previous
+      );
+    };
+    const schedule = () => {
+      if (rafId === null) rafId = requestAnimationFrame(measure);
+    };
+
+    schedule();
+    const observer = new ResizeObserver(schedule);
+    observer.observe(scroller);
+    return () => {
+      observer.disconnect();
+      if (rafId !== null) cancelAnimationFrame(rafId);
+    };
+  }, [displayWidth, fillContainer, pageWidth, rendered]);
 
   useEffect(() => {
     if (!rendered) return;
@@ -1054,10 +1217,13 @@ const PdfDrawablePageInner: React.FC<PdfDrawablePageProps> = ({
     ) {
       const stored =
         getRestoredAnnotationRef.current?.() ?? restoredAnnotationRef.current;
-      const storedWidth = stored?.width ?? canvas.width;
-      const storedHeight = stored?.height ?? canvas.height;
-      const scaleX = storedWidth / canvas.width;
-      const scaleY = storedHeight / canvas.height;
+      const pageBuffer = getCanvasPageBuffer(canvas);
+      const pageW = pageBuffer?.width ?? stored?.pageBufferWidth ?? canvas.width;
+      const pageH = pageBuffer?.height ?? stored?.pageBufferHeight ?? canvas.height;
+      const storedWidth = stored?.width ?? pageW;
+      const storedHeight = stored?.height ?? pageH;
+      const scaleX = storedWidth / pageW;
+      const scaleY = storedHeight / pageH;
       const storedEraser = {
         ...vectorAction,
         points: vectorAction.points.map((point) => ({
@@ -1132,8 +1298,11 @@ const PdfDrawablePageInner: React.FC<PdfDrawablePageProps> = ({
       return;
     }
 
-    const scaleX = stored.width ? stored.width / canvas.width : 1;
-    const scaleY = stored.height ? stored.height / canvas.height : 1;
+    const pageBuffer = getCanvasPageBuffer(canvas);
+    const pageW = pageBuffer?.width ?? stored.pageBufferWidth ?? canvas.width;
+    const pageH = pageBuffer?.height ?? stored.pageBufferHeight ?? canvas.height;
+    const scaleX = stored.width ? stored.width / pageW : 1;
+    const scaleY = stored.height ? stored.height / pageH : 1;
     const eraser = {
       type: 'freehand' as const,
       tool: 'eraser' as const,
@@ -1371,6 +1540,392 @@ const PdfDrawablePageInner: React.FC<PdfDrawablePageProps> = ({
       }
     };
 
+    const getLassoScale = (stored: StoredAnnotationPage | null | undefined) => {
+      const pageBuffer = getCanvasPageBuffer(canvas);
+      const pageW = pageBuffer?.width ?? stored?.pageBufferWidth ?? canvas.width;
+      const pageH = pageBuffer?.height ?? stored?.pageBufferHeight ?? canvas.height;
+      const storedW = stored?.width && stored.width > 0 ? stored.width : pageW;
+      const storedH = stored?.height && stored.height > 0 ? stored.height : pageH;
+      return {
+        pageW,
+        pageH,
+        storedW,
+        storedH,
+        scaleX: storedW / pageW,
+        scaleY: storedH / pageH,
+        toCanvasX: pageW / storedW,
+        toCanvasY: pageH / storedH,
+      };
+    };
+
+    const renderLassoPath = (points: Point[]) => {
+      const live = liveCanvasRef.current;
+      const liveCtx = live ? getLiveContext(live) : null;
+      if (!live || !liveCtx) return;
+      liveCtx.clearRect(0, 0, live.width, live.height);
+      if (points.length === 0) return;
+      liveCtx.save();
+      liveCtx.strokeStyle = '#2563eb';
+      liveCtx.lineWidth = Math.max(2, live.width / 380);
+      liveCtx.lineCap = 'round';
+      liveCtx.lineJoin = 'round';
+      liveCtx.setLineDash([7, 5]);
+      liveCtx.beginPath();
+      if (points.length === 1) {
+        liveCtx.arc(points[0].x, points[0].y, liveCtx.lineWidth, 0, 2 * Math.PI);
+        liveCtx.fillStyle = '#2563eb';
+        liveCtx.fill();
+      } else {
+        liveCtx.moveTo(points[0].x, points[0].y);
+        for (let i = 1; i < points.length; i++) {
+          liveCtx.lineTo(points[i].x, points[i].y);
+        }
+        liveCtx.stroke();
+      }
+      liveCtx.restore();
+    };
+
+    const startLassoAtPoint = (clientX: number, clientY: number, pointerId: number) => {
+      canvasMetrics.current = readCanvasMetrics(canvas);
+      const point = getCanvasCoordsFromClient(clientX, clientY, canvasMetrics.current);
+      const stored = getRestoredAnnotationRef.current?.() ?? restoredAnnotationRef.current;
+      const { scaleX, scaleY } = getLassoScale(stored);
+      const storedPt = { x: point.x * scaleX, y: point.y * scaleY };
+      const currentSel = lassoSelectionRef.current;
+      const pad = 12 * scaleX;
+      const cornerPad = 16 * scaleX;
+      if (
+        currentSel &&
+        Math.hypot(storedPt.x - currentSel.bounds.maxX, storedPt.y - currentSel.bounds.maxY) <= cornerPad
+      ) {
+        lassoDragRef.current = {
+          mode: 'scaling',
+          pointerId,
+          startStored: storedPt,
+          lastDx: 0,
+          lastDy: 0,
+          lastScale: 1,
+          startAngle: 0,
+          lastAngle: 0,
+        };
+        isDrawing.current = true;
+        onDrawingActiveChangeRef.current?.(pageNumber, true);
+        return;
+      }
+      if (
+        currentSel &&
+        storedPt.x >= currentSel.bounds.minX - pad &&
+        storedPt.x <= currentSel.bounds.maxX + pad &&
+        storedPt.y >= currentSel.bounds.minY - pad &&
+        storedPt.y <= currentSel.bounds.maxY + pad
+      ) {
+        lassoDragRef.current = {
+          mode: 'moving',
+          pointerId,
+          startStored: storedPt,
+          lastDx: 0,
+          lastDy: 0,
+          lastScale: 1,
+          startAngle: 0,
+          lastAngle: 0,
+        };
+        isDrawing.current = true;
+        onDrawingActiveChangeRef.current?.(pageNumber, true);
+        return;
+      }
+
+      setLassoSelection(null);
+      strokePoints.current = [point];
+      lassoDragRef.current = {
+        mode: 'selecting',
+        pointerId,
+        startStored: storedPt,
+        lastDx: 0,
+        lastDy: 0,
+        lastScale: 1,
+        startAngle: 0,
+        lastAngle: 0,
+      };
+      isDrawing.current = true;
+      onDrawingActiveChangeRef.current?.(pageNumber, true);
+      renderLassoPath([point]);
+    };
+
+    const moveLassoAtPoint = (clientX: number, clientY: number) => {
+      const drag = lassoDragRef.current;
+      if (!drag) return;
+      const metrics = canvasMetrics.current ?? readCanvasMetrics(canvas);
+      canvasMetrics.current = metrics;
+      const point = getCanvasCoordsFromClient(clientX, clientY, metrics);
+
+      if (drag.mode === 'selecting') {
+        const last = strokePoints.current[strokePoints.current.length - 1];
+        if (last && Math.hypot(point.x - last.x, point.y - last.y) < 3) return;
+        strokePoints.current.push(point);
+        renderLassoPath(strokePoints.current);
+        return;
+      }
+
+      const stored = getRestoredAnnotationRef.current?.() ?? restoredAnnotationRef.current;
+      const sel = lassoSelectionRef.current;
+      const live = liveCanvasRef.current;
+      const liveCtx = live ? getLiveContext(live) : null;
+      const drawCtx = getDrawContext(canvas);
+      if (!stored || !sel || !live || !liveCtx || !drawCtx) return;
+
+      const { scaleX, scaleY, toCanvasX, toCanvasY, storedW } = getLassoScale(stored);
+      const curStored = { x: point.x * scaleX, y: point.y * scaleY };
+      if (!drag.unselectedPainted) {
+        drag.unselectedPainted = true;
+        const selectedSet = new Set(sel.indices);
+        const unselected = stored.actions.filter((_, idx) => !selectedSet.has(idx));
+        void applyStoredAnnotation(
+          drawCtx,
+          canvas,
+          { ...stored, actions: unselected },
+          pdfPageWidthAtScale1()
+        );
+      }
+
+      liveCtx.clearRect(0, 0, live.width, live.height);
+      const coordScale = storedW / pdfPageWidthAtScale1();
+
+      if (drag.mode === 'rotating') {
+        const cx = (sel.bounds.minX + sel.bounds.maxX) / 2;
+        const cy = (sel.bounds.minY + sel.bounds.maxY) / 2;
+        const angle = Math.atan2(curStored.y - cy, curStored.x - cx) - drag.startAngle;
+        drag.lastAngle = angle;
+
+        for (const idx of sel.indices) {
+          const action = stored.actions[idx];
+          if (!action) continue;
+          const transformed = rotateVectorAction(action, cx, cy, angle, coordScale);
+          const scaled: VectorAction =
+            transformed.type === 'freehand'
+              ? { ...transformed, points: transformed.points.map((p) => ({ x: p.x * toCanvasX, y: p.y * toCanvasY })) }
+              : transformed.type === 'text'
+                ? { ...transformed, position: { x: transformed.position.x * toCanvasX, y: transformed.position.y * toCanvasY } }
+                : {
+                    ...transformed,
+                    start: { x: transformed.start.x * toCanvasX, y: transformed.start.y * toCanvasY },
+                    end: { x: transformed.end.x * toCanvasX, y: transformed.end.y * toCanvasY },
+                  };
+          drawVectorActionOnCanvas(liveCtx, live, scaled, pdfPageWidthAtScale1());
+        }
+        liveCtx.save();
+        liveCtx.translate(cx * toCanvasX, cy * toCanvasY);
+        liveCtx.rotate(angle);
+        liveCtx.strokeStyle = '#2563eb';
+        liveCtx.lineWidth = Math.max(1.5, live.width / 450);
+        liveCtx.setLineDash([6, 4]);
+        liveCtx.strokeRect(
+          (sel.bounds.minX - cx) * toCanvasX,
+          (sel.bounds.minY - cy) * toCanvasY,
+          (sel.bounds.maxX - sel.bounds.minX) * toCanvasX,
+          (sel.bounds.maxY - sel.bounds.minY) * toCanvasY
+        );
+        liveCtx.restore();
+        return;
+      }
+
+      if (drag.mode === 'scaling') {
+        const originX = sel.bounds.minX;
+        const originY = sel.bounds.minY;
+        const origW = Math.max(12, sel.bounds.maxX - sel.bounds.minX);
+        const origH = Math.max(12, sel.bounds.maxY - sel.bounds.minY);
+        const rawScale =
+          ((curStored.x - originX) * origW + (curStored.y - originY) * origH) /
+          (origW * origW + origH * origH);
+        const scale = Math.max(0.15, Math.min(10, rawScale));
+        drag.lastScale = scale;
+
+        for (const idx of sel.indices) {
+          const action = stored.actions[idx];
+          if (!action) continue;
+          const transformed = scaleVectorAction(action, originX, originY, scale);
+          const scaled: VectorAction =
+            transformed.type === 'freehand'
+              ? { ...transformed, points: transformed.points.map((p) => ({ x: p.x * toCanvasX, y: p.y * toCanvasY })) }
+              : transformed.type === 'text'
+                ? { ...transformed, position: { x: transformed.position.x * toCanvasX, y: transformed.position.y * toCanvasY } }
+                : {
+                    ...transformed,
+                    start: { x: transformed.start.x * toCanvasX, y: transformed.start.y * toCanvasY },
+                    end: { x: transformed.end.x * toCanvasX, y: transformed.end.y * toCanvasY },
+                  };
+          drawVectorActionOnCanvas(liveCtx, live, scaled, pdfPageWidthAtScale1());
+        }
+        liveCtx.save();
+        liveCtx.strokeStyle = '#2563eb';
+        liveCtx.lineWidth = Math.max(1.5, live.width / 450);
+        liveCtx.setLineDash([6, 4]);
+        liveCtx.strokeRect(
+          originX * toCanvasX,
+          originY * toCanvasY,
+          (sel.bounds.maxX - originX) * scale * toCanvasX,
+          (sel.bounds.maxY - originY) * scale * toCanvasY
+        );
+        liveCtx.restore();
+        return;
+      }
+
+      const dx = curStored.x - drag.startStored.x;
+      const dy = curStored.y - drag.startStored.y;
+      drag.lastDx = dx;
+      drag.lastDy = dy;
+
+      for (const idx of sel.indices) {
+        const action = stored.actions[idx];
+        if (!action) continue;
+        const moved = translateVectorAction(action, dx, dy);
+        // Scale moved action into live canvas coordinates before drawing.
+        const scaled: VectorAction =
+          moved.type === 'freehand'
+            ? { ...moved, points: moved.points.map((p) => ({ x: p.x * toCanvasX, y: p.y * toCanvasY })) }
+            : moved.type === 'text'
+              ? { ...moved, position: { x: moved.position.x * toCanvasX, y: moved.position.y * toCanvasY } }
+              : {
+                  ...moved,
+                  start: { x: moved.start.x * toCanvasX, y: moved.start.y * toCanvasY },
+                  end: { x: moved.end.x * toCanvasX, y: moved.end.y * toCanvasY },
+                };
+        drawVectorActionOnCanvas(liveCtx, live, scaled, pdfPageWidthAtScale1());
+      }
+      liveCtx.save();
+      liveCtx.strokeStyle = '#2563eb';
+      liveCtx.lineWidth = Math.max(1.5, live.width / 450);
+      liveCtx.setLineDash([6, 4]);
+      liveCtx.strokeRect(
+        (sel.bounds.minX + dx) * toCanvasX,
+        (sel.bounds.minY + dy) * toCanvasY,
+        (sel.bounds.maxX - sel.bounds.minX) * toCanvasX,
+        (sel.bounds.maxY - sel.bounds.minY) * toCanvasY
+      );
+      liveCtx.restore();
+    };
+
+    const finishLasso = () => {
+      const drag = lassoDragRef.current;
+      if (!drag) return;
+      lassoDragRef.current = null;
+      isDrawing.current = false;
+      activePointerId.current = null;
+      canvasMetrics.current = null;
+      onDrawingActiveChangeRef.current?.(pageNumber, false);
+      clearLiveCanvas();
+
+      const stored = getRestoredAnnotationRef.current?.() ?? restoredAnnotationRef.current;
+      if (!stored) {
+        strokePoints.current = [];
+        return;
+      }
+
+      if (drag.mode === 'selecting') {
+        const { scaleX, scaleY, storedW, storedH } = getLassoScale(stored);
+        const lassoStored = strokePoints.current.map((p) => ({
+          x: p.x * scaleX,
+          y: p.y * scaleY,
+        }));
+        strokePoints.current = [];
+        const coordScale = storedW / pdfPageWidthAtScale1();
+        const hitRadius = Math.max(10 * scaleX, 10);
+        const indices = selectVectorActionsByLasso(
+          stored.actions,
+          lassoStored,
+          coordScale,
+          hitRadius
+        );
+        if (indices.length > 0) {
+          const bounds = getVectorActionsBounds(stored.actions, indices, coordScale);
+          if (bounds) {
+            setLassoSelection({
+              indices,
+              bounds,
+              storedWidth: storedW,
+              storedHeight: storedH,
+            });
+          }
+        }
+        return;
+      }
+
+      const sel = lassoSelectionRef.current;
+      if (!sel) return;
+      const restoreIfUnchanged = () => {
+        if (!drag.unselectedPainted) return;
+        const drawCtx = getDrawContext(canvas);
+        if (drawCtx) {
+          void applyStoredAnnotation(drawCtx, canvas, stored, pdfPageWidthAtScale1());
+        }
+      };
+      if (drag.mode === 'rotating') {
+        const angle = drag.lastAngle;
+        if (Math.abs(angle) > 0.01) {
+          const cx = (sel.bounds.minX + sel.bounds.maxX) / 2;
+          const cy = (sel.bounds.minY + sel.bounds.maxY) / 2;
+          const coordScale = stored.width / pdfPageWidthAtScale1();
+          const selectedSet = new Set(sel.indices);
+          const nextActions = stored.actions.map((action, idx) =>
+            selectedSet.has(idx) ? rotateVectorAction(action, cx, cy, angle, coordScale) : action
+          );
+          onReplacePageActionsRef.current?.(pageNumber, nextActions, pdfPageWidthAtScale1());
+          const newBounds = getVectorActionsBounds(nextActions, sel.indices, coordScale);
+          if (newBounds) {
+            setLassoSelection({ ...sel, bounds: newBounds });
+          }
+        } else {
+          restoreIfUnchanged();
+        }
+        return;
+      }
+      if (drag.mode === 'scaling') {
+        const s = drag.lastScale;
+        if (Math.abs(s - 1) > 0.01) {
+          const originX = sel.bounds.minX;
+          const originY = sel.bounds.minY;
+          const selectedSet = new Set(sel.indices);
+          const nextActions = stored.actions.map((action, idx) =>
+            selectedSet.has(idx) ? scaleVectorAction(action, originX, originY, s) : action
+          );
+          onReplacePageActionsRef.current?.(pageNumber, nextActions, pdfPageWidthAtScale1());
+          const coordScale = stored.width / pdfPageWidthAtScale1();
+          const newBounds = getVectorActionsBounds(nextActions, sel.indices, coordScale);
+          setLassoSelection({
+            ...sel,
+            bounds: newBounds ?? {
+              minX: originX,
+              minY: originY,
+              maxX: originX + (sel.bounds.maxX - originX) * s,
+              maxY: originY + (sel.bounds.maxY - originY) * s,
+            },
+          });
+        } else {
+          restoreIfUnchanged();
+        }
+        return;
+      }
+
+      const { lastDx, lastDy } = drag;
+      if (Math.abs(lastDx) > 0.5 || Math.abs(lastDy) > 0.5) {
+        const selectedSet = new Set(sel.indices);
+        const nextActions = stored.actions.map((action, idx) =>
+          selectedSet.has(idx) ? translateVectorAction(action, lastDx, lastDy) : action
+        );
+        onReplacePageActionsRef.current?.(pageNumber, nextActions, pdfPageWidthAtScale1());
+        setLassoSelection({
+          ...sel,
+          bounds: {
+            minX: sel.bounds.minX + lastDx,
+            minY: sel.bounds.minY + lastDy,
+            maxX: sel.bounds.maxX + lastDx,
+            maxY: sel.bounds.maxY + lastDy,
+          },
+        });
+      } else {
+        restoreIfUnchanged();
+      }
+    };
+
     const handlePointerDown = (e: PointerEvent) => {
       if (e.button !== undefined && e.button !== 0 && e.button !== -1) return;
       if (!shouldAnnotateWithPointer(e, allowTouchNavigationRef.current)) return;
@@ -1386,12 +1941,21 @@ const PdfDrawablePageInner: React.FC<PdfDrawablePageProps> = ({
         // Safe fallback if setPointerCapture fails on certain browsers
       }
       activePointerId.current = e.pointerId;
+      if (drawToolRef.current === 'lasso') {
+        startLassoAtPoint(e.clientX, e.clientY, e.pointerId);
+        return;
+      }
       startStrokeAtPoint(e.clientX, e.clientY);
     };
 
     const handlePointerMove = (e: PointerEvent) => {
       if (!isDrawing.current) return;
       if (activePointerId.current !== null && activePointerId.current !== e.pointerId) return;
+
+      if (drawToolRef.current === 'lasso' && lassoDragRef.current) {
+        moveLassoAtPoint(e.clientX, e.clientY);
+        return;
+      }
 
       const metrics = canvasMetrics.current ?? readCanvasMetrics(canvas);
       canvasMetrics.current = metrics;
@@ -1423,6 +1987,15 @@ const PdfDrawablePageInner: React.FC<PdfDrawablePageProps> = ({
 
     const handlePointerUp = (e: PointerEvent) => {
       if (activePointerId.current !== null && activePointerId.current !== e.pointerId) return;
+      if (drawToolRef.current === 'lasso' && lassoDragRef.current) {
+        try {
+          if (canvas.hasPointerCapture(e.pointerId)) {
+            canvas.releasePointerCapture(e.pointerId);
+          }
+        } catch {}
+        finishLasso();
+        return;
+      }
       finishDrawing();
     };
 
@@ -1537,6 +2110,10 @@ const PdfDrawablePageInner: React.FC<PdfDrawablePageProps> = ({
       textEditorPositionRef.current = null;
       updateTextEditor(null);
     }
+    if (!drawingEnabled || drawTool !== 'lasso') {
+      setLassoSelection(null);
+      lassoDragRef.current = null;
+    }
   }, [drawTool, drawingEnabled, updateTextEditor]);
 
   const cursorClass = !drawingEnabled
@@ -1552,9 +2129,15 @@ const PdfDrawablePageInner: React.FC<PdfDrawablePageProps> = ({
       className="relative mx-auto scroll-mt-4"
       style={{
         width: `calc(${pageWidth}px * var(--pdf-zoom, 1))`,
-        height: `calc(${pageHeight}px * var(--pdf-zoom, 1))`,
+        height: `calc(${pageHeight}px * var(--pdf-zoom, 1) + ${extraDrawHeight}px)`,
       }}
     >
+      {isBlankPage && (
+        <div
+          className="pointer-events-none absolute inset-0 z-20 rounded border-2 border-dashed border-gray-500 shadow-sm"
+          aria-hidden="true"
+        />
+      )}
       <div
         ref={containerRef}
         className={`pdf-viewer-page relative origin-top-left rounded ${
@@ -1574,26 +2157,37 @@ const PdfDrawablePageInner: React.FC<PdfDrawablePageProps> = ({
             />
           </div>
         )}
-        <Page
-          key={`${pageNumber}-${displayWidth}-${pageWidth}`}
-          pageNumber={pageNumber}
-          width={displayWidth}
-          devicePixelRatio={outputDevicePixelRatio}
-          renderMode="canvas"
-          renderTextLayer={mode !== 'inline' && !drawingEnabled && showTextLayer !== false}
-          renderAnnotationLayer={false}
-          loading={
-            mode === 'inline' ? (
-              <div className="w-full aspect-[210/297] bg-white" aria-hidden="true" />
-            ) : (
-              <div className="w-full aspect-[210/297] pdf-skeleton-loader" aria-hidden="true" />
-            )
-          }
-          onRenderSuccess={handleRenderSuccess}
-          onRenderError={(error) => console.error('PDF page render failed:', error)}
-        />
+        {isBlankPage ? (
+          <canvas
+            className="react-pdf__Page__canvas bg-white block"
+            style={{
+              width: `${displayWidth}px`,
+              height: `${Math.round(displayWidth * A4_ASPECT)}px`,
+            }}
+          />
+        ) : (
+          <Page
+            key={`${pageNumber}-${displayWidth}-${pageWidth}`}
+            pageNumber={pageNumber}
+            width={displayWidth}
+            devicePixelRatio={outputDevicePixelRatio}
+            renderMode="canvas"
+            renderTextLayer={mode !== 'inline' && !drawingEnabled && showTextLayer !== false}
+            renderAnnotationLayer={false}
+            loading={
+              mode === 'inline' ? (
+                <div className="w-full aspect-[210/297] bg-white" aria-hidden="true" />
+              ) : (
+                <div className="w-full aspect-[210/297] pdf-skeleton-loader" aria-hidden="true" />
+              )
+            }
+            onRenderSuccess={handleRenderSuccess}
+            onRenderError={(error) => console.error('PDF page render failed:', error)}
+          />
+        )}
 
-        {pagePreview &&
+        {!isBlankPage &&
+          pagePreview &&
           pagePreview.pdfKey === pdfCacheKey &&
           pagePreview.src &&
           (mode === 'inline'
@@ -1605,6 +2199,16 @@ const PdfDrawablePageInner: React.FC<PdfDrawablePageProps> = ({
               src={pagePreview.src}
               alt={`Page ${pageNumber}`}
               className="absolute inset-0 w-full h-full object-contain pointer-events-auto select-none z-10"
+              style={
+                extraDrawHeight > 0
+                  ? {
+                      // Keep the preview anchored to the page raster at the top
+                      // rather than stretching over the extended draw area.
+                      height: `${pageHeight * renderZoomFactor}px`,
+                      objectPosition: 'top left',
+                    }
+                  : undefined
+              }
               draggable={false}
             />
           )}
@@ -1795,6 +2399,93 @@ const PdfDrawablePageInner: React.FC<PdfDrawablePageProps> = ({
             className={`pointer-events-none absolute z-20 ${invertActive ? 'invert hue-rotate-180' : ''}`}
           />
         )}
+
+        {lassoSelection && drawingEnabled && drawTool === 'lasso' && drawCanvasRef.current && (() => {
+          const canvas = drawCanvasRef.current!;
+          const pageBuffer = getCanvasPageBuffer(canvas);
+          const pageW = pageBuffer?.width ?? canvas.width;
+          const pageH = pageBuffer?.height ?? canvas.height;
+          const cssW = canvas.clientWidth || displayWidth;
+          const cssH = canvas.clientHeight || pageHeight;
+          const sx = (pageW / (lassoSelection.storedWidth || pageW)) * (cssW / canvas.width);
+          const sy = (pageH / (lassoSelection.storedHeight || pageH)) * (cssH / canvas.height);
+          const left = canvas.offsetLeft + lassoSelection.bounds.minX * sx;
+          const top = canvas.offsetTop + lassoSelection.bounds.minY * sy;
+          const width = Math.max(12, (lassoSelection.bounds.maxX - lassoSelection.bounds.minX) * sx);
+          const height = Math.max(12, (lassoSelection.bounds.maxY - lassoSelection.bounds.minY) * sy);
+          return (
+            <div
+              className="pointer-events-none absolute z-40 border-2 border-dashed border-blue-500 bg-blue-500/5 rounded"
+              style={{ left, top, width, height }}
+            >
+              {/* Rotate handle ~36px above top-center of selection box */}
+              <div className="pointer-events-none absolute -top-11 left-1/2 flex -translate-x-1/2 flex-col items-center">
+                <button
+                  type="button"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    e.preventDefault();
+                    const metrics = readCanvasMetrics(canvas);
+                    canvasMetrics.current = metrics;
+                    const pt = getCanvasCoordsFromClient(e.clientX, e.clientY, metrics);
+                    const stored = getRestoredAnnotationRef.current?.() ?? restoredAnnotationRef.current;
+                    const sX = (stored?.width || pageW) / pageW;
+                    const sY = (stored?.height || pageH) / pageH;
+                    const storedPt = { x: pt.x * sX, y: pt.y * sY };
+                    const cx = (lassoSelection.bounds.minX + lassoSelection.bounds.maxX) / 2;
+                    const cy = (lassoSelection.bounds.minY + lassoSelection.bounds.maxY) / 2;
+                    try {
+                      canvas.setPointerCapture(e.pointerId);
+                    } catch {}
+                    activePointerId.current = e.pointerId;
+                    isDrawing.current = true;
+                    onDrawingActiveChangeRef.current?.(pageNumber, true);
+                    lassoDragRef.current = {
+                      mode: 'rotating',
+                      pointerId: e.pointerId,
+                      startStored: storedPt,
+                      lastDx: 0,
+                      lastDy: 0,
+                      lastScale: 1,
+                      startAngle: Math.atan2(storedPt.y - cy, storedPt.x - cx),
+                      lastAngle: 0,
+                    };
+                  }}
+                  className="pointer-events-auto flex h-7 w-7 cursor-grab items-center justify-center rounded-full border-2 border-white bg-gray-900 text-white shadow-lg transition hover:bg-gray-700 active:cursor-grabbing"
+                  title="Drag to rotate selection"
+                  aria-label="Rotate selected annotations"
+                >
+                  <RotateCw className="h-3.5 w-3.5" />
+                </button>
+                <div className="h-4 w-px bg-gray-800" />
+              </div>
+
+              <button
+                type="button"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={() => {
+                  const stored = getRestoredAnnotationRef.current?.() ?? restoredAnnotationRef.current;
+                  if (!stored) return;
+                  const selectedSet = new Set(lassoSelection.indices);
+                  const nextActions = stored.actions.filter((_, idx) => !selectedSet.has(idx));
+                  onReplacePageActionsRef.current?.(pageNumber, nextActions, pdfPageWidthAtScale1());
+                  setLassoSelection(null);
+                }}
+                className="pointer-events-auto absolute -top-3 -right-3 flex h-6 w-6 items-center justify-center rounded-full border border-white bg-red-600 text-white shadow hover:bg-red-500"
+                title="Delete selected annotations"
+                aria-label="Delete selected annotations"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+              <div
+                className="pointer-events-none absolute -bottom-2.5 -right-2.5 flex h-5 w-5 items-center justify-center rounded border border-white bg-gray-900 text-white shadow"
+                aria-hidden="true"
+              >
+                <Scaling className="h-3 w-3" />
+              </div>
+            </div>
+          );
+        })()}
       </div>
     </div>
   );
@@ -1807,6 +2498,8 @@ function pdfDrawablePagePropsAreEqual(
   if (prev.mode !== next.mode) return false;
   if (prev.pageNumber !== next.pageNumber) return false;
   if (prev.pageWidth !== next.pageWidth) return false;
+  if (prev.fillContainer !== next.fillContainer) return false;
+  if (prev.isBlankPage !== next.isBlankPage) return false;
   if (prev.pdfCacheKey !== next.pdfCacheKey) return false;
   if (prev.drawingEnabled !== next.drawingEnabled) return false;
   if (prev.allowTouchNavigation !== next.allowTouchNavigation) return false;
@@ -1825,6 +2518,7 @@ function pdfDrawablePagePropsAreEqual(
   if (prev.onTextActionSelect !== next.onTextActionSelect) return false;
   if (prev.onTextActionUpdate !== next.onTextActionUpdate) return false;
   if (prev.onTextActionDelete !== next.onTextActionDelete) return false;
+  if (prev.onReplacePageActions !== next.onReplacePageActions) return false;
   if (prev.onDrawingActiveChange !== next.onDrawingActiveChange) return false;
 
   const prevRestore = prev.restoredAnnotation;

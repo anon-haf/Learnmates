@@ -1,6 +1,6 @@
 import React from 'react';
 import { motion } from 'framer-motion';
-import { Link } from 'react-router-dom';
+import LegalNav from '@/components/LegalNav';
 
 const TermsOfService: React.FC = () => {
   const sections = [
@@ -255,6 +255,9 @@ Feedback:
         </div>
       </motion.div>
 
+      {/* Legal Pages Nav */}
+      <LegalNav />
+
       {/* Introduction Box */}
       <motion.div
         initial={{ opacity: 0, y: 20 }}
@@ -333,40 +336,6 @@ Feedback:
           ))}
         </motion.div>
       </div>
-
-      {/* CTA Section */}
-      <motion.div
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 0.5 }}
-        className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-16"
-      >
-        <div className="relative overflow-hidden bg-gradient-to-br from-indigo-600 to-indigo-700 dark:from-indigo-800 dark:to-indigo-900 rounded-2xl shadow-2xl p-8 sm:p-12 text-center">
-          <div className="absolute top-0 right-0 w-96 h-96 bg-indigo-400 rounded-full opacity-10 blur-3xl -translate-y-1/2 -translate-x-1/2"></div>
-          <div className="relative">
-            <h2 className="text-3xl font-bold text-white mb-4">
-              Questions About These Terms?
-            </h2>
-            <p className="text-indigo-100 mb-8 max-w-xl mx-auto text-lg">
-              We're here to help clarify any questions you may have about our terms of service.
-            </p>
-            <div className="flex flex-col sm:flex-row gap-4 justify-center">
-              <a
-                href="mailto:learnmates.share@gmail.com"
-                className="inline-flex items-center justify-center px-8 py-3 bg-white text-indigo-600 font-semibold rounded-lg hover:bg-indigo-50 transition-all"
-              >
-                Email Us
-              </a>
-              <Link
-                to="/contact"
-                className="inline-flex items-center justify-center px-8 py-3 bg-indigo-500 hover:bg-indigo-400 text-white font-semibold rounded-lg transition-all"
-              >
-                Contact Form
-              </Link>
-            </div>
-          </div>
-        </div>
-      </motion.div>
     </div>
   );
 };

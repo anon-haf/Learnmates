@@ -101,8 +101,29 @@ const examTimingDefinitions: ExamTimingDefinition[] = [
     {
       mechanics1: { componentCode: 'WME01/01', title: 'Mechanics 1', durationMinutes: 90 },
       mechanics2: { componentCode: 'WME02/01', title: 'Mechanics 2', durationMinutes: 90 },
+      mechanics3: { componentCode: 'WME03/01', title: 'Mechanics 3', durationMinutes: 90 },
     },
     "YMA01",
+  ),
+  edexcelIALUnits(
+    'Further Mathematics',
+    'YFM01',
+    'https://qualifications.pearson.com/content/dam/pdf/International%20Advanced%20Level/Mathematics/2018/Specification-and-Sample-Assessment/international-a-level-maths-spec.pdf',
+    {
+      furtherPure1: { componentCode: 'WFM01/01', title: 'Further Pure Mathematics 1', durationMinutes: 90 },
+      furtherPure2: { componentCode: 'WFM02/01', title: 'Further Pure Mathematics 2', durationMinutes: 90 },
+      furtherPure3: { componentCode: 'WFM03/01', title: 'Further Pure Mathematics 3', durationMinutes: 90 },
+    },
+    'XFM01',
+  ),
+  edexcelIALUnits(
+    'Decision',
+    'WDM11',
+    'https://qualifications.pearson.com/content/dam/pdf/International%20Advanced%20Level/Mathematics/2018/Specification-and-Sample-Assessment/international-a-level-maths-spec.pdf',
+    {
+      decision1: { componentCode: 'WDM11/01', title: 'Decision Mathematics 1', durationMinutes: 90 },
+    },
+    'YFM01',
   ),
   edexcelIALUnits(
     'Statistics',
@@ -114,6 +135,25 @@ const examTimingDefinitions: ExamTimingDefinition[] = [
       statistics3: { componentCode: 'WST03/01', title: 'Statistics 3', durationMinutes: 90 },
     },
     "YMA01",
+  ),
+  edexcelIALUnits(
+    'Mathematics',
+    'YPM01',
+    'https://qualifications.pearson.com/content/dam/pdf/International%20Advanced%20Level/Mathematics/2018/Specification-and-Sample-Assessment/international-a-level-maths-spec.pdf',
+    {
+      pure1: { componentCode: 'WMA11/01', title: 'Pure Mathematics 1', durationMinutes: 90 },
+      pure2: { componentCode: 'WMA12/01', title: 'Pure Mathematics 2', durationMinutes: 90 },
+      pure3: { componentCode: 'WMA13/01', title: 'Pure Mathematics 3', durationMinutes: 90 },
+      pure4: { componentCode: 'WMA14/01', title: 'Pure Mathematics 4', durationMinutes: 90 },
+      mechanics1: { componentCode: 'WME01/01', title: 'Mechanics 1', durationMinutes: 90 },
+      mechanics2: { componentCode: 'WME02/01', title: 'Mechanics 2', durationMinutes: 90 },
+      mechanics3: { componentCode: 'WME03/01', title: 'Mechanics 3', durationMinutes: 90 },
+      statistics1: { componentCode: 'WST01/01', title: 'Statistics 1', durationMinutes: 90 },
+      statistics2: { componentCode: 'WST02/01', title: 'Statistics 2', durationMinutes: 90 },
+      statistics3: { componentCode: 'WST03/01', title: 'Statistics 3', durationMinutes: 90 },
+      decision1: { componentCode: 'WDM11/01', title: 'Decision Mathematics 1', durationMinutes: 90 },
+    },
+    'YFM01',
   ),
   edexcelIALUnits(
     'Chemistry',

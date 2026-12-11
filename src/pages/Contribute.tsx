@@ -1,10 +1,9 @@
 import React from 'react';
 import { motion } from 'framer-motion';
 import { Helmet } from 'react-helmet-async';
-import { CheckCircle, PlusCircle, BookOpen, User, Users, Briefcase, Code, HeartHandshake } from 'lucide-react';
+import { CheckCircle, PlusCircle, BookOpen, Code, HeartHandshake } from 'lucide-react';
 
 const Contribute: React.FC = () => {
-  const [showWordModal, setShowWordModal] = React.useState(false);
   const [selectedRole, setSelectedRole] = React.useState<number | null>(null);
 
   const roles = [
@@ -19,7 +18,7 @@ const Contribute: React.FC = () => {
     {
       icon: <BookOpen className="w-5 h-5" />,
       title: "Content & Education",
-      desc: "Heart of your platform (lessons, notes, quizzes).",
+      desc: "Create and curate lessons, notes, and quizzes.",
       details: {
         description: "Review, curate, and ensure quality of educational content across our platform. You'll review submitted educational materials for accuracy, verify curriculum alignment with IGCSE/A-Level standards, provide constructive feedback to contributors, organize and categorize content, and suggest improvements for submitted resources."
       }
@@ -67,11 +66,19 @@ const Contribute: React.FC = () => {
     >
       {/* Hero Section */}
       <motion.div variants={itemVariants} className="text-center mb-16">
-          <div className="w-16 h-16 bg-gradient-to-br from-blue-500 to-teal-500 rounded-full flex items-center justify-center mx-auto mb-6">
+          <div className="w-16 h-16 bg-blue-600 rounded-full flex items-center justify-center mx-auto mb-6">
             <PlusCircle className="w-8 h-8 text-white" />
           </div>
           <h1 className="text-3xl sm:text-4xl font-bold text-gray-900 dark:text-white mb-4">Contribute</h1>
-          <p className="text-base sm:text-lg text-gray-700 dark:text-gray-300 max-w-2xl mx-auto leading-relaxed">Share lessons, notes, or quizzes to help learners everywhere, or join the Learnmates team to help build what's next.</p>
+          <p className="text-base sm:text-lg text-gray-700 dark:text-gray-300 max-w-2xl mx-auto leading-relaxed mb-8">Share your lessons, notes, or quizzes to help learners everywhere — or join the team building what's next.</p>
+          <a
+            href="https://docs.google.com/forms/d/e/1FAIpQLSfOHzdrN-UlAWhRcgUtCGdjuK9LG5-0H2UOjMap8sZV5JajMg/viewform?usp=header"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center px-8 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors font-medium"
+          >
+            Open Contribution Form
+          </a>
       </motion.div>
 
       {/* Two Column Content Section */}
@@ -81,9 +88,9 @@ const Contribute: React.FC = () => {
           <h2 className="text-3xl font-bold text-gray-900 dark:text-white mb-6">Why contribute?</h2>
           <div className="space-y-4">
             {[
-              { title: "Impact Learning", desc: "Your content directly helps students understand complex concepts and achieve better grades." },
-              { title: "Build Community", desc: "Join educators committed to making quality education accessible worldwide." },
-              { title: "Get Recognition", desc: "Get credited and build your reputation in the education community." }
+              { title: "Impact Learning", desc: "Your content helps students grasp difficult concepts and score higher." },
+              { title: "Build Community", desc: "Join educators working to make quality education accessible worldwide." },
+              { title: "Get Recognition", desc: "Get credited for your work and build a reputation in the community." }
             ].map((item, idx) => (
               <div key={idx} className="flex gap-4">
                 <div className="flex-shrink-0">
@@ -166,22 +173,6 @@ const Contribute: React.FC = () => {
             </ul>
           </div>
         </div>
-      </motion.section>
-
-      {/* Final CTA Section */}
-      <motion.section variants={itemVariants} className="text-center">
-        <h2 className="text-3xl font-bold text-gray-900 dark:text-white mb-4">Ready to Get Started?</h2>
-        <p className="text-gray-600 dark:text-gray-300 mb-8 max-w-2xl mx-auto">
-          Share resources or apply to join our team. Just open the form below and let us know how you'd like to contribute.
-        </p>
-        <a
-          href="https://docs.google.com/forms/d/e/1FAIpQLSfOHzdrN-UlAWhRcgUtCGdjuK9LG5-0H2UOjMap8sZV5JajMg/viewform?usp=header"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex items-center px-8 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors font-medium text-lg"
-        >
-          Open Contribution Form
-        </a>
       </motion.section>
 
       {/* Role Details Modal */}

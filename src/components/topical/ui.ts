@@ -45,7 +45,7 @@ export const btnSelect =
 // Dropdown menu shell shared by the export menu, the filter dropdowns and the
 // level/board/subject picker
 export const dropdownPanel =
-  'absolute z-50 mt-2 rounded-lg border border-gray-200 bg-white p-1 shadow-lg dark:border-gray-700 dark:bg-gray-800';
+  'absolute z-[80] mt-2 rounded-lg border border-gray-200 bg-white p-1 shadow-lg dark:border-gray-700 dark:bg-gray-800';
 
 export const dropdownItem =
   'w-full text-left px-3 py-2 rounded-md text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center gap-2';

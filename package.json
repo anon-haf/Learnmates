@@ -16,6 +16,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:vercel": "npx --yes vercel dev --local",
     "generate-metadata": "node script/generateMetadata.js",
     "generate:manifests": "node scripts/generateQuizManifests.js",
     "copy:pdfjs": "node scripts/copyPdfJsAssets.js",

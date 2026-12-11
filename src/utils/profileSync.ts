@@ -1,4 +1,4 @@
-import { FavoriteSubject, saveFavoriteSubjects } from './favoriteSubjects';
+import { FavoriteSubject, saveFavoriteSubjects, normalizeFavoriteSubjects } from './favoriteSubjects';
 import { supabase } from '../lib/supabaseClient';
 
 export type UserProfile = {
@@ -13,6 +13,7 @@ export type UserProfile = {
   is_private: boolean;
   nibras_disclosure_accepted_at: string | null;
   support_ads_enabled: boolean;
+  updates_at: string | null;
 };
 
 /** Max avatar file size: 2 MB */
@@ -30,11 +31,22 @@ export async function loadFavoriteSubjectsForUser(userId: string): Promise<Favor
     return [];
   }
 
-  const subjects = (data ?? []).map((row) => ({
+  const raw = (data ?? []).map((row) => ({
     subject: row.subject,
     level: row.level,
     board: row.board as FavoriteSubject['board'],
   }));
+
+  // Migrate legacy Edexcel IAL maths branches (Pure Mathematics / Mechanics /
+  // Statistics) to the unified "Mathematics" subject, persisting the change
+  // back to Supabase so the stored rows stay consistent.
+  const { subjects, changed } = normalizeFavoriteSubjects(raw);
+  if (changed) {
+    const { error: migrateError } = await saveFavoriteSubjectsForUser(userId, subjects);
+    if (migrateError) {
+      console.error('Failed to migrate favorite subjects:', migrateError);
+    }
+  }
 
   if (subjects.length > 0) {
     saveFavoriteSubjects(subjects);
@@ -89,7 +101,7 @@ export async function syncFavoriteSubjectsToDb(
 export async function fetchProfile(userId: string): Promise<UserProfile | null> {
   const { data, error } = await supabase
     .from('profiles')
-    .select('username, name, email, study_level, boards, exam_session, profile_complete, avatar_url, is_private, nibras_disclosure_accepted_at, support_ads_enabled')
+    .select('username, name, email, study_level, boards, exam_session, profile_complete, avatar_url, is_private, nibras_disclosure_accepted_at, support_ads_enabled, updates_at')
     .eq('id', userId)
     .maybeSingle();
 
@@ -122,7 +134,7 @@ export async function fetchAdPreference(userId: string): Promise<boolean> {
 
 export async function updateProfile(
   userId: string,
-  updates: Partial<Pick<UserProfile, 'username' | 'name' | 'study_level' | 'boards' | 'exam_session' | 'avatar_url' | 'is_private' | 'support_ads_enabled'>>
+  updates: Partial<Pick<UserProfile, 'username' | 'name' | 'study_level' | 'boards' | 'exam_session' | 'avatar_url' | 'is_private' | 'support_ads_enabled' | 'updates_at'>>
 ): Promise<{ error: string | null }> {
   const { error } = await supabase
     .from('profiles')

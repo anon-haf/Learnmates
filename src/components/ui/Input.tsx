@@ -8,6 +8,7 @@ export interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> 
   helperText?: string;
   leftIcon?: React.ReactNode;
   rightIcon?: React.ReactNode;
+  rightAction?: React.ReactNode;
 }
 
 const Input = React.forwardRef<HTMLInputElement, InputProps>(
@@ -20,6 +21,7 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
       id,
       leftIcon,
       rightIcon,
+      rightAction,
       ...props
     },
     ref
@@ -58,6 +60,7 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
                   : 'border-neutral-300 dark:border-neutral-600 hover:border-neutral-400 dark:hover:border-neutral-500',
                 leftIcon && 'pl-10',
                 rightIcon && 'pr-10',
+                rightAction && 'pr-12',
                 className
               )
             )}
@@ -68,6 +71,11 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
           {rightIcon && (
             <div className="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none">
               {rightIcon}
+            </div>
+          )}
+          {rightAction && (
+            <div className="absolute inset-y-0 right-0 flex items-center pr-2">
+              {rightAction}
             </div>
           )}
         </div>

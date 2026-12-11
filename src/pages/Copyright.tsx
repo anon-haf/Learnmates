@@ -1,6 +1,6 @@
 import React from 'react';
 import { motion } from 'framer-motion';
-import { Link } from 'react-router-dom';
+import LegalNav from '@/components/LegalNav';
 
 const Copyright: React.FC = () => {
   const sections = [
@@ -173,6 +173,9 @@ We aim to respond to all inquiries within a reasonable timeframe.`
         </div>
       </motion.div>
 
+      {/* Legal Pages Nav */}
+      <LegalNav />
+
       {/* Main Content */}
       <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
         <motion.div
@@ -234,40 +237,6 @@ We aim to respond to all inquiries within a reasonable timeframe.`
           ))}
         </motion.div>
       </div>
-
-      {/* CTA Section */}
-      <motion.div
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 0.5 }}
-        className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-16"
-      >
-        <div className="relative overflow-hidden bg-gradient-to-br from-amber-600 to-amber-700 dark:from-amber-800 dark:to-amber-900 rounded-2xl shadow-2xl p-8 sm:p-12 text-center">
-          <div className="absolute top-0 right-0 w-96 h-96 bg-amber-400 rounded-full opacity-10 blur-3xl -translate-y-1/2 -translate-x-1/2"></div>
-          <div className="relative">
-            <h2 className="text-3xl font-bold text-white mb-4">
-              Questions About Copyright or Licensing?
-            </h2>
-            <p className="text-amber-100 mb-8 max-w-xl mx-auto text-lg">
-              We're happy to clarify usage rights, attribution requirements, or licensing inquiries.
-            </p>
-            <div className="flex flex-col sm:flex-row gap-4 justify-center">
-              <a
-                href="mailto:learnmates.share@gmail.com?subject=Copyright%20Inquiry"
-                className="inline-flex items-center justify-center px-8 py-3 bg-white text-amber-600 font-semibold rounded-lg hover:bg-amber-50 transition-all"
-              >
-                Email Us
-              </a>
-              <Link
-                to="/contact"
-                className="inline-flex items-center justify-center px-8 py-3 bg-amber-500 hover:bg-amber-400 text-white font-semibold rounded-lg transition-all"
-              >
-                Contact Form
-              </Link>
-            </div>
-          </div>
-        </div>
-      </motion.div>
 
       {/* Acknowledgment */}
       <motion.div

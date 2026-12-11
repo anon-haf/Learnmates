@@ -81,7 +81,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         .maybeSingle();
       if (usageError) throw usageError;
 
-      const limit = 7;
+      const limit = 15;
       const used = usage?.usage_count ?? 0;
       return res.status(200).json({ exempt: false, used, limit, remaining: Math.max(0, limit - used) });
     } catch (err: unknown) {
@@ -161,7 +161,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
       const reservationRow = Array.isArray(reservation) ? reservation[0] : reservation;
       if (!reservationRow || reservationRow.allowed !== true) {
-        const limitValue = reservationRow?.limit_value ?? 7;
+        const limitValue = reservationRow?.limit_value ?? 15;
         return res.status(429).json({
           detail: `You have reached your daily Nibras limit of ${limitValue} requests. Your allowance resets at midnight UTC.`,
         });

@@ -1,10 +1,22 @@
-import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useMemo, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { motion } from 'framer-motion';
-import { Flag, Trophy, FileText, Download, Maximize2, X, ChevronLeft, ChevronRight, ChevronDown, ChevronUp, PanelRight, Check, Table, Timer, Play, Pause, RotateCcw } from 'lucide-react';
+import { Flag, Trophy, FileText, Download, Maximize2, X, ChevronLeft, ChevronRight, ChevronDown, ChevronUp, PanelRight, Check, Table, Timer, Play, Pause, RotateCcw, Tag, GripVertical, Bookmark, ExternalLink } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import UniversalDocumentViewer from './UniversalDocumentViewer';
+import {
+  BOOKMARKED_QUESTIONS_UPDATED_EVENT,
+  COMPLETED_QUESTIONS_UPDATED_EVENT,
+  QuestionBookmark,
+  isQuestionBookmarked,
+  loadBookmarkedQuestions,
+  loadCompletedQuestions,
+  toggleCompletedQuestion,
+  toggleQuestionBookmark,
+} from '../utils/questionProgress';
+import { getSubjectQualificationCode } from '../data/examTimings';
+import UniversalDocumentViewer, { SharedPillProvider, type SharedPillTimer } from './UniversalDocumentViewer';
 import { ReportModal } from './ReportModal';
+import { SignInPromptModal } from './SignInPromptModal';
 import { deriveMarkSchemeUrl } from '../utils/quizLoader';
 import { QuestionViewTracker } from './QuestionViewTracker';
 import { McqCheckerHeader, McqOptionButton } from './McqChecker';
@@ -16,7 +28,14 @@ import { formatShortcut, getAriaShortcut, matchesShortcut } from '../utils/short
 import NibrasAnimatedMark from './NibrasAnimatedMark';
 import NibrasUsageIndicator from './NibrasUsageIndicator';
 import { ReferencePopup } from './ReferencePopup';
-import { PERIODIC_TABLE_URL, getAlevelPhysicsDataSheetUrl } from '../utils/referenceSheets';
+import {
+  PERIODIC_TABLE_URL,
+  getDataSheetViewerInfo,
+  getLevelBoardSubjectFromUrl,
+  getMathFormulaSheetUrl,
+  isIalMath,
+} from '../utils/referenceSheets';
+import { shouldPrependCambridgeChemSectionB } from '../utils/cambridgeChemSectionB';
 import { useAuth } from '../context/AuthContext';
 import { useNibrasUsage } from '../hooks/useNibrasUsage';
 import NibrasIcon from '../assets/logos/nibras.svg?react';
@@ -25,12 +44,13 @@ import { PDFDocument, rgb, StandardFonts } from 'pdf-lib';
 import { fetchR2AsBlobUrl, resolveFromR2, getAssetAuthHeaders } from '../utils/r2Utils';
 import { generateMergedPDF, MergeItem } from '../utils/pdfMerger';
 import { commitDownloadAward, downloadFileWithXP, logDownload, normalizePaperOrTopicalUrl } from '../utils/awardDownloadXP';
+import { formatCompactQuestionTitle, formatDifficultyLabel, getDifficultyBadgeClass, getDifficultyDotClass } from '../utils/topicalHelpers';
 import {
   buildTopicalExplanationImages,
   createTopicalExplanationCacheKey,
+  getTopicalExplanationPrompt,
+  getTopicalMathGuidance,
   getTopicalAiSubject,
-  MCQ_EXPLANATION_PROMPT,
-  NON_MCQ_EXPLANATION_PROMPT,
   parseTopicalExplanation,
   TOPICAL_EXPLANATION_MAX_IMAGE_BYTES,
 } from '../utils/topicalExplanation';
@@ -47,7 +67,48 @@ export interface Question {
   unit?: string; // Unit this question belongs to
   isMcq?: boolean; // True when the topical paper uses mcq_ans.json for its answer key
   mcqAnswer?: string; // Optional answer for Cambridge IGCSE MCQ practice papers
+  difficulty?: number; // Optional difficulty rating (1 = Easy, 2 = Medium, 3 = Hard)
 }
+
+const JumpQuestionTitle: React.FC<{ title: string; isActive?: boolean }> = ({ title, isActive }) => {
+  const containerRef = useRef<HTMLSpanElement>(null);
+  const measureRef = useRef<HTMLSpanElement>(null);
+  const compactTitle = useMemo(() => formatCompactQuestionTitle(title), [title]);
+  const [isCompact, setIsCompact] = useState(false);
+
+  useLayoutEffect(() => {
+    const container = containerRef.current;
+    const measure = measureRef.current;
+    if (!container || !measure || compactTitle === title) {
+      setIsCompact(false);
+      return;
+    }
+
+    const update = () => {
+      // Switch to compact format (e.g. MJ 26 P12 Q4) when the full title overflows.
+      setIsCompact(measure.scrollWidth > container.clientWidth);
+    };
+
+    update();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(update);
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [title, compactTitle, isActive]);
+
+  return (
+    <span ref={containerRef} className="relative block min-w-0 flex-grow overflow-hidden">
+      <span
+        ref={measureRef}
+        aria-hidden="true"
+        className="invisible pointer-events-none absolute left-0 top-0 whitespace-nowrap"
+      >
+        {title}
+      </span>
+      <span className="block truncate">{isCompact ? compactTitle : title}</span>
+    </span>
+  );
+};
 
 interface SingleQuizProps {
   questions: Question[];
@@ -59,6 +120,12 @@ interface SingleQuizProps {
   largeViewActive?: boolean;
   showUnitTags?: boolean; // Show unit tags for each question when true
   isLoading?: boolean; // Indicates if more questions are still loading
+  initialQuestionIndex?: number;
+  defaultLargeView?: boolean;
+  onCloseLargeView?: () => void;
+  onOpenPastPaper?: (question: Question) => void;
+  largeViewActions?: React.ReactNode;
+  largeViewStatus?: React.ReactNode;
 }
 
 interface MultiQuiz {
@@ -134,22 +201,38 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
     ? `topical_study_timer_v1_${encodeURIComponent(quizId || title)}`
     : null;
 
+  const initialQuestionIndex = !isQuizMenu && 'initialQuestionIndex' in props ? (props.initialQuestionIndex ?? 0) : 0;
+  const defaultLargeView = !isQuizMenu && 'defaultLargeView' in props ? Boolean(props.defaultLargeView) : false;
+  const onCloseLargeView = !isQuizMenu && 'onCloseLargeView' in props ? props.onCloseLargeView : undefined;
+  const onOpenPastPaper = !isQuizMenu && 'onOpenPastPaper' in props ? props.onOpenPastPaper : undefined;
+
   const [selectedQuizId, setSelectedQuizId] = useState<string | null>(null);
   const [loadingQuizzes, setLoadingQuizzes] = useState<Map<string, boolean>>(new Map());
   const [loadedQuizzes, setLoadedQuizzes] = useState<Map<string, Question[]>>(new Map());
   const [isLoadingMore, setIsLoadingMore] = useState<Map<string, boolean>>(new Map());
-  const [currentQuestion, setCurrentQuestion] = useState(0);
-  const [questionJumpInput, setQuestionJumpInput] = useState('1');
+  const [currentQuestion, setCurrentQuestion] = useState(initialQuestionIndex);
+  const [questionJumpInput, setQuestionJumpInput] = useState(String(initialQuestionIndex + 1));
   const [topicTagsExpanded, setTopicTagsExpanded] = useState(false);
   const [timerState, setTimerState] = useState<TopicalTimerState>(() => readTopicalTimer(timerStorageKey));
   const timerStorageKeyRef = useRef(timerStorageKey);
   const [timerNow, setTimerNow] = useState(() => Date.now());
+  // Floating timer panel: kept in TopicalQuiz state so it (and the running
+  // timer) survive switching between the inline and large views as well as
+  // moving between questions.
+  const [timerPanelOpen, setTimerPanelOpen] = useState(false);
+  const [timerPanelPos, setTimerPanelPos] = useState<{ x: number; y: number } | null>(null);
+  const [timerPanelDragging, setTimerPanelDragging] = useState(false);
+  const timerPanelRef = useRef<HTMLDivElement>(null);
+  const timerPanelDragRef = useRef<{ pointerId: number; dx: number; dy: number } | null>(null);
   const [showMarkScheme, setShowMarkScheme] = useState(false);
-  const [showLargeView, setShowLargeView] = useState(false);
+  const [showLargeView, setShowLargeView] = useState(defaultLargeView);
   const [explanationSheetOpen, setExplanationSheetOpen] = useState(false);
   const [explanationSheetMinimized, setExplanationSheetMinimized] = useState(false);
+  const [explanationSheetHeightDvh, setExplanationSheetHeightDvh] = useState<number | null>(null);
+  const [isDraggingExplanationSheet, setIsDraggingExplanationSheet] = useState(false);
   const [showPeriodicTablePopup, setShowPeriodicTablePopup] = useState(false);
   const [showDataSheetPopup, setShowDataSheetPopup] = useState(false);
+  const [showMathFormulaSheetPopup, setShowMathFormulaSheetPopup] = useState(false);
   const [nonMcqSidebarOpen, setNonMcqSidebarOpen] = useState(true);
   const [annotations, setAnnotations] = useState<Map<string, string>>(new Map());
   const [mcqSelections, setMcqSelections] = useState<Record<number, string>>({});
@@ -157,6 +240,36 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
   const [liveMcqCheckEnabled, setLiveMcqCheckEnabled] = useState(true);
   const [pageCount, setPageCount] = useState<number | null>(null);
   const [isReportModalOpen, setIsReportModalOpen] = useState(false);
+  const [isSignInPromptOpen, setIsSignInPromptOpen] = useState(false);
+  const [blankPagesByUrl, setBlankPagesByUrl] = useState<Record<string, number>>(() => {
+    try {
+      const raw = localStorage.getItem('topical-blank-pages-v1');
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  });
+  const updateBlankPagesForUrl = useCallback((docUrl: string, delta: number) => {
+    if (!docUrl) return;
+    setBlankPagesByUrl(prev => {
+      const current = prev[docUrl] ?? 0;
+      const nextCount = Math.max(0, current + delta);
+      const next = { ...prev };
+      if (nextCount === 0) {
+        delete next[docUrl];
+      } else {
+        next[docUrl] = nextCount;
+      }
+      try {
+        localStorage.setItem('topical-blank-pages-v1', JSON.stringify(next));
+      } catch {
+        // Ignore storage quota errors
+      }
+      return next;
+    });
+  }, []);
   useBodyScrollLock(showLargeView);
   const [explanation, setExplanation] = useState<{
     questionId: string;
@@ -176,6 +289,7 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
   );
   const preparedExplanationImagesRef = useRef<Map<string, Promise<File[]>>>(new Map());
   const { user: authUser } = useAuth();
+  const canBookmark = Boolean(authUser);
   const canExplainTopical = Boolean(authUser);
   const nibrasUsage = useNibrasUsage(canExplainTopical);
 
@@ -236,45 +350,122 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
     timerState.startedAt === null ? 0 : Math.max(0, timerNow - timerState.startedAt)
   );
 
-  const renderTimerControl = () => (
-    <div className="inline-flex h-8 w-fit max-w-full flex-none items-center gap-1 rounded-full border border-gray-300 bg-gray-100 px-2 text-gray-800 dark:border-[#3b465b] dark:bg-[#1b2230] dark:text-gray-100">
-      <Timer className="h-4 w-4 shrink-0 text-gray-500 dark:text-gray-300" aria-hidden="true" />
-      <span className="relative top-px inline-flex h-full min-w-0 items-center whitespace-nowrap font-mono text-sm font-bold leading-none tabular-nums text-gray-800 dark:text-gray-100" aria-label={`Elapsed time ${formatTimerDuration(displayedTimerMs)}`}>
-        {formatTimerDuration(displayedTimerMs)}
-      </span>
-      <div className="flex items-center gap-0.5">
-        <button
-          type="button"
-          onClick={toggleTopicalTimer}
-          aria-label={timerState.startedAt === null ? 'Start timer' : 'Stop timer'}
-          title={timerState.startedAt === null ? 'Start timer' : 'Stop timer'}
-          className="inline-flex h-6 w-6 items-center justify-center rounded-full text-gray-600 transition-colors hover:bg-gray-200 dark:text-gray-200 dark:hover:bg-white/10"
-        >
-          {timerState.startedAt === null
-            ? <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-            : <Pause className="h-3.5 w-3.5" aria-hidden="true" />}
-        </button>
-        <button
-          type="button"
-          onClick={resetTopicalTimer}
-          aria-label="Reset timer"
-          title="Reset timer"
-          className="inline-flex h-6 w-6 items-center justify-center rounded-full text-gray-500 transition-colors hover:bg-gray-200 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-white/10 dark:hover:text-white"
-        >
-          <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-        </button>
-      </div>
-      {timerState.error && (
-        <span
-          role="alert"
-          title={timerState.error}
-          className="text-[10px] font-medium text-red-600 dark:text-red-400"
-        >
-          Not saved
-        </span>
-      )}
-    </div>
+  // Drag the floating timer panel around the viewport.
+  const handleTimerPanelPointerDown = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    if ((event.target as HTMLElement).closest('button, input, label, a')) return;
+    const el = timerPanelRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    timerPanelDragRef.current = {
+      pointerId: event.pointerId,
+      dx: event.clientX - rect.left,
+      dy: event.clientY - rect.top,
+    };
+    setTimerPanelPos({ x: rect.left, y: rect.top });
+    setTimerPanelDragging(true);
+    el.setPointerCapture(event.pointerId);
+  }, []);
+
+  const handleTimerPanelPointerMove = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    const drag = timerPanelDragRef.current;
+    const el = timerPanelRef.current;
+    if (!drag || !el || drag.pointerId !== event.pointerId) return;
+    const maxX = Math.max(0, window.innerWidth - el.offsetWidth);
+    const maxY = Math.max(0, window.innerHeight - el.offsetHeight);
+    const x = Math.min(Math.max(0, event.clientX - drag.dx), maxX);
+    const y = Math.min(Math.max(0, event.clientY - drag.dy), maxY);
+    setTimerPanelPos({ x, y });
+  }, []);
+
+  const handleTimerPanelPointerUp = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    const drag = timerPanelDragRef.current;
+    const el = timerPanelRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    timerPanelDragRef.current = null;
+    setTimerPanelDragging(false);
+    if (el?.hasPointerCapture(event.pointerId)) el.releasePointerCapture(event.pointerId);
+  }, []);
+
+  const timerRunning = timerState.startedAt !== null;
+
+  const toggleTimerPanel = useCallback(() => setTimerPanelOpen(open => !open), []);
+
+  // Handed to the annotation pill so its timer button can toggle this panel.
+  // Depends only on stable state so the running clock doesn't re-create it.
+  const sharedPillTimer = useMemo<SharedPillTimer | null>(
+    () => (timerEnabled ? { open: timerPanelOpen, running: timerRunning, onToggle: toggleTimerPanel } : null),
+    [timerEnabled, timerPanelOpen, timerRunning, toggleTimerPanel]
   );
+
+  // Floating, draggable timer panel. Rendered through a portal to document.body
+  // so it keeps its position and keeps running while switching between the
+  // inline and large views or moving between questions.
+  const renderTimerPanel = () => {
+    if (!timerEnabled || !timerPanelOpen) return null;
+
+    const panelStyle: React.CSSProperties = timerPanelPos
+      ? { left: timerPanelPos.x, top: timerPanelPos.y }
+      : { right: 16, bottom: 16 };
+
+    return createPortal(
+      <div
+        ref={timerPanelRef}
+        onPointerDown={handleTimerPanelPointerDown}
+        onPointerMove={handleTimerPanelPointerMove}
+        onPointerUp={handleTimerPanelPointerUp}
+        onPointerCancel={handleTimerPanelPointerUp}
+        style={{ ...panelStyle, touchAction: 'none' }}
+        className={`fixed z-[1000] flex select-none items-center gap-0.5 sm:gap-1 rounded-full border border-gray-300 sm:border-2 bg-gray-100 py-1 pl-2 pr-1 sm:py-1.5 sm:pl-2.5 sm:pr-1.5 text-gray-800 shadow-xl dark:border-[#3b465b] dark:bg-[#1b2230] dark:text-gray-100 ${timerPanelDragging ? 'cursor-grabbing' : 'cursor-grab'}`}
+      >
+        <span className="flex items-center text-gray-400" aria-hidden="true">
+          <GripVertical className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+        </span>
+        <Timer className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0 text-gray-500 dark:text-gray-300" aria-hidden="true" />
+        <span
+          className="min-w-[3.75rem] text-center font-mono text-xs sm:text-sm font-bold tabular-nums"
+          aria-label={`Elapsed time ${formatTimerDuration(displayedTimerMs)}`}
+        >
+          {formatTimerDuration(displayedTimerMs)}
+        </span>
+
+        {timerState.error && (
+          <span
+            role="alert"
+            title={timerState.error}
+            className="text-xs font-bold text-red-600 dark:text-red-400"
+          >
+            !
+          </span>
+        )}
+
+        <div className="flex items-center gap-0.5">
+          <button
+            type="button"
+            onClick={toggleTopicalTimer}
+            aria-label={timerRunning ? 'Pause timer' : 'Start timer'}
+            title={timerRunning ? 'Pause timer' : 'Start timer'}
+            className="inline-flex h-6 w-6 sm:h-7 sm:w-7 shrink-0 items-center justify-center rounded-full text-gray-600 transition-colors hover:bg-gray-200 dark:text-gray-200 dark:hover:bg-white/10"
+          >
+            {timerRunning
+              ? <Pause className="h-3 w-3 sm:h-3.5 sm:w-3.5" aria-hidden="true" />
+              : <Play className="h-3 w-3 sm:h-3.5 sm:w-3.5" aria-hidden="true" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={resetTopicalTimer}
+            aria-label="Reset timer"
+            title="Reset timer"
+            className="inline-flex h-6 w-6 sm:h-7 sm:w-7 shrink-0 items-center justify-center rounded-full text-gray-500 transition-colors hover:bg-gray-200 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-white/10 dark:hover:text-white"
+          >
+            <RotateCcw className="h-3 w-3 sm:h-3.5 sm:w-3.5" aria-hidden="true" />
+          </button>
+        </div>
+      </div>,
+      document.body
+    );
+  };
+
   const handleDownloadMergedPDFs = async (
     quiz: MultiQuiz,
     type: 'questions' | 'markschemes',
@@ -453,36 +644,77 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
     setQuestionJumpInput(String(currentQuestion + 1));
   }, [currentQuestion]);
 
-  const [jumpCheckedQuestions, setJumpCheckedQuestions] = useState<Set<string>>(() => {
-    try {
-      const saved = localStorage.getItem('topical_jump_checked_questions');
-      if (saved) {
-        return new Set(JSON.parse(saved));
-      }
-    } catch (e) {
-      console.error('Failed to load jump checked questions:', e);
-    }
-    return new Set();
-  });
+  const [jumpCheckedQuestions, setJumpCheckedQuestions] = useState<Set<string>>(() => loadCompletedQuestions());
+  const [bookmarkedQuestions, setBookmarkedQuestions] = useState<QuestionBookmark[]>(() => loadBookmarkedQuestions());
+
+  useEffect(() => {
+    const syncCompleted = () => setJumpCheckedQuestions(loadCompletedQuestions());
+    const syncBookmarks = () => setBookmarkedQuestions(loadBookmarkedQuestions());
+    window.addEventListener(COMPLETED_QUESTIONS_UPDATED_EVENT, syncCompleted);
+    window.addEventListener(BOOKMARKED_QUESTIONS_UPDATED_EVENT, syncBookmarks);
+    window.addEventListener('storage', syncCompleted);
+    window.addEventListener('storage', syncBookmarks);
+    return () => {
+      window.removeEventListener(COMPLETED_QUESTIONS_UPDATED_EVENT, syncCompleted);
+      window.removeEventListener(BOOKMARKED_QUESTIONS_UPDATED_EVENT, syncBookmarks);
+      window.removeEventListener('storage', syncCompleted);
+      window.removeEventListener('storage', syncBookmarks);
+    };
+  }, []);
 
   const toggleJumpChecked = useCallback((filePath: string, e?: React.SyntheticEvent) => {
     if (e) e.stopPropagation();
     if (!filePath) return;
-    setJumpCheckedQuestions(prev => {
-      const next = new Set(prev);
-      if (next.has(filePath)) {
-        next.delete(filePath);
-      } else {
-        next.add(filePath);
-      }
-      try {
-        localStorage.setItem('topical_jump_checked_questions', JSON.stringify(Array.from(next)));
-      } catch (err) {
-        console.error('Failed to save jump checked questions:', err);
-      }
-      return next;
-    });
+    setJumpCheckedQuestions(toggleCompletedQuestion(filePath));
   }, []);
+
+  const bookmarkedIdSet = useMemo(
+    () => new Set(canBookmark ? bookmarkedQuestions.map((b) => b.id) : []),
+    [bookmarkedQuestions, canBookmark]
+  );
+
+  const currentQuestionBookmarkId = questions[currentQuestion]
+    ? questions[currentQuestion].questionContent || questions[currentQuestion].id
+    : '';
+  const isCurrentQuestionBookmarked =
+    canBookmark && isQuestionBookmarked(bookmarkedQuestions, currentQuestionBookmarkId);
+
+  const toggleCurrentQuestionBookmark = useCallback(() => {
+    if (!canBookmark) {
+      setIsSignInPromptOpen(true);
+      return;
+    }
+    const q = questions[currentQuestion];
+    if (!q) return;
+    const id = q.questionContent || q.id;
+    if (!id) return;
+    const urlInfo =
+      getLevelBoardSubjectFromUrl(q.questionContent) ||
+      getLevelBoardSubjectFromUrl(typeof window !== 'undefined' ? window.location.pathname : undefined);
+    const subjectCode = urlInfo
+      ? getSubjectQualificationCode(urlInfo.level, urlInfo.board, urlInfo.subject) ||
+        `${urlInfo.level.toUpperCase()} · ${urlInfo.subject}`
+      : undefined;
+    const routeUrl =
+      typeof window !== 'undefined'
+        ? `${window.location.pathname}${window.location.search}`
+        : undefined;
+    setBookmarkedQuestions(
+      toggleQuestionBookmark({
+        id,
+        title: q.title || `Question ${currentQuestion + 1}`,
+        source: 'topical',
+        routeUrl,
+        unit: q.unit,
+        subjectCode,
+        questionContent: q.questionContent,
+        questionContentType: q.questionContentType,
+        markScheme: q.markScheme,
+        markSchemeType: q.markSchemeType,
+        mcqAnswer: q.mcqAnswer,
+      })
+    );
+  }, [questions, currentQuestion, canBookmark]);
 
   const QuestionJumpCheckbox: React.FC<{
     checked: boolean;
@@ -585,32 +817,52 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
   };
 
   const renderQuestionJump = (largeView: boolean) => (
-    <form
-      onSubmit={handleQuestionJump}
-      className={`flex items-center gap-1.5 whitespace-nowrap ${largeView ? 'text-gray-400' : 'text-gray-600 dark:text-gray-400'}`}
-    >
-      <label htmlFor="topical-question-number-jump" className="sr-only">Go to question number</label>
-      <span className="text-xs sm:text-sm">Question</span>
-      <input
-        id="topical-question-number-jump"
-        type="number"
-        min="1"
-        max={questions.length}
-        step="1"
-        required
-        inputMode="numeric"
-        value={questionJumpInput}
-        onChange={event => setQuestionJumpInput(event.target.value)}
-        className={`lm-number-input w-12 rounded-md border px-1.5 py-1 text-center text-sm focus:outline-none focus:ring-1 focus:ring-blue-400 ${largeView
-          ? 'border-gray-600 bg-gray-800 text-gray-100 focus:border-blue-400'
-          : 'border-gray-300 bg-white text-gray-800 focus:border-blue-400 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100'
-          }`}
-        aria-label="Go to question number"
-        title="Type a question number and press Enter"
-      />
-      <span className="text-xs sm:text-sm">of {questions.length}</span>
-      <button type="submit" className="sr-only">Go to question</button>
-    </form>
+    <div className="flex items-center gap-1.5 whitespace-nowrap">
+      <form
+        onSubmit={handleQuestionJump}
+        className={`flex items-center gap-1.5 whitespace-nowrap ${largeView ? 'text-gray-400' : 'text-gray-600 dark:text-gray-400'}`}
+      >
+        <label htmlFor="topical-question-number-jump" className="sr-only">Go to question number</label>
+        <span className="text-xs sm:text-sm">Question</span>
+        <input
+          id="topical-question-number-jump"
+          type="number"
+          min="1"
+          max={questions.length}
+          step="1"
+          required
+          inputMode="numeric"
+          value={questionJumpInput}
+          onChange={event => setQuestionJumpInput(event.target.value)}
+          className={`lm-number-input w-12 rounded-md border px-1.5 py-1 text-center text-sm focus:outline-none focus:ring-1 focus:ring-blue-400 ${largeView
+            ? 'border-gray-600 bg-gray-800 text-gray-100 focus:border-blue-400'
+            : 'border-gray-300 bg-white text-gray-800 focus:border-blue-400 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100'
+            }`}
+          aria-label="Go to question number"
+          title="Type a question number and press Enter"
+        />
+        <span className="text-xs sm:text-sm">of {questions.length}</span>
+        <button type="submit" className="sr-only">Go to question</button>
+      </form>
+      <button
+        type="button"
+        onClick={toggleCurrentQuestionBookmark}
+        aria-pressed={isCurrentQuestionBookmarked}
+        aria-label={isCurrentQuestionBookmarked ? 'Remove bookmark for this question' : 'Bookmark this question'}
+        title={isCurrentQuestionBookmarked ? 'Remove bookmark for this question' : 'Bookmark this question'}
+        className={`inline-flex items-center justify-center p-1.5 rounded-md transition-colors ${
+          isCurrentQuestionBookmarked
+            ? largeView
+              ? 'text-amber-300 bg-amber-500/20 hover:bg-amber-500/30'
+              : 'text-amber-600 bg-amber-100 hover:bg-amber-200 dark:text-amber-300 dark:bg-amber-900/30 dark:hover:bg-amber-900/50'
+            : largeView
+              ? 'text-gray-400 hover:text-gray-200 hover:bg-gray-800'
+              : 'text-gray-500 hover:text-gray-800 hover:bg-gray-200/70 dark:text-gray-400 dark:hover:text-gray-200 dark:hover:bg-gray-800'
+        }`}
+      >
+        <Bookmark className={`w-5 h-5 ${isCurrentQuestionBookmarked ? 'fill-current' : ''}`} />
+      </button>
+    </div>
   );
 
   const toggleCurrentMarkScheme = useCallback(() => {
@@ -862,7 +1114,7 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
     if (!subject) {
       setExplanationError({
         questionId: question.id,
-        message: 'AI explanations are currently available for Physics, Chemistry, and Biology topical questions.',
+        message: "AI explanations are unavailable because this topical question's subject could not be identified.",
       });
       return;
     }
@@ -894,9 +1146,7 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
         return;
       }
 
-      const prompt = isMcq
-        ? MCQ_EXPLANATION_PROMPT.replace('<correct answer letter>', correctAnswer!)
-        : NON_MCQ_EXPLANATION_PROMPT;
+      const prompt = getTopicalExplanationPrompt(question, isMcq, correctAnswer);
       const answer = await submitTopicalPrompt(question, markSchemeUrl, prompt, 'generate', cacheKey);
       setExplanation({ questionId: question.id, answer });
     } catch (error: unknown) {
@@ -920,10 +1170,12 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
     setFollowUpError(null);
     setFollowUpAnswer(null);
     try {
+      const mathGuidance = getTopicalMathGuidance(question);
+      const followUpPrompt = `You are the same experienced tutor who wrote the prior topical explanation. Answer the student's follow-up directly and clearly. Use the previous explanation as context, and the attached question and mark-scheme images for accuracy. Do not repeat the whole explanation unless needed. Preserve LaTeX and wrap math in \\(...\\) or \\[...\\].\n\nPREVIOUS EXPLANATION:\n${previousExplanation}\n\nSTUDENT FOLLOW-UP:\n${followUp}`;
       const answer = await submitTopicalPrompt(
         question,
         markSchemeUrl,
-        `You are the same experienced tutor who wrote the prior topical explanation. Answer the student's follow-up directly and clearly. Use the previous explanation as context, and the attached question and mark-scheme images for accuracy. Do not repeat the whole explanation unless needed. Preserve LaTeX and wrap math in \\(...\\) or \\[...\\].\n\nPREVIOUS EXPLANATION:\n${previousExplanation}\n\nSTUDENT FOLLOW-UP:\n${followUp}`,
+        mathGuidance ? `${mathGuidance}\n\n${followUpPrompt}` : followUpPrompt,
         'followup',
       );
       setFollowUpAnswer(answer);
@@ -938,8 +1190,27 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
   const validCurrentQuestion = Math.min(currentQuestion, Math.max(0, questions.length - 1));
   const currentQ = questionsWithMarkSchemes[validCurrentQuestion];
   const aiSubject = currentQ ? getTopicalAiSubject(currentQ) : null;
+  const topicalContext = getLevelBoardSubjectFromUrl(currentQ?.questionContent);
   const showPeriodicTable = aiSubject === 'IG_Chem' || aiSubject === 'A_Chem';
-  const isAlevelPhysics = aiSubject === 'A_Phy';
+  const dataSheetInfo = topicalContext
+    ? getDataSheetViewerInfo(topicalContext.level, topicalContext.board, topicalContext.subject, currentQ?.unit)
+    : null;
+  const mathFormulaSheetUrl = topicalContext
+    ? getMathFormulaSheetUrl(topicalContext.level, topicalContext.board, topicalContext.subject)
+    : null;
+  const isIalMathSubject = topicalContext
+    ? isIalMath(topicalContext.level, topicalContext.board, topicalContext.subject)
+    : false;
+  const shouldPrependSectionB = useMemo(() => {
+    if (!currentQ) return false;
+    return shouldPrependCambridgeChemSectionB({
+      level: topicalContext?.level,
+      board: topicalContext?.board,
+      subject: topicalContext?.subject,
+      fileNameOrUrl: currentQ.questionContent || currentQ.title || currentQ.id,
+      fullPaperOnly: false,
+    });
+  }, [currentQ, topicalContext]);
   const currentQuestionIsMcq = currentQ && (currentQ.isMcq ?? Boolean(currentQ.mcqAnswer));
   const currentQuestionMarkSchemeUrl = currentQ && !currentQuestionIsMcq
     ? currentQ.markScheme || deriveMarkSchemeUrl(currentQ.questionContent)
@@ -1108,6 +1379,29 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
       <span>{openExplanationSheet ? 'Explanation' : 'Explain'}</span>
     </button>
   );
+  const handleSheetResizePointerDown = (event: React.PointerEvent<HTMLElement>) => {
+    if ((event.target as HTMLElement).closest('button')) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setIsDraggingExplanationSheet(true);
+  };
+  const handleSheetResizePointerMove = (event: React.PointerEvent<HTMLElement>) => {
+    if (!event.currentTarget.hasPointerCapture(event.pointerId) && event.buttons !== 1) return;
+    const viewportHeight = window.innerHeight;
+    if (viewportHeight <= 0) return;
+    const nextDvh = ((viewportHeight - event.clientY) / viewportHeight) * 100;
+    const clampedDvh = Math.max(18, Math.min(85, nextDvh));
+    if (explanationSheetMinimized && clampedDvh > 18) {
+      setExplanationSheetMinimized(false);
+    }
+    setExplanationSheetHeightDvh(clampedDvh);
+  };
+  const handleSheetResizePointerEnd = (event: React.PointerEvent<HTMLElement>) => {
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    setIsDraggingExplanationSheet(false);
+  };
   const renderExplanationSheet = () => isLargeViewActive && explanationSheetOpen && currentQ && createPortal(
     <motion.section
       initial={{ y: '100%' }}
@@ -1115,11 +1409,54 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
       exit={{ y: '100%' }}
       transition={{ type: 'spring', damping: 30, stiffness: 280 }}
       aria-label="Question explanation"
-      className={`fixed inset-x-0 bottom-0 z-[120] mx-auto flex max-h-[75dvh] flex-col overflow-hidden border-t border-blue-400/30 bg-[#0a1628]/[.98] text-gray-100 shadow-[0_-12px_40px_rgba(0,0,0,0.35)] backdrop-blur-md transition-[height] ${
-        explanationSheetMinimized ? 'h-14' : 'h-[min(60dvh,520px)]'
+      style={!explanationSheetMinimized && explanationSheetHeightDvh !== null
+        ? { height: `${explanationSheetHeightDvh}dvh` }
+        : undefined}
+      className={`fixed inset-x-0 bottom-0 z-[120] mx-auto flex max-h-[85dvh] flex-col overflow-hidden border-t border-blue-400/30 bg-[#0a1628]/[.98] text-gray-100 shadow-[0_-12px_40px_rgba(0,0,0,0.35)] backdrop-blur-md ${
+        isDraggingExplanationSheet ? '' : 'transition-[height]'
+      } ${
+        explanationSheetMinimized
+          ? 'h-auto'
+          : explanationSheetHeightDvh === null
+            ? 'min-h-[112px] h-[min(60dvh,520px)]'
+            : 'min-h-[112px]'
       }`}
     >
-      <div className="flex shrink-0 items-center justify-between border-b border-[#1a2d47] px-4 py-3">
+      <div
+        role="separator"
+        aria-orientation="horizontal"
+        aria-label="Resize explanation panel height"
+        aria-valuemin={18}
+        aria-valuemax={85}
+        aria-valuenow={Math.round(explanationSheetMinimized ? 10 : (explanationSheetHeightDvh ?? 60))}
+        tabIndex={0}
+        onPointerDown={handleSheetResizePointerDown}
+        onPointerMove={handleSheetResizePointerMove}
+        onPointerUp={handleSheetResizePointerEnd}
+        onPointerCancel={handleSheetResizePointerEnd}
+        onKeyDown={event => {
+          const current = explanationSheetHeightDvh ?? 60;
+          if (event.key === 'ArrowUp' || event.key === 'ArrowRight') {
+            event.preventDefault();
+            if (explanationSheetMinimized) setExplanationSheetMinimized(false);
+            setExplanationSheetHeightDvh(Math.min(85, current + 5));
+          } else if (event.key === 'ArrowDown' || event.key === 'ArrowLeft') {
+            event.preventDefault();
+            setExplanationSheetHeightDvh(Math.max(18, current - 5));
+          }
+        }}
+        className="flex h-5 w-full shrink-0 touch-none cursor-row-resize items-center justify-center bg-transparent focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-400"
+        title="Drag up or down to resize explanation"
+      >
+        <span className="h-1 w-12 rounded-full bg-gray-500/80" />
+      </div>
+      <div
+        onPointerDown={handleSheetResizePointerDown}
+        onPointerMove={handleSheetResizePointerMove}
+        onPointerUp={handleSheetResizePointerEnd}
+        onPointerCancel={handleSheetResizePointerEnd}
+        className="flex shrink-0 touch-none cursor-row-resize items-center justify-between border-b border-[#1a2d47] px-4 pb-2.5 pt-1"
+      >
         <h2 className="text-sm font-semibold text-gray-100">Explanation</h2>
         <div className="flex items-center gap-2">
           <button
@@ -1559,7 +1896,7 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
                 <button
                   key={idx}
                   onClick={() => setCurrentQuestion(idx)}
-                  title={[q.title || `Paper ${idx + 1}`, 'showUnitTags' in props && props.showUnitTags && q.unit ? `Unit: ${q.unit}` : ''].filter(Boolean).join(' · ')}
+                  title={[q.title || `Paper ${idx + 1}`, 'showUnitTags' in props && props.showUnitTags && q.unit ? `Unit: ${q.unit}` : '', q.difficulty ? `Difficulty: ${formatDifficultyLabel(q.difficulty)}` : ''].filter(Boolean).join(' · ')}
                   className={`px-3 py-2 text-xs sm:text-sm whitespace-nowrap transition-colors flex items-center gap-2 rounded-md ${currentQuestion === idx
                     ? 'bg-blue-900 dark:bg-blue-950 border-1 border-blue-400 text-white font-semibold shadow-sm'
                     : 'text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-800 border-2 border-transparent'
@@ -1571,13 +1908,15 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
                     dark={currentQuestion === idx}
                   />
                   <span>{q.title || `Paper ${idx + 1}`}</span>
-                  {'showUnitTags' in props && props.showUnitTags && q.unit && (
-                    <span className={`text-[10px] font-medium px-1.5 py-0.5 rounded max-w-[8ch] truncate ${currentQuestion === idx
-                      ? 'bg-blue-800/80 text-blue-200 border border-blue-400/40'
-                      : 'bg-gray-200 text-gray-700 dark:bg-gray-800 dark:text-gray-200'
-                      }`}>
-                      {q.unit}
-                    </span>
+                  {q.difficulty && (
+                    <span
+                      className={`w-2 h-2 rounded-full shrink-0 ${getDifficultyDotClass(q.difficulty)}`}
+                      title={`Difficulty: ${formatDifficultyLabel(q.difficulty)}`}
+                      aria-label={`Difficulty: ${formatDifficultyLabel(q.difficulty)}`}
+                    />
+                  )}
+                  {bookmarkedIdSet.has(qPath) && (
+                    <Bookmark className="w-4 h-4 shrink-0 text-amber-500 fill-amber-500" aria-label="Bookmarked" />
                   )}
                 </button>
               );
@@ -1588,9 +1927,6 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
                 {Array.from({ length: 2 }, (_, idx) => (
                   <div key={`mobile-skeleton-${idx}`} className="px-3 py-2 text-xs sm:text-sm whitespace-nowrap flex items-center gap-2 animate-pulse">
                     <div className="h-4 bg-gray-200 dark:bg-gray-700 rounded w-16"></div>
-                    {'showUnitTags' in props && props.showUnitTags && (
-                      <div className="h-3 bg-gray-200 dark:bg-gray-700 rounded w-6"></div>
-                    )}
                   </div>
                 ))}
               </>
@@ -1612,7 +1948,34 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
                   {currentQ.unit}
                 </span>
               )}
-              {timerEnabled && renderTimerControl()}
+              {currentQ.difficulty && (
+                <span
+                  className={`inline-flex items-center gap-1.5 px-2 py-1 rounded text-xs font-medium border ${getDifficultyBadgeClass(currentQ.difficulty)}`}
+                  title="Difficulty relative to this paper/subject"
+                >
+                  <span className={`w-2 h-2 rounded-full ${getDifficultyDotClass(currentQ.difficulty)}`} aria-hidden="true" />
+                  {formatDifficultyLabel(currentQ.difficulty)}
+                </span>
+              )}
+              {currentQ.topicMatches && currentQ.topicMatches.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setTopicTagsExpanded(expanded => !expanded)}
+                  aria-expanded={topicTagsExpanded}
+                  aria-label={topicTagsExpanded ? 'Hide topics' : 'Show topics'}
+                  title={topicTagsExpanded ? 'Hide topics' : 'Show topics'}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold transition-colors ${topicTagsExpanded
+                    ? 'bg-gray-700 text-white'
+                    : 'bg-gray-800/60 text-gray-200 hover:bg-gray-700'
+                    }`}
+                >
+                  <Tag className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Topics</span>
+                  {topicTagsExpanded
+                    ? <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+                    : <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />}
+                </button>
+              )}
             </div>
             {pageCount !== null && (
               <span className="text-xs sm:text-sm text-gray-500 dark:text-gray-400">
@@ -1621,34 +1984,17 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
             )}
           </div>
 
-          {/* Topic tags */}
-          {currentQ.topicMatches && currentQ.topicMatches.length > 0 && (
-            <div className={`bg-[#0a1628]/80 dark:bg-[#0a1628]/90 px-3 py-2 rounded-lg mb-2 flex gap-2 border border-[#1a2d47] ${topicTagsExpanded ? 'items-start' : 'items-center'}`}>
-              <span className="text-[10px] font-semibold text-gray-400 uppercase tracking-wider shrink-0">Topics:</span>
-              <div className={`min-w-0 flex-1 gap-2 ${topicTagsExpanded ? 'flex flex-wrap' : 'flex flex-nowrap overflow-hidden'}`}>
-                {currentQ.topicMatches.map((topic, idx) => (
-                  <span
-                    key={idx}
-                    className="inline-flex shrink-0 items-center whitespace-nowrap rounded bg-gray-700/50 px-2 py-1 text-[10px] font-medium text-gray-200"
-                  >
-                    {topic}
-                  </span>
-                ))}
-              </div>
-              {currentQ.topicMatches.length > 1 && (
-                <button
-                  type="button"
-                  onClick={() => setTopicTagsExpanded(expanded => !expanded)}
-                  aria-expanded={topicTagsExpanded}
-                  aria-label={topicTagsExpanded ? 'Collapse topics' : 'Expand topics'}
-                  title={topicTagsExpanded ? 'Show fewer topics' : 'Show all topics'}
-                  className="shrink-0 rounded p-1 text-gray-400 transition-colors hover:bg-white/10 hover:text-white"
+          {/* Topic tags (collapsible) */}
+          {currentQ.topicMatches && currentQ.topicMatches.length > 0 && topicTagsExpanded && (
+            <div className="bg-[#0a1628]/80 dark:bg-[#0a1628]/90 px-3 py-2 rounded-lg mb-2 flex flex-wrap gap-2 border border-[#1a2d47]">
+              {currentQ.topicMatches.map((topic, idx) => (
+                <span
+                  key={idx}
+                  className="inline-flex items-center whitespace-nowrap rounded bg-gray-700/50 px-2 py-1 text-[10px] font-medium text-gray-200"
                 >
-                  {topicTagsExpanded
-                    ? <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
-                    : <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />}
-                </button>
-              )}
+                  {topic}
+                </span>
+              ))}
             </div>
           )}
           {/* External Question / Mark Scheme toggle + Annotate */}
@@ -1700,17 +2046,31 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
                 </button>
               )}
 
-              {isAlevelPhysics && (
+              {dataSheetInfo && (
                 <button
                   type="button"
                   onClick={() => setShowDataSheetPopup(true)}
                   aria-haspopup="dialog"
                   className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md text-xs sm:text-sm font-semibold transition-colors bg-sky-100 text-sky-700 hover:bg-sky-200 dark:bg-sky-900/30 dark:text-sky-400 dark:hover:bg-sky-900/50"
-                  title="Open the physics data sheet"
+                  title={dataSheetInfo.tooltip}
                 >
                   <FileText className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Data Sheet</span>
-                  <span className="sm:hidden">DS</span>
+                  <span className="hidden sm:inline">{dataSheetInfo.buttonLabel}</span>
+                  <span className="sm:hidden">{dataSheetInfo.shortLabel}</span>
+                </button>
+              )}
+
+              {mathFormulaSheetUrl && (
+                <button
+                  type="button"
+                  onClick={() => setShowMathFormulaSheetPopup(true)}
+                  aria-haspopup="dialog"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md text-xs sm:text-sm font-semibold transition-colors bg-violet-100 text-violet-700 hover:bg-violet-200 dark:bg-violet-900/30 dark:text-violet-400 dark:hover:bg-violet-900/50"
+                  title={isIalMathSubject ? 'Open the math formula booklet' : 'Open the math formula sheet'}
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">{isIalMathSubject ? 'Formula Booklet' : 'Formula Sheet'}</span>
+                  <span className="sm:hidden">{isIalMathSubject ? 'FB' : 'FS'}</span>
                 </button>
               )}
 
@@ -1745,17 +2105,39 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
             {currentQ.questionContent ? (
               <QuestionViewTracker questionId={currentQ.id}>
                 <div className="w-full overflow-hidden relative flex flex-col min-h-0" style={{ maxHeight: 'min(calc(100cqw * 4 / 3), 85vh)' }}>
-                  {!showLargeView && <UniversalDocumentViewer
-                    key={showMarkScheme && currentQ.markScheme ? currentQ.markScheme : (currentQ.questionContent || 'empty')}
-                    mode="inline"
-                    surface="light"
-                    pdfUrl={showMarkScheme && currentQ.markScheme ? currentQ.markScheme : (currentQ.questionContent || '')}
-                    type={
-                      showMarkScheme && currentQ.markScheme
-                        ? ((currentQ.markSchemeType || currentQ.questionContentType || 'pdf') as 'pdf' | 'image')
-                        : ((currentQ.questionContentType || 'pdf') as 'pdf' | 'image')
-                    }
-                  />}
+                  {!showLargeView && (
+                    <SharedPillProvider timer={sharedPillTimer}>
+                      <UniversalDocumentViewer
+                        key={showMarkScheme && currentQ.markScheme ? currentQ.markScheme : (currentQ.questionContent || 'empty')}
+                        mode="inline"
+                        surface="light"
+                        pdfUrl={showMarkScheme && currentQ.markScheme ? currentQ.markScheme : (currentQ.questionContent || '')}
+                        prependCambridgeChemSectionB={shouldPrependSectionB && !(showMarkScheme && Boolean(currentQ.markScheme))}
+                        type={
+                          showMarkScheme && currentQ.markScheme
+                            ? ((currentQ.markSchemeType || currentQ.questionContentType || 'pdf') as 'pdf' | 'image')
+                            : ((currentQ.questionContentType || 'pdf') as 'pdf' | 'image')
+                        }
+                        extraBlankPages={
+                          blankPagesByUrl[
+                            showMarkScheme && currentQ.markScheme ? currentQ.markScheme : (currentQ.questionContent || '')
+                          ] ?? 0
+                        }
+                        onAddBlankPage={() =>
+                          updateBlankPagesForUrl(
+                            showMarkScheme && currentQ.markScheme ? currentQ.markScheme : (currentQ.questionContent || ''),
+                            1
+                          )
+                        }
+                        onRemoveLastBlankPage={() =>
+                          updateBlankPagesForUrl(
+                            showMarkScheme && currentQ.markScheme ? currentQ.markScheme : (currentQ.questionContent || ''),
+                            -1
+                          )
+                        }
+                      />
+                    </SharedPillProvider>
+                  )}
                 </div>
               </QuestionViewTracker>
             ) : (
@@ -1785,7 +2167,7 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
               <button
                 key={idx}
                 onClick={() => setCurrentQuestion(idx)}
-                title={[q.title || `Paper ${idx + 1}`, 'showUnitTags' in props && props.showUnitTags && q.unit ? `Unit: ${q.unit}` : ''].filter(Boolean).join(' · ')}
+                title={[q.title || `Paper ${idx + 1}`, 'showUnitTags' in props && props.showUnitTags && q.unit ? `Unit: ${q.unit}` : '', q.difficulty ? `Difficulty: ${formatDifficultyLabel(q.difficulty)}` : ''].filter(Boolean).join(' · ')}
                 className={`w-full px-3 py-2 text-sm text-left transition-colors flex items-center justify-between gap-2 rounded-md ${currentQuestion === idx
                   ? 'bg-blue-600 dark:bg-blue-950 border border-blue-500 text-white font-semibold shadow-sm'
                   : 'text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-800 border-b border-gray-200 dark:border-gray-800'
@@ -1797,16 +2179,20 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
                     onToggle={(e) => toggleJumpChecked(qPath, e)}
                     dark={currentQuestion === idx}
                   />
-                  <span className="truncate min-w-0 flex-grow">{q.title || `Paper ${idx + 1}`}</span>
+                  <JumpQuestionTitle title={q.title || `Paper ${idx + 1}`} isActive={currentQuestion === idx} />
+                  {bookmarkedIdSet.has(qPath) && (
+                    <Bookmark className="w-4 h-4 shrink-0 text-amber-500 fill-amber-500" aria-label="Bookmarked" />
+                  )}
                 </div>
-                {'showUnitTags' in props && props.showUnitTags && q.unit && (
-                  <span className={`text-[10px] font-medium px-1.5 py-0.5 rounded ml-2 flex-shrink-0 max-w-[8ch] truncate ${currentQuestion === idx
-                    ? 'bg-blue-800/80 text-blue-200 border border-blue-400/40'
-                    : 'bg-gray-200 text-gray-700 dark:bg-gray-800 dark:text-gray-200'
-                    }`}>
-                    {q.unit}
-                  </span>
-                )}
+                <div className="flex items-center gap-1.5 shrink-0 ml-2">
+                  {q.difficulty && (
+                    <span
+                      className={`w-2 h-2 rounded-full shrink-0 ${getDifficultyDotClass(q.difficulty)}`}
+                      title={`Difficulty: ${formatDifficultyLabel(q.difficulty)}`}
+                      aria-label={`Difficulty: ${formatDifficultyLabel(q.difficulty)}`}
+                    />
+                  )}
+                </div>
               </button>
             );
           })}
@@ -1818,9 +2204,6 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
                   <div className="flex-1">
                     <div className="h-4 bg-gray-200 dark:bg-gray-700 rounded w-3/4"></div>
                   </div>
-                  {'showUnitTags' in props && props.showUnitTags && (
-                    <div className="h-3 bg-gray-200 dark:bg-gray-700 rounded w-8 ml-2 flex-shrink-0"></div>
-                  )}
                 </div>
               ))}
             </>
@@ -1831,6 +2214,7 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
       )}
       {renderExplanationSheet()}
       <ReportModal isOpen={isReportModalOpen} onClose={() => setIsReportModalOpen(false)} question={currentQ} />
+      <SignInPromptModal isOpen={isSignInPromptOpen} onClose={() => setIsSignInPromptOpen(false)} />
       <ReferencePopup
         open={showPeriodicTablePopup && showPeriodicTable}
         onClose={() => setShowPeriodicTablePopup(false)}
@@ -1839,17 +2223,26 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
         rotate={90}
       />
       <ReferencePopup
-        open={showDataSheetPopup && isAlevelPhysics}
+        open={showDataSheetPopup && !!dataSheetInfo}
         onClose={() => setShowDataSheetPopup(false)}
-        url={getAlevelPhysicsDataSheetUrl(currentQ?.unit)}
-        title="Data Sheet"
+        url={dataSheetInfo?.url || ''}
+        title={dataSheetInfo?.title || 'Data Sheet'}
+      />
+      <ReferencePopup
+        open={showMathFormulaSheetPopup && !!mathFormulaSheetUrl}
+        onClose={() => setShowMathFormulaSheetPopup(false)}
+        url={mathFormulaSheetUrl || ''}
+        title={isIalMathSubject ? 'Formula Booklet' : 'Formula Sheet'}
       />
       {showLargeView && createPortal(
         <div className="fixed inset-0 z-[100] h-[100dvh] overflow-hidden overscroll-none bg-[#0d1520] flex flex-col">
           <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center px-4 py-3 bg-[#0a1628] border-b border-[#1a2d47] shadow-sm shrink-0 gap-2 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
             <div className="col-start-1 row-start-1 flex min-w-0 items-center gap-2 sm:gap-4">
               <button
-                onClick={() => setShowLargeView(false)}
+                onClick={() => {
+                  setShowLargeView(false);
+                  onCloseLargeView?.();
+                }}
                 className="p-1 sm:p-2 text-gray-300 hover:text-white hover:bg-gray-700 rounded-full transition-colors"
                 title="Close"
               >
@@ -1858,7 +2251,6 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
               <h2 className="text-base sm:text-lg font-semibold text-gray-100 hidden sm:block truncate max-w-[200px] md:max-w-xs">
                 {currentQ.title || `Paper ${currentQuestion + 1}`}
               </h2>
-              {timerEnabled && renderTimerControl()}
             </div>
 
             <div className="col-span-2 row-start-2 justify-self-center sm:col-span-1 sm:col-start-2 sm:row-start-1">
@@ -1879,16 +2271,29 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
                 </button>
               )}
 
-              {isAlevelPhysics && (
+              {dataSheetInfo && (
                 <button
                   type="button"
                   onClick={() => setShowDataSheetPopup(true)}
-                  title="Open the physics data sheet"
+                  title={dataSheetInfo.tooltip}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs sm:text-sm font-semibold rounded-md transition-colors border bg-sky-500/15 text-sky-300 border-sky-500/30 hover:bg-sky-500/25"
                 >
                   <FileText className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-                  <span className="hidden sm:inline">Data Sheet</span>
-                  <span className="sm:hidden">DS</span>
+                  <span className="hidden sm:inline">{dataSheetInfo.buttonLabel}</span>
+                  <span className="sm:hidden">{dataSheetInfo.shortLabel}</span>
+                </button>
+              )}
+
+              {mathFormulaSheetUrl && (
+                <button
+                  type="button"
+                  onClick={() => setShowMathFormulaSheetPopup(true)}
+                  title={isIalMathSubject ? 'Open the math formula booklet' : 'Open the math formula sheet'}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs sm:text-sm font-semibold rounded-md transition-colors border bg-violet-500/15 text-violet-300 border-violet-500/30 hover:bg-violet-500/25"
+                >
+                  <FileText className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                  <span className="hidden sm:inline">{isIalMathSubject ? 'Formula Booklet' : 'Formula Sheet'}</span>
+                  <span className="sm:hidden">{isIalMathSubject ? 'FB' : 'FS'}</span>
                 </button>
               )}
               {Boolean(currentQ.markScheme) && !currentQ.mcqAnswer && (
@@ -1906,6 +2311,18 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
                   <span className="sm:hidden">MS</span> <ShortcutKey className="ml-1">{formatShortcut(shortcutPreferences.toggleMarkScheme)}</ShortcutKey>
                 </button>
               )}
+              {onOpenPastPaper && (
+                <button
+                  type="button"
+                  onClick={() => onOpenPastPaper(currentQ)}
+                  className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm font-semibold rounded-md transition-colors border bg-gray-800 text-gray-200 border-gray-700 hover:bg-gray-700"
+                  title="Open full past paper"
+                >
+                  <ExternalLink className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                  <span className="hidden sm:inline">Past Paper</span>
+                </button>
+              )}
+              {'largeViewActions' in props && props.largeViewActions}
               {!currentQ.mcqAnswer && (
                 <button
                   type="button"
@@ -1947,7 +2364,9 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
               </div>
             </div>
           </div>
+          {'largeViewStatus' in props && props.largeViewStatus}
 
+          <SharedPillProvider timer={sharedPillTimer}>
           <div className="flex-1 overflow-hidden relative flex flex-col lg:flex-row min-w-0">
             {/* Main Question Viewer */}
             <div className="flex-1 relative flex flex-col items-center justify-start min-h-0 min-w-0 bg-[#0d1520]">
@@ -1956,8 +2375,13 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
                   key={currentQ.questionContent || 'empty'}
                   mode="inline"
                   surface="light"
+                  pillGroupId="question"
                   pdfUrl={currentQ.questionContent || ''}
+                  prependCambridgeChemSectionB={shouldPrependSectionB}
                   type={(currentQ.questionContentType || 'pdf') as 'pdf' | 'image'}
+                  extraBlankPages={blankPagesByUrl[currentQ.questionContent || ''] ?? 0}
+                  onAddBlankPage={() => updateBlankPagesForUrl(currentQ.questionContent || '', 1)}
+                  onRemoveLastBlankPage={() => updateBlankPagesForUrl(currentQ.questionContent || '', -1)}
                 />
               </QuestionViewTracker>
             </div>
@@ -2017,7 +2441,7 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
                               setNonMcqSidebarOpen(false);
                             }
                           }}
-                          title={[q.title || `Q${idx + 1}`, 'showUnitTags' in props && props.showUnitTags && q.unit ? `Unit: ${q.unit}` : ''].filter(Boolean).join(' · ')}
+                          title={[q.title || `Q${idx + 1}`, 'showUnitTags' in props && props.showUnitTags && q.unit ? `Unit: ${q.unit}` : '', q.difficulty ? `Difficulty: ${formatDifficultyLabel(q.difficulty)}` : ''].filter(Boolean).join(' · ')}
                           className={`w-full text-left px-4 py-3 text-sm rounded-full border-2 transition-all duration-200 flex items-center justify-between font-medium ${currentQuestion === idx
                               ? 'bg-blue-900 dark:bg-blue-950 border-blue-400 text-white font-semibold shadow-md'
                               : 'border-gray-600/60 bg-gray-800/50 text-gray-300 hover:border-gray-500 hover:bg-gray-700/50'
@@ -2029,16 +2453,18 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
                               onToggle={(e) => toggleJumpChecked(qPath, e)}
                               dark={true}
                             />
-                            <span className="truncate min-w-0 flex-grow">{q.title || `Q${idx + 1}`}</span>
+                            <JumpQuestionTitle title={q.title || `Q${idx + 1}`} isActive={currentQuestion === idx} />
+                            {bookmarkedIdSet.has(qPath) && (
+                              <Bookmark className="w-4 h-4 shrink-0 text-amber-400 fill-amber-400" aria-label="Bookmarked" />
+                            )}
                           </div>
                           <div className="flex items-center gap-2 shrink-0 ml-2">
-                            {'showUnitTags' in props && props.showUnitTags && q.unit && (
-                              <span className={`text-[10px] font-medium px-1.5 py-0.5 rounded max-w-[8ch] truncate ${currentQuestion === idx
-                                ? 'bg-blue-800/80 text-blue-200 border border-blue-400/40'
-                                : 'bg-gray-700 text-gray-400'
-                                }`} title={q.unit}>
-                                {q.unit}
-                              </span>
+                            {q.difficulty && (
+                              <span
+                                className={`w-2 h-2 rounded-full shrink-0 ${getDifficultyDotClass(q.difficulty)}`}
+                                title={`Difficulty: ${formatDifficultyLabel(q.difficulty)}`}
+                                aria-label={`Difficulty: ${formatDifficultyLabel(q.difficulty)}`}
+                              />
                             )}
                             {currentQuestion === idx && <span className="text-[10px] text-blue-300 font-semibold">Viewing</span>}
                           </div>
@@ -2058,6 +2484,7 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
                     key={currentQ.markScheme}
                     mode="inline"
                     surface="light"
+                    pillGroupId="markScheme"
                     pdfUrl={currentQ.markScheme}
                     type={(currentQ.markSchemeType || currentQ.questionContentType || 'pdf') as 'pdf' | 'image'}
                   />
@@ -2096,10 +2523,6 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
 
                 <div className="hidden lg:block w-full h-px bg-gray-700/50 shrink-0" />
 
-                {canExplainTopical && canExplainCurrentQuestion && (
-                  <div className="shrink-0 self-start">{renderExplainButton(true)}</div>
-                )}
-
                 {/* MCQ Checker - grows on mobile */}
                 <div className="shrink-0 flex flex-col flex-1 lg:flex-none lg:w-auto min-w-0">
                   <div className="flex flex-col gap-3 lg:gap-4">
@@ -2134,6 +2557,11 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
                       })}
                     </div>
                   </div>
+                  {canExplainTopical && canExplainCurrentQuestion && (
+                    <div className="mt-3 shrink-0 lg:order-first lg:mb-3 lg:mt-0">
+                      {renderExplainButton(true)}
+                    </div>
+                  )}
                 </div>
 
                 <div className="w-px h-auto lg:w-full lg:h-px bg-gray-700/50 shrink-0" />
@@ -2149,7 +2577,7 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
                         <button
                           key={idx}
                           onClick={() => setCurrentQuestion(idx)}
-                          title={[q.title || `Q${idx + 1}`, 'showUnitTags' in props && props.showUnitTags && q.unit ? `Unit: ${q.unit}` : ''].filter(Boolean).join(' · ')}
+                          title={[q.title || `Q${idx + 1}`, 'showUnitTags' in props && props.showUnitTags && q.unit ? `Unit: ${q.unit}` : '', q.difficulty ? `Difficulty: ${formatDifficultyLabel(q.difficulty)}` : ''].filter(Boolean).join(' · ')}
                           className={`w-full text-left px-4 py-3 text-sm rounded-full border-2 transition-all duration-200 flex items-center justify-between font-medium ${currentQuestion === idx
                               ? 'bg-blue-900 dark:bg-blue-950 border-blue-400 text-white font-semibold shadow-md'
                               : 'border-gray-600/60 bg-gray-800/50 text-gray-300 hover:border-gray-500 hover:bg-gray-700/50'
@@ -2161,16 +2589,18 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
                               onToggle={(e) => toggleJumpChecked(qPath, e)}
                               dark={true}
                             />
-                            <span className="truncate min-w-0 flex-grow">{q.title || `Q${idx + 1}`}</span>
+                            <JumpQuestionTitle title={q.title || `Q${idx + 1}`} isActive={currentQuestion === idx} />
+                            {bookmarkedIdSet.has(qPath) && (
+                              <Bookmark className="w-4 h-4 shrink-0 text-amber-400 fill-amber-400" aria-label="Bookmarked" />
+                            )}
                           </div>
                           <div className="flex items-center gap-2 shrink-0 ml-2">
-                            {'showUnitTags' in props && props.showUnitTags && q.unit && (
-                              <span className={`text-[10px] font-medium px-1.5 py-0.5 rounded ${currentQuestion === idx
-                                ? 'bg-blue-800/80 text-blue-200 border border-blue-400/40'
-                                : 'bg-gray-700 text-gray-400'
-                                }`}>
-                                {q.unit}
-                              </span>
+                            {q.difficulty && (
+                              <span
+                                className={`w-2 h-2 rounded-full shrink-0 ${getDifficultyDotClass(q.difficulty)}`}
+                                title={`Difficulty: ${formatDifficultyLabel(q.difficulty)}`}
+                                aria-label={`Difficulty: ${formatDifficultyLabel(q.difficulty)}`}
+                              />
                             )}
                             {currentQuestion === idx && <span className="text-[10px] text-blue-300 font-semibold">Viewing</span>}
                           </div>
@@ -2182,9 +2612,12 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
               </div>
             )}
           </div>
+          </SharedPillProvider>
         </div>,
         document.body
       )}
+
+      {renderTimerPanel()}
     </motion.div>
   );
 };

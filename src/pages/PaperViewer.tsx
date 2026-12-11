@@ -3,13 +3,25 @@ import { useParams, useNavigate, useSearchParams, useLocation } from 'react-rout
 import { Helmet } from 'react-helmet-async';
 import { motion } from 'framer-motion';
 import { createPortal } from 'react-dom';
-import { Check, Download, Flag, Maximize2, X, ChevronLeft, ChevronRight, ChevronDown, PanelRight, Table, FileText } from 'lucide-react';
+import { Bookmark, Check, Download, Flag, Maximize2, X, ChevronLeft, ChevronRight, ChevronDown, PanelRight, Table, FileText } from 'lucide-react';
+import {
+  BOOKMARKED_QUESTIONS_UPDATED_EVENT,
+  COMPLETED_QUESTIONS_UPDATED_EVENT,
+  QuestionBookmark,
+  isQuestionBookmarked,
+  loadBookmarkedQuestions,
+  loadCompletedQuestions,
+  setQuestionsCompleted,
+  toggleCompletedQuestion,
+  toggleQuestionBookmark,
+} from '../utils/questionProgress';
 import { useRouteBase, withBase } from '../utils/routeBase';
 import { useBodyScrollLock } from '../hooks/useBodyScrollLock';
 import { resolveFromR2, getAssetAuthHeaders } from '../utils/r2Utils';
 import { deriveMarkSchemeUrl } from '../utils/quizLoader';
-import UniversalDocumentViewer from '../components/UniversalDocumentViewer';
+import UniversalDocumentViewer, { SharedPillProvider, type SharedPillTimer } from '../components/UniversalDocumentViewer';
 import { ReportModal } from '../components/ReportModal';
+import { SignInPromptModal } from '../components/SignInPromptModal';
 import { McqCheckerHeader, McqOptionButton } from '../components/McqChecker';
 import TopicalQuiz, { type Question } from '../components/TopicalQuiz';
 import { generateMergedPDF, MergeItem } from '../utils/pdfMerger';
@@ -20,8 +32,11 @@ import { ShortcutKey } from '../components/ui/ShortcutKey';
 import { formatShortcut, getAriaShortcut, matchesShortcut } from '../utils/shortcutPreferences';
 import ExamCountdownTimer from '../components/ExamCountdownTimer';
 import { ReferencePopup } from '../components/ReferencePopup';
-import { PERIODIC_TABLE_URL, isCambridgeAlevelPhysics, getAlevelPhysicsDataSheetUrl, shouldAppendPeriodicTable } from '../utils/referenceSheets';
-import { getExamTiming } from '../data/examTimings';
+import { PERIODIC_TABLE_URL, shouldAppendPeriodicTable, getMathFormulaSheetUrl, getDataSheetViewerInfo, isIalMath } from '../utils/referenceSheets';
+import { shouldPrependCambridgeChemSectionB } from '../utils/cambridgeChemSectionB';
+import { getExamTiming, getSubjectQualificationCode } from '../data/examTimings';
+import { useAuth } from '../context/AuthContext';
+import { isUnifiedMathLabel, readBranchFromHash } from '../utils/unifiedMathSubject';
 
 interface PaperEntry {
   fileName: string;
@@ -111,26 +126,46 @@ const QuestionNumberJump: React.FC<{
   total: number;
   onChange: (value: string) => void;
   onSubmit: (event: React.FormEvent<HTMLFormElement>) => void;
-}> = ({ value, total, onChange, onSubmit }) => (
-  <form onSubmit={onSubmit} className="flex items-center gap-1.5 text-gray-400">
-    <label htmlFor="question-number-jump" className="sr-only">Go to question number</label>
-    <span className="text-xs sm:text-sm whitespace-nowrap">Question</span>
-    <input
-      id="question-number-jump"
-      type="number"
-      min="1"
-      step="1"
-      required
-      inputMode="numeric"
-      value={value}
-      onChange={event => onChange(event.target.value)}
-      className="lm-number-input w-12 rounded-md border border-gray-600 bg-gray-800 px-1.5 py-1 text-center text-sm text-gray-100 focus:border-blue-400 focus:outline-none focus:ring-1 focus:ring-blue-400"
-      aria-label="Go to question number"
-      title="Type a question number and press Enter"
-    />
-    <span className="text-xs sm:text-sm whitespace-nowrap">of {total}</span>
-    <button type="submit" className="sr-only">Go to question</button>
-  </form>
+  bookmarked?: boolean;
+  onToggleBookmark?: () => void;
+}> = ({ value, total, onChange, onSubmit, bookmarked = false, onToggleBookmark }) => (
+  <div className="flex items-center gap-1.5">
+    <form onSubmit={onSubmit} className="flex items-center gap-1.5 text-gray-400">
+      <label htmlFor="question-number-jump" className="sr-only">Go to question number</label>
+      <span className="text-xs sm:text-sm whitespace-nowrap">Question</span>
+      <input
+        id="question-number-jump"
+        type="number"
+        min="1"
+        step="1"
+        required
+        inputMode="numeric"
+        value={value}
+        onChange={event => onChange(event.target.value)}
+        className="lm-number-input w-12 rounded-md border border-gray-600 bg-gray-800 px-1.5 py-1 text-center text-sm text-gray-100 focus:border-blue-400 focus:outline-none focus:ring-1 focus:ring-blue-400"
+        aria-label="Go to question number"
+        title="Type a question number and press Enter"
+      />
+      <span className="text-xs sm:text-sm whitespace-nowrap">of {total}</span>
+      <button type="submit" className="sr-only">Go to question</button>
+    </form>
+    {onToggleBookmark && (
+      <button
+        type="button"
+        onClick={onToggleBookmark}
+        aria-pressed={bookmarked}
+        aria-label={bookmarked ? 'Remove bookmark for this question' : 'Bookmark this question'}
+        title={bookmarked ? 'Remove bookmark for this question' : 'Bookmark this question'}
+        className={`inline-flex items-center justify-center p-1.5 rounded-md transition-colors ${
+          bookmarked
+            ? 'text-amber-300 bg-amber-500/20 hover:bg-amber-500/30'
+            : 'text-gray-400 hover:text-gray-200 hover:bg-gray-800'
+        }`}
+      >
+        <Bookmark className={`w-5 h-5 ${bookmarked ? 'fill-current' : ''}`} />
+      </button>
+    )}
+  </div>
 );
 
 const LargeViewPanelResizer: React.FC<{
@@ -187,10 +222,20 @@ const PaperViewerPage: React.FC = () => {
   const base = useRouteBase();
   const { level, board, subject, year, paperKey, unit } = useParams<PaperViewerProps>();
   const showPeriodicTable = shouldAppendPeriodicTable(level, board, subject);
-  const isAlevelPhysics = isCambridgeAlevelPhysics(level, board, subject);
+  const dataSheetInfo = getDataSheetViewerInfo(level, board, subject, unit);
+  const mathFormulaSheetUrl = getMathFormulaSheetUrl(level, board, subject);
+  const isIalMathSubject = isIalMath(level, board, subject);
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const location = useLocation();
+  const { user: authUser } = useAuth();
+  const canBookmark = Boolean(authUser);
+
+  // The URL shows the unified "Mathematics" subject; the real branch (Pure /
+  // Mechanics / Statistics) is carried in the hash and used for data lookups.
+  const dataSubject = isUnifiedMathLabel(level, board, subject)
+    ? readBranchFromHash(location.hash)
+    : subject;
 
   const [questionIndex, setQuestionIndex] = useState(0);
   const [questionJumpInput, setQuestionJumpInput] = useState('1');
@@ -202,16 +247,23 @@ const PaperViewerPage: React.FC = () => {
   const [markSchemeOpen, setMarkSchemeOpen] = useState(false);
   const [markSchemeOpenFull, setMarkSchemeOpenFull] = useState(false);
   const [mcqPanelOpenFull, setMcqPanelOpenFull] = useState(true);
-  const [completedQuestionPaths, setCompletedQuestionPaths] = useState<Set<string>>(() => {
-    try {
-      const saved = localStorage.getItem('topical_jump_checked_questions');
-      const paths: unknown = saved ? JSON.parse(saved) : [];
-      return new Set(Array.isArray(paths) ? paths.filter((path): path is string => typeof path === 'string') : []);
-    } catch (error) {
-      console.error('Failed to load completed questions:', error);
-      return new Set();
-    }
-  });
+  const [completedQuestionPaths, setCompletedQuestionPaths] = useState<Set<string>>(() => loadCompletedQuestions());
+  const [bookmarkedQuestions, setBookmarkedQuestions] = useState<QuestionBookmark[]>(() => loadBookmarkedQuestions());
+
+  useEffect(() => {
+    const syncCompleted = () => setCompletedQuestionPaths(loadCompletedQuestions());
+    const syncBookmarks = () => setBookmarkedQuestions(loadBookmarkedQuestions());
+    window.addEventListener(COMPLETED_QUESTIONS_UPDATED_EVENT, syncCompleted);
+    window.addEventListener(BOOKMARKED_QUESTIONS_UPDATED_EVENT, syncBookmarks);
+    window.addEventListener('storage', syncCompleted);
+    window.addEventListener('storage', syncBookmarks);
+    return () => {
+      window.removeEventListener(COMPLETED_QUESTIONS_UPDATED_EVENT, syncCompleted);
+      window.removeEventListener(BOOKMARKED_QUESTIONS_UPDATED_EVENT, syncBookmarks);
+      window.removeEventListener('storage', syncCompleted);
+      window.removeEventListener('storage', syncBookmarks);
+    };
+  }, []);
 
   const [isMerging, setIsMerging] = useState(false);
   const [fullPaperPdfUrl, setFullPaperPdfUrl] = useState<string | null>(null);
@@ -230,9 +282,11 @@ const PaperViewerPage: React.FC = () => {
   const [fullMcqChecked, setFullMcqChecked] = useState(false);
 
   const [isReportModalOpen, setIsReportModalOpen] = useState(false);
+  const [isSignInPromptOpen, setIsSignInPromptOpen] = useState(false);
   const [showLargeView, setShowLargeView] = useState(false);
   const [showPeriodicTablePopup, setShowPeriodicTablePopup] = useState(false);
   const [showDataSheetPopup, setShowDataSheetPopup] = useState(false);
+  const [showMathFormulaSheetPopup, setShowMathFormulaSheetPopup] = useState(false);
   const [largeViewPanelHeight, setLargeViewPanelHeight] = useState(40);
   const [nonMcqSidebarOpen, setNonMcqSidebarOpen] = useState(true);
   const [liveMcqCheckEnabled, setLiveMcqCheckEnabled] = useState(true);
@@ -296,16 +350,16 @@ const PaperViewerPage: React.FC = () => {
 
     setLoading(true);
     const baseUrlPrefix = ((import.meta as any).env?.BASE_URL as string) || '/';
-    const basePath = `${baseUrlPrefix}topicals/${level}/${board}/${subject}/${unit}`;
+    const basePath = `${baseUrlPrefix}topicals/${level}/${board}/${dataSubject}/${unit}`;
     const info = await fetchInfoForUnit(basePath);
 
     let subjectMcqAnswers: Record<string, string> | null = null;
     const isMcqSubject = isCambridgeScienceMcqSubject(level, board, subject);
     if (isMcqSubject) {
       try {
-        let mcqAnswersUrl = level === 'a-level'
-          ? `${baseUrlPrefix}topicals/${level}/${board}/${subject}/AS/mcq_ans.json`
-          : `${baseUrlPrefix}topicals/${level}/${board}/${subject}/${subject}/mcq_ans.json`;
+        const mcqAnswersUrl = level === 'a-level'
+          ? `${baseUrlPrefix}topicals/${level}/${board}/${dataSubject}/AS/mcq_ans.json`
+          : `${baseUrlPrefix}topicals/${level}/${board}/${dataSubject}/${dataSubject}/mcq_ans.json`;
 
         const resolvedMcqAnswersUrl = await resolveFromR2(mcqAnswersUrl);
         const res = await fetch(resolvedMcqAnswersUrl || mcqAnswersUrl, { headers: getAssetAuthHeaders() });
@@ -375,7 +429,7 @@ const PaperViewerPage: React.FC = () => {
       }
     }
     setLoading(false);
-  }, [level, board, subject, unit, paperKey, year, fetchInfoForUnit]);
+  }, [level, board, subject, dataSubject, unit, paperKey, year, fetchInfoForUnit]);
 
   useEffect(() => {
     loadPaperQuestions();
@@ -439,7 +493,8 @@ const PaperViewerPage: React.FC = () => {
             level,
             board,
             subject,
-            unit
+            unit,
+            isFullPaper: true,
           });
           setFullPaperPdfUrl(URL.createObjectURL(qBlob));
         } catch (error) {
@@ -504,24 +559,31 @@ const PaperViewerPage: React.FC = () => {
 
   const toggleQuestionCompleted = useCallback((pdfUrl: string) => {
     if (!pdfUrl) return;
-    setCompletedQuestionPaths(previous => {
-      const next = new Set(previous);
-      if (next.has(pdfUrl)) next.delete(pdfUrl);
-      else next.add(pdfUrl);
-
-      try {
-        localStorage.setItem('topical_jump_checked_questions', JSON.stringify(Array.from(next)));
-      } catch (error) {
-        console.error('Failed to save completed questions:', error);
-      }
-
-      return next;
-    });
+    setCompletedQuestionPaths(toggleCompletedQuestion(pdfUrl));
   }, []);
 
   const toggleCurrentQuestionCompleted = useCallback(() => {
     if (currentPdf?.pdfUrl) toggleQuestionCompleted(currentPdf.pdfUrl);
   }, [currentPdf?.pdfUrl, toggleQuestionCompleted]);
+
+  const allPaperQuestionsCompleted = useMemo(
+    () => papers.length > 0 && papers.every(p => completedQuestionPaths.has(p.pdfUrl)),
+    [papers, completedQuestionPaths]
+  );
+
+  const toggleAllPaperQuestionsCompleted = useCallback(() => {
+    if (papers.length === 0) return;
+    const paths = papers.map(p => p.pdfUrl).filter(Boolean);
+    setCompletedQuestionPaths(setQuestionsCompleted(paths, !allPaperQuestionsCompleted));
+  }, [papers, allPaperQuestionsCompleted]);
+
+  const bookmarkedIdSet = useMemo(
+    () => new Set(canBookmark ? bookmarkedQuestions.map(b => b.id) : []),
+    [bookmarkedQuestions, canBookmark]
+  );
+
+  const isCurrentQuestionBookmarked =
+    canBookmark && isQuestionBookmarked(bookmarkedQuestions, currentPdf?.pdfUrl);
 
   const toggleCurrentMarkScheme = useCallback(() => {
     const opening = !markSchemeOpen;
@@ -625,6 +687,39 @@ const PaperViewerPage: React.FC = () => {
   // Reconstruct display name from loaded papers
   const firstPaper = papers[0];
   const paperDisplayName = firstPaper ? `${firstPaper.month} ${firstPaper.year} ${firstPaper.paperNumber ? `P${firstPaper.paperNumber}${firstPaper.variant !== null ? firstPaper.variant : ''}` : ''}`.trim() : paperKey.replace(/_/g, ' ');
+
+  const subjectCode = useMemo(() => {
+    if (!level || !board || !subject) return undefined;
+    return (
+      getSubjectQualificationCode(level, board, subject) ||
+      `${level.toUpperCase()} · ${subject}`
+    );
+  }, [level, board, subject]);
+
+  const toggleCurrentQuestionBookmark = useCallback(() => {
+    if (!canBookmark) {
+      setIsSignInPromptOpen(true);
+      return;
+    }
+    if (!currentPdf?.pdfUrl) return;
+    const qNum = currentPdf.questionNumber || questionIndex + 1;
+    const routeUrl = `${location.pathname}?q=${qNum}`;
+    setBookmarkedQuestions(
+      toggleQuestionBookmark({
+        id: currentPdf.pdfUrl,
+        title: `${paperDisplayName} Q${qNum}`,
+        source: 'pastpaper',
+        routeUrl,
+        unit: currentPdf.unit,
+        subjectCode,
+        questionContent: currentPdf.pdfUrl,
+        questionContentType: 'pdf',
+        markScheme: currentPdf.msUrl,
+        markSchemeType: currentPdf.msUrl ? 'pdf' : undefined,
+        mcqAnswer: currentPdf.mcqAnswer,
+      })
+    );
+  }, [currentPdf, questionIndex, location.pathname, paperDisplayName, subjectCode, canBookmark]);
   const examTiming = getExamTiming(
     level || '',
     board || '',
@@ -636,22 +731,33 @@ const PaperViewerPage: React.FC = () => {
   const examTimerStorageKey = examTiming
     ? `past_paper_exam_timer_v1_${encodeURIComponent([level, board, subject, paperKey, unit, examTiming.componentCode].join('|'))}`
     : null;
-  const renderExamTimer = () => {
-    if (papers.length === 0) return null;
-    if (!examTiming || !examTimerStorageKey) {
-      return (
-        <span role="alert" className="text-xs font-medium text-amber-700 dark:text-amber-300">
-          Exam timing is not configured for this paper.
-        </span>
-      );
-    }
 
-    return (
+  const [examTimerOpen, setExamTimerOpen] = useState(false);
+  const [examTimerRunning, setExamTimerRunning] = useState(false);
+  const toggleExamTimerPanel = useCallback(() => setExamTimerOpen(open => !open), []);
+  const handleExamTimerRunningChange = useCallback((running: boolean) => setExamTimerRunning(running), []);
+
+  // Handed to the annotation pill so its timer button opens the preset exam
+  // countdown in a floating panel.
+  const sharedPillTimer = useMemo<SharedPillTimer | null>(
+    () => (examTiming && examTimerStorageKey
+      ? { open: examTimerOpen, running: examTimerRunning, onToggle: toggleExamTimerPanel }
+      : null),
+    [examTiming, examTimerStorageKey, examTimerOpen, examTimerRunning, toggleExamTimerPanel]
+  );
+
+  const renderExamTimerPanel = () => {
+    if (!examTiming || !examTimerStorageKey || !examTimerOpen) return null;
+
+    return createPortal(
       <ExamCountdownTimer
         key={`${examTimerStorageKey}_${examTiming.durationSeconds}`}
         durationSeconds={examTiming.durationSeconds}
         storageKey={examTimerStorageKey}
-      />
+        onClose={() => setExamTimerOpen(false)}
+        onRunningChange={handleExamTimerRunningChange}
+      />,
+      document.body
     );
   };
 
@@ -672,24 +778,55 @@ const PaperViewerPage: React.FC = () => {
     </button>
   );
 
-  const renderDataSheetButton = (largeView = false) => isAlevelPhysics && (
+  const renderDataSheetButton = (largeView = false) => dataSheetInfo && (
     <button
       type="button"
       onClick={() => setShowDataSheetPopup(true)}
       aria-haspopup="dialog"
-      title="Open the physics data sheet"
+      title={dataSheetInfo.tooltip}
       className={`inline-flex items-center gap-1 rounded-md border px-3 py-1.5 text-xs sm:text-sm font-semibold transition-colors ${largeView
         ? 'border-sky-500/30 bg-sky-500/15 text-sky-300 hover:bg-sky-500/25'
         : 'border-sky-200 bg-sky-100 text-sky-700 hover:bg-sky-200 dark:border-sky-500/30 dark:bg-sky-900/30 dark:text-sky-400 dark:hover:bg-sky-900/50'
         }`}
     >
       <FileText className="h-3.5 w-3.5" aria-hidden="true" />
-      <span className="hidden sm:inline">Data Sheet</span>
-      <span className="sm:hidden">DS</span>
+      <span className="hidden sm:inline">{dataSheetInfo.buttonLabel}</span>
+      <span className="sm:hidden">{dataSheetInfo.shortLabel}</span>
+    </button>
+  );
+
+  const renderMathFormulaSheetButton = (largeView = false) => mathFormulaSheetUrl && (
+    <button
+      type="button"
+      onClick={() => setShowMathFormulaSheetPopup(true)}
+      aria-haspopup="dialog"
+      title={isIalMathSubject ? 'Open the math formula booklet' : 'Open the math formula sheet'}
+      className={`inline-flex items-center gap-1 rounded-md border px-3 py-1.5 text-xs sm:text-sm font-semibold transition-colors ${largeView
+        ? 'border-violet-500/30 bg-violet-500/15 text-violet-300 hover:bg-violet-500/25'
+        : 'border-violet-200 bg-violet-100 text-violet-700 hover:bg-violet-200 dark:border-violet-500/30 dark:bg-violet-900/30 dark:text-violet-400 dark:hover:bg-violet-900/50'
+        }`}
+    >
+      <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+      <span className="hidden sm:inline">{isIalMathSubject ? 'Formula Booklet' : 'Formula Sheet'}</span>
+      <span className="sm:hidden">{isIalMathSubject ? 'FB' : 'FS'}</span>
     </button>
   );
 
   const hasFullMarkScheme = papers.some(p => p.msUrl || p.mcqAnswer);
+  const shouldPrependSectionB = useMemo(() => (
+    viewMode === 'single' &&
+    Boolean(currentPdf) &&
+    shouldPrependCambridgeChemSectionB({
+      level,
+      board,
+      subject,
+      fileNameOrUrl: currentPdf?.fileName || currentPdf?.pdfUrl,
+      year: currentPdf?.year,
+      paperNumber: currentPdf?.paperNumber,
+      questionNumber: currentPdf?.questionNumber,
+      fullPaperOnly: false,
+    })
+  ), [viewMode, currentPdf, level, board, subject]);
   const isCurrentQuestionCompleted = Boolean(currentPdf && completedQuestionPaths.has(currentPdf.pdfUrl));
   const singlePaperViewerUrl = currentPdf && markSchemeOpen && currentPdf.msUrl
     ? currentPdf.msUrl
@@ -791,10 +928,11 @@ const PaperViewerPage: React.FC = () => {
                 total={papers.length}
                 onChange={setQuestionJumpInput}
                 onSubmit={jumpToQuestion}
+                bookmarked={isCurrentQuestionBookmarked}
+                onToggleBookmark={toggleCurrentQuestionBookmark}
               />
             </div>
             <div className="flex items-center justify-self-end gap-2">
-              {renderExamTimer()}
               <button
                 onClick={goToNext}
                 disabled={questionIndex === papers.length - 1}
@@ -854,6 +992,7 @@ const PaperViewerPage: React.FC = () => {
                   <div ref={setExplainButtonTarget} className="contents" />
                   {renderPeriodicTableButton()}
                   {renderDataSheetButton()}
+                  {renderMathFormulaSheetButton()}
                   <button
                     type="button"
                     onClick={() => setShowLargeView(true)}
@@ -878,23 +1017,26 @@ const PaperViewerPage: React.FC = () => {
             <div className="flex flex-col gap-4 w-full @container">
               <div className="w-full relative rounded-xl overflow-hidden bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 flex flex-col min-h-0" style={{ maxHeight: 'min(calc(100cqw * 4 / 3), 85vh)' }}>
                 {!showLargeView ? (
-                  <UniversalDocumentViewer
-                    key={singlePaperViewerUrl}
-                    mode="inline"
-                    surface="light"
-                    pdfUrl={singlePaperViewerUrl}
-                    type="pdf"
-                    savedAnnotation={markSchemeOpen && currentPdf.msUrl
-                      ? msAnnotations[currentPdf.msUrl]
-                      : annotations[currentPdf.pdfUrl]}
-                    onSaveAnnotation={(data) => {
-                      if (markSchemeOpen && currentPdf.msUrl) {
-                        setMsAnnotations(prev => ({ ...prev, [currentPdf.msUrl!]: data }));
-                      } else {
-                        setAnnotations(prev => ({ ...prev, [currentPdf.pdfUrl]: data }));
-                      }
-                    }}
-                  />
+                  <SharedPillProvider timer={sharedPillTimer}>
+                    <UniversalDocumentViewer
+                      key={singlePaperViewerUrl}
+                      mode="inline"
+                      surface="light"
+                      pdfUrl={singlePaperViewerUrl}
+                      type="pdf"
+                      prependCambridgeChemSectionB={shouldPrependSectionB && !markSchemeOpen}
+                      savedAnnotation={markSchemeOpen && currentPdf.msUrl
+                        ? msAnnotations[currentPdf.msUrl]
+                        : annotations[currentPdf.pdfUrl]}
+                      onSaveAnnotation={(data) => {
+                        if (markSchemeOpen && currentPdf.msUrl) {
+                          setMsAnnotations(prev => ({ ...prev, [currentPdf.msUrl!]: data }));
+                        } else {
+                          setAnnotations(prev => ({ ...prev, [currentPdf.pdfUrl]: data }));
+                        }
+                      }}
+                    />
+                  </SharedPillProvider>
                 ) : (
                   <div className="flex-1 flex flex-col items-center justify-center bg-gray-50 dark:bg-gray-900 text-gray-500 dark:text-gray-400 p-8 text-center min-h-[50vh]">
                     <Maximize2 className="w-12 h-12 mb-4 opacity-50" />
@@ -960,13 +1102,34 @@ const PaperViewerPage: React.FC = () => {
         </div>
       ) : (
         <div className="bg-white dark:bg-gray-900 rounded-xl shadow-lg flex flex-col w-full border border-gray-200 dark:border-gray-700 relative">
-          <div className="sticky top-0 z-10 p-3 sm:p-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900 flex flex-wrap justify-between items-center gap-2">
+          <div className="sticky top-0 z-[70] p-3 sm:p-4 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900 flex flex-wrap justify-between items-center gap-2">
             <div className="text-sm font-medium text-gray-600 dark:text-gray-400">
 
               Full Paper Viewer
             </div>
             <div className="flex gap-2 items-center flex-wrap">
-              {renderExamTimer()}
+              <button
+                type="button"
+                onClick={toggleAllPaperQuestionsCompleted}
+                aria-pressed={allPaperQuestionsCompleted}
+                title={allPaperQuestionsCompleted ? 'Unmark all questions in this paper' : 'Mark all questions in this paper complete'}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs sm:text-sm font-medium transition-colors ${
+                  allPaperQuestionsCompleted
+                    ? 'border-blue-200 bg-blue-100 text-blue-700 dark:border-blue-800 dark:bg-blue-900/30 dark:text-blue-300'
+                    : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700'
+                }`}
+              >
+                <span
+                  className={`flex h-4 w-4 items-center justify-center rounded-[4px] border ${
+                    allPaperQuestionsCompleted
+                      ? 'border-blue-500 bg-blue-500 text-white'
+                      : 'border-gray-400 dark:border-gray-500'
+                  }`}
+                >
+                  {allPaperQuestionsCompleted && <Check className="h-3 w-3" />}
+                </span>
+                <span>{allPaperQuestionsCompleted ? 'Paper Complete' : 'Complete Paper'}</span>
+              </button>
               <button
                 type="button"
                 onClick={() => setShowLargeView(true)}
@@ -983,7 +1146,7 @@ const PaperViewerPage: React.FC = () => {
                     <span>Export</span>
                     <ChevronDown className="h-3.5 w-3.5 transition-transform group-open:rotate-180" aria-hidden="true" />
                   </summary>
-                  <div className="absolute right-0 top-full z-30 mt-2 min-w-56 rounded-lg border border-gray-200 bg-white p-1 shadow-xl dark:border-gray-700 dark:bg-gray-800">
+                  <div className="absolute right-0 top-full z-[80] mt-2 min-w-56 rounded-lg border border-gray-200 bg-white p-1 shadow-xl dark:border-gray-700 dark:bg-gray-800">
                     {fullPaperPdfUrl && (
                       <button
                         type="button"
@@ -1090,23 +1253,25 @@ const PaperViewerPage: React.FC = () => {
                 <div className="flex-1 flex flex-col relative min-w-0 min-h-0 h-[45vh] lg:h-auto">
                   <div className="w-full min-w-0 relative rounded-xl overflow-hidden bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 flex flex-col flex-1 min-h-0" style={{ maxHeight: 'min(calc(100cqw * 4 / 3), 85vh)' }}>
                     {!showLargeView ? (
-                      <UniversalDocumentViewer
-                        key={fullPaperViewerUrl}
-                        mode="inline"
-                        surface="light"
-                        pdfUrl={fullPaperViewerUrl}
-                        type="pdf"
-                        savedAnnotation={markSchemeOpenFull && fullPaperMsUrl
-                          ? msAnnotations[fullPaperMsUrl]
-                          : annotations[fullPaperPdfUrl]}
-                        onSaveAnnotation={(data) => {
-                          if (markSchemeOpenFull && fullPaperMsUrl) {
-                            setMsAnnotations(prev => ({ ...prev, [fullPaperMsUrl]: data }));
-                          } else {
-                            setAnnotations(prev => ({ ...prev, [fullPaperPdfUrl]: data }));
-                          }
-                        }}
-                      />
+                      <SharedPillProvider timer={sharedPillTimer}>
+                        <UniversalDocumentViewer
+                          key={fullPaperViewerUrl}
+                          mode="inline"
+                          surface="light"
+                          pdfUrl={fullPaperViewerUrl}
+                          type="pdf"
+                          savedAnnotation={markSchemeOpenFull && fullPaperMsUrl
+                            ? msAnnotations[fullPaperMsUrl]
+                            : annotations[fullPaperPdfUrl]}
+                          onSaveAnnotation={(data) => {
+                            if (markSchemeOpenFull && fullPaperMsUrl) {
+                              setMsAnnotations(prev => ({ ...prev, [fullPaperMsUrl]: data }));
+                            } else {
+                              setAnnotations(prev => ({ ...prev, [fullPaperPdfUrl]: data }));
+                            }
+                          }}
+                        />
+                      </SharedPillProvider>
                     ) : (
                       <div className="flex-1 flex flex-col items-center justify-center bg-gray-50 dark:bg-gray-900 text-gray-500 dark:text-gray-400 p-8 text-center min-h-[50vh]">
                         <Maximize2 className="w-12 h-12 mb-4 opacity-50" />
@@ -1179,7 +1344,6 @@ const PaperViewerPage: React.FC = () => {
               <h2 className="text-base sm:text-lg font-semibold text-gray-100 hidden sm:block truncate max-w-[200px] md:max-w-xs">
                 {paperDisplayName} {viewMode === 'single' && currentPdf ? `- Question ${currentPdf.questionNumber || questionIndex + 1}` : ''}
               </h2>
-              {renderExamTimer()}
             </div>
 
             {viewMode === 'single' && (
@@ -1189,6 +1353,8 @@ const PaperViewerPage: React.FC = () => {
                   total={papers.length}
                   onChange={setQuestionJumpInput}
                   onSubmit={jumpToQuestion}
+                  bookmarked={isCurrentQuestionBookmarked}
+                  onToggleBookmark={toggleCurrentQuestionBookmark}
                 />
               </div>
             )}
@@ -1196,6 +1362,7 @@ const PaperViewerPage: React.FC = () => {
             <div className="col-start-2 row-start-1 ml-auto flex flex-wrap items-center justify-end gap-2 sm:col-start-3 sm:row-start-1 sm:gap-4">
               {renderPeriodicTableButton(true)}
               {renderDataSheetButton(true)}
+              {renderMathFormulaSheetButton(true)}
               {viewMode === 'single' && currentPdf?.msUrl && !currentPdf?.mcqAnswer && (
                 <button
                   type="button"
@@ -1234,6 +1401,22 @@ const PaperViewerPage: React.FC = () => {
                     </>
                   )}
                   <ShortcutKey className="ml-1">{formatShortcut(shortcutPreferences.toggleMarkScheme)}</ShortcutKey>
+                </button>
+              )}
+              {viewMode === 'full' && (
+                <button
+                  type="button"
+                  onClick={toggleAllPaperQuestionsCompleted}
+                  aria-pressed={allPaperQuestionsCompleted}
+                  title={allPaperQuestionsCompleted ? 'Unmark all questions in this paper' : 'Mark all questions in this paper complete'}
+                  className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm font-semibold rounded-md transition-colors border ${
+                    allPaperQuestionsCompleted
+                      ? 'bg-blue-500/20 text-blue-300 border-blue-500/40 hover:bg-blue-500/30'
+                      : 'bg-gray-800/80 text-gray-200 border-gray-700 hover:bg-gray-700'
+                  }`}
+                >
+                  <Check className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                  <span className="hidden sm:inline">{allPaperQuestionsCompleted ? 'Paper Complete' : 'Complete Paper'}</span>
                 </button>
               )}
               {viewMode === 'single' && currentPdf && !currentPdf.mcqAnswer && (
@@ -1276,6 +1459,7 @@ const PaperViewerPage: React.FC = () => {
             </div>
           </div>
 
+          <SharedPillProvider timer={sharedPillTimer}>
           <div className="flex-1 min-h-0 min-w-0 overflow-hidden relative flex flex-col lg:flex-row">
             <div className="flex-1 relative bg-[#0d1520] flex flex-col min-h-0 min-w-0">
               <UniversalDocumentViewer
@@ -1288,6 +1472,7 @@ const PaperViewerPage: React.FC = () => {
                   ? (currentPdf?.pdfUrl || '')
                   : (fullPaperPdfUrl || '')}
                 type="pdf"
+                prependCambridgeChemSectionB={shouldPrependSectionB}
                 savedAnnotation={viewMode === 'single'
                   ? (currentPdf ? annotations[currentPdf.pdfUrl] : undefined)
                   : (fullPaperPdfUrl ? annotations[fullPaperPdfUrl] : undefined)}
@@ -1420,6 +1605,9 @@ const PaperViewerPage: React.FC = () => {
                             shortcutKey={formatShortcut(shortcutPreferences.markComplete)}
                           />
                           <span className="truncate min-w-0 flex-grow">Q{p.questionNumber || idx + 1}</span>
+                          {bookmarkedIdSet.has(p.pdfUrl) && (
+                            <Bookmark className="w-4 h-4 shrink-0 text-amber-400 fill-amber-400" aria-label="Bookmarked" />
+                          )}
                         </div>
                         {questionIndex === idx && <span className="text-[10px] text-blue-400 font-semibold">Viewing</span>}
                       </button>
@@ -1521,6 +1709,9 @@ const PaperViewerPage: React.FC = () => {
                             shortcutKey={formatShortcut(shortcutPreferences.markComplete)}
                           />
                           <span className="truncate min-w-0 flex-grow">Q{p.questionNumber || idx + 1}</span>
+                          {bookmarkedIdSet.has(p.pdfUrl) && (
+                            <Bookmark className="w-4 h-4 shrink-0 text-amber-400 fill-amber-400" aria-label="Bookmarked" />
+                          )}
                         </div>
                         {questionIndex === idx && <span className="text-[10px] text-blue-400 font-semibold">Viewing</span>}
                       </button>
@@ -1587,9 +1778,12 @@ const PaperViewerPage: React.FC = () => {
             )}
 
           </div>
+          </SharedPillProvider>
         </div>,
         document.body
       )}
+
+      {renderExamTimerPanel()}
 
       <ReferencePopup
         open={showPeriodicTablePopup && showPeriodicTable}
@@ -1600,10 +1794,17 @@ const PaperViewerPage: React.FC = () => {
       />
 
       <ReferencePopup
-        open={showDataSheetPopup && isAlevelPhysics}
+        open={showDataSheetPopup && !!dataSheetInfo}
         onClose={() => setShowDataSheetPopup(false)}
-        url={getAlevelPhysicsDataSheetUrl(unit)}
-        title="Data Sheet"
+        url={dataSheetInfo?.url || ''}
+        title={dataSheetInfo?.title || 'Data Sheet'}
+      />
+
+      <ReferencePopup
+        open={showMathFormulaSheetPopup && !!mathFormulaSheetUrl}
+        onClose={() => setShowMathFormulaSheetPopup(false)}
+        url={mathFormulaSheetUrl || ''}
+        title={isIalMathSubject ? 'Formula Booklet' : 'Formula Sheet'}
       />
 
       <ReportModal
@@ -1620,6 +1821,8 @@ const PaperViewerPage: React.FC = () => {
           unit: currentPdf.unit,
         } : null}
       />
+
+      <SignInPromptModal isOpen={isSignInPromptOpen} onClose={() => setIsSignInPromptOpen(false)} />
     </motion.div>
   );
 };

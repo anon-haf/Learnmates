@@ -9,16 +9,29 @@ import { downloadMergedTopicalPDFs } from '../utils/topicalPdfExport';
 import {
   isPaperFilterSubject,
   isEdexcelALevelPureMathSubject,
+  isDifficultyFilterSubject,
+  formatDifficultyLabel,
   getDefaultPaperOptions,
   makeKey,
   formatRangeSummary,
 } from '../utils/topicalHelpers';
 import { useTopicalMatches } from '../hooks/useTopicalMatches';
+import {
+  UNIFIED_MATH_SUBJECT,
+  EDEXCEL_MATH_BRANCHES,
+  isEdexcelMathBranch,
+  isUnifiedMathLabel,
+  isUnifiedMathBranch,
+  readBranchFromHash,
+  toBranchHash,
+  toDisplaySubject,
+} from '../utils/unifiedMathSubject';
 import LevelBoardSubjectPicker from '../components/topical/LevelBoardSubjectPicker';
 import TopicPickerPanel from '../components/topical/TopicPickerPanel';
 import FilterBar from '../components/topical/FilterBar';
 import MatchesViewerPanel from '../components/topical/MatchesViewerPanel';
 import { useRouteBase, withBase } from '../utils/routeBase';
+import { loadCompletedQuestions } from '../utils/questionProgress';
 
 
 const containerVariants = {
@@ -38,9 +51,24 @@ const topicalOnlyConfigs: SubjectConfig[] = topicalConfigs
   }))
   .filter(config => config.units.length > 0);
 
+// Edexcel IAL Mathematics collapses its three branches (Pure Mathematics /
+// Mechanics / Statistics) into a single "Mathematics" subject in the dropdown.
+// Only the UI label is unified; each branch keeps its own data directory.
+const isGroupedMathLevelBoard = (level: string, board: string) =>
+  level === 'a-level' && board === 'edexcel';
+
 const TopicalPages: React.FC = () => {
   const base = useRouteBase();
   const topicalsPath = (...parts: string[]) => withBase(base, `/topicals/${parts.join('/')}`);
+  // Unified Edexcel IAL maths keeps "Mathematics" in the path and the real
+  // branch (Pure/Mechanics/Statistics) in the hash, so the URL shows one
+  // subject while the data still loads from the branch directory.
+  const buildTopicalsUrl = (lvl: string, bd: string, subj: string, query = '') => {
+    const display = toDisplaySubject(lvl, bd, subj);
+    const path = topicalsPath(lvl, bd, display);
+    const hash = isUnifiedMathBranch(lvl, bd, subj) ? toBranchHash(subj) : '';
+    return `${path}${query}${hash}`;
+  };
   const { level: urlLevel, board: urlBoard, subject: urlSubject } = useParams<{ level?: string; board?: string; subject?: string }>();
   const location = useLocation();
   const navigate = useNavigate();
@@ -51,25 +79,61 @@ const TopicalPages: React.FC = () => {
   const configs = topicalOnlyConfigs;
   const levels = Array.from(new Set(configs.map(c => c.level)));
   const boardsForLevel = (lvl: string) => Array.from(new Set(configs.filter(c => c.level === lvl).map(c => c.board)));
-  const subjectsForLvlBoard = (lvl: string, bd: string) =>
-    Array.from(new Set(configs.filter(c => c.level === lvl && c.board === bd).map(c => c.subject)))
-      .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+  const rawSubjectsForLvlBoard = (lvl: string, bd: string) =>
+    Array.from(new Set(configs.filter(c => c.level === lvl && c.board === bd).map(c => c.subject)));
+  const subjectsForLvlBoard = (lvl: string, bd: string) => {
+    const raw = rawSubjectsForLvlBoard(lvl, bd);
+    // Collapse the Edexcel IAL maths branches into one "Mathematics" entry.
+    if (isGroupedMathLevelBoard(lvl, bd) && raw.some(isEdexcelMathBranch)) {
+      const rest = raw.filter(s => !isEdexcelMathBranch(s));
+      return [...rest, UNIFIED_MATH_SUBJECT].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+    }
+    return raw.sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+  };
+  // A branch subject (Pure/Mechanics/Statistics) counts as a valid selection
+  // even though the dropdown only lists the grouped "Mathematics" label.
+  const isValidSubjectForLevelBoard = (lvl: string, bd: string, subject: string) =>
+    !!subject &&
+    (isUnifiedMathBranch(lvl, bd, subject) || subjectsForLvlBoard(lvl, bd).includes(subject));
 
   const [selectedLevel, setSelectedLevel] = useState<string>(urlLevel || '');
   const [selectedBoard, setSelectedBoard] = useState<string>(urlBoard || '');
-  const [selectedSubject, setSelectedSubject] = useState<string>(urlSubject || '');
+  // Resolve the grouped "Mathematics" label to the real branch up-front so the
+  // initial render already matches the hash and doesn't trigger a reset that
+  // would drop incoming query params (e.g. a preselected topic).
+  const [selectedSubject, setSelectedSubject] = useState<string>(() =>
+    isUnifiedMathLabel(urlLevel, urlBoard, urlSubject) ? readBranchFromHash(location.hash) : (urlSubject || '')
+  );
   const previousSelection = useRef({ level: selectedLevel, board: selectedBoard, subject: selectedSubject });
 
   useEffect(() => {
     setSelectedLevel(urlLevel || '');
     setSelectedBoard(urlBoard || '');
-    setSelectedSubject(urlSubject || '');
-  }, [urlLevel, urlBoard, urlSubject]);
+    // The URL carries the grouped "Mathematics" label with the real branch in
+    // the hash; resolve it to the branch directory (defaults to Pure
+    // Mathematics). A bare branch segment is also accepted for legacy links.
+    // Only the Edexcel a-level group is unified — Cambridge/IGCSE also have a
+    // subject literally named "Mathematics", so gate on level + board too.
+    if (isUnifiedMathLabel(urlLevel, urlBoard, urlSubject)) {
+      setSelectedSubject(readBranchFromHash(location.hash));
+    } else {
+      setSelectedSubject(urlSubject || '');
+    }
+  }, [urlLevel, urlBoard, urlSubject, location.hash]);
 
   useEffect(() => {
-    if (selectedLevel && selectedBoard && selectedSubject) {
-      const newPathUrl = topicalsPath(selectedLevel, selectedBoard, selectedSubject);
-      if (window.location.pathname !== newPathUrl) {
+    if (
+      selectedLevel &&
+      selectedBoard &&
+      selectedSubject &&
+      // Guard against navigating to an invalid subject (e.g. a leftover Edexcel
+      // branch right after switching the board to Cambridge/IGCSE).
+      isValidSubjectForLevelBoard(selectedLevel, selectedBoard, selectedSubject)
+    ) {
+      // Preserve any existing query params (e.g. a preselected topic) while
+      // normalising the path/hash to the current selection.
+      const newPathUrl = buildTopicalsUrl(selectedLevel, selectedBoard, selectedSubject, location.search);
+      if (`${window.location.pathname}${window.location.search}${window.location.hash}` !== newPathUrl) {
         navigate(newPathUrl, { replace: true });
       }
     }
@@ -81,9 +145,13 @@ const TopicalPages: React.FC = () => {
     if (newBoards.length === 0 || !newBoards.includes(selectedBoard)) {
       setSelectedBoard('');
       setSelectedSubject('');
-    } else {
-      const subjects = subjectsForLvlBoard(selectedLevel, selectedBoard);
-      if (!subjects.includes(selectedSubject)) setSelectedSubject('');
+    } else if (!isValidSubjectForLevelBoard(selectedLevel, selectedBoard, selectedSubject)) {
+      setSelectedSubject('');
+    } else if (isUnifiedMathLabel(selectedLevel, selectedBoard, selectedSubject)) {
+      // The grouped "Mathematics" label was selected directly (e.g. the board
+      // was switched to Edexcel while "Mathematics" was active) — resolve it to
+      // the default branch so the branch directory actually loads.
+      setSelectedSubject(EDEXCEL_MATH_BRANCHES[0]);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedLevel, selectedBoard, selectedSubject]);
@@ -92,6 +160,20 @@ const TopicalPages: React.FC = () => {
     () => configs.filter(c => c.level === selectedLevel && c.board === selectedBoard && c.subject === selectedSubject),
     [configs, selectedLevel, selectedBoard, selectedSubject]
   );
+
+  // Selecting the grouped "Mathematics" label keeps the currently shown branch
+  // (or defaults to Pure Mathematics) so the dropdown and the branch switcher
+  // stay in sync. Only applies to the Edexcel a-level group, since Cambridge and
+  // IGCSE also have a normal subject named "Mathematics".
+  const handleSubjectChange = useCallback((value: string) => {
+    if (isUnifiedMathLabel(selectedLevel, selectedBoard, value)) {
+      setSelectedSubject(prev => (isEdexcelMathBranch(prev) ? prev : EDEXCEL_MATH_BRANCHES[0]));
+      return;
+    }
+    setSelectedSubject(value);
+  }, [selectedLevel, selectedBoard]);
+
+  const showMathBranchSwitcher = isUnifiedMathBranch(selectedLevel, selectedBoard, selectedSubject);
 
   // ---------------------------------------------------------------------
   // Query-param <-> state syncing (topics / mcq / papers)
@@ -210,6 +292,18 @@ const TopicalPages: React.FC = () => {
     return variants;
   }, [location.search]);
 
+  const getDifficultyFilterFromQuery = useCallback((): Set<number> => {
+    const str = new URLSearchParams(location.search).get('difficulty');
+    if (!str || str === 'all') return new Set();
+    if (str === 'none') return new Set();
+    const difficulties = new Set<number>();
+    str.split(',').forEach(d => {
+      const n = parseInt(d, 10);
+      if (n === 1 || n === 2 || n === 3) difficulties.add(n);
+    });
+    return difficulties;
+  }, [location.search]);
+
   const updateQueryParams = (
     newChecked: Set<string>,
     newMcqFilter: 'all' | 'mcq' | 'theory',
@@ -219,10 +313,12 @@ const TopicalPages: React.FC = () => {
     newLimitFilter?: string,
     newStrictFilter?: boolean,
     newMonthFilter?: Set<string>,
-    newVariantFilter?: Set<number>
+    newVariantFilter?: Set<number>,
+    newDifficultyFilter?: Set<number>
   ) => {
     const monthsToWrite = newMonthFilter ?? getMonthFilterFromQuery();
     const variantsToWrite = newVariantFilter ?? getVariantFilterFromQuery();
+    const difficultiesToWrite = newDifficultyFilter ?? getDifficultyFilterFromQuery();
     const params = new URLSearchParams();
     if (newChecked.size > 0) {
       const simplifiedTopics = Array.from(newChecked)
@@ -255,8 +351,11 @@ const TopicalPages: React.FC = () => {
     if (variantsToWrite.size > 0) {
       params.set('variants', Array.from(variantsToWrite).join(','));
     }
+    if (difficultiesToWrite.size > 0 && (availableDifficulties.size === 0 || difficultiesToWrite.size < availableDifficulties.size)) {
+      params.set('difficulty', Array.from(difficultiesToWrite).sort((a, b) => a - b).join(','));
+    }
     const queryString = params.toString();
-    const newUrl = `${topicalsPath(selectedLevel, selectedBoard, selectedSubject)}${queryString ? '?' + queryString : ''}`;
+    const newUrl = buildTopicalsUrl(selectedLevel, selectedBoard, selectedSubject, queryString ? '?' + queryString : '');
     navigate(newUrl, { replace: true });
   };
 
@@ -276,6 +375,12 @@ const TopicalPages: React.FC = () => {
   const [strictFilter, setStrictFilterState] = useState<boolean>(() => getStrictFilterFromQuery());
   const [monthFilter, setMonthFilterState] = useState<Set<string>>(() => getMonthFilterFromQuery());
   const [variantFilter, setVariantFilterState] = useState<Set<number>>(() => getVariantFilterFromQuery());
+  const [difficultyFilter, setDifficultyFilterState] = useState<Set<number>>(() => getDifficultyFilterFromQuery());
+  const [excludeCompleted, setExcludeCompleted] = useState(false);
+  const [completedQuestionSnapshot, setCompletedQuestionSnapshot] = useState<{ enabled: boolean; paths: Set<string> }>({
+    enabled: false,
+    paths: new Set(),
+  });
   // Collapses the topic tree into a compact summary strip once results have
   // been requested, so the matches viewer can grow into the freed space.
   const [pickerCollapsed, setPickerCollapsed] = useState(false);
@@ -314,11 +419,13 @@ const TopicalPages: React.FC = () => {
     availableYears,
     availableMonths,
     availableVariants,
+    availableDifficulties,
     setAvailableFilters,
     setAvailablePapers,
     setAvailableYears,
     setAvailableMonths,
     setAvailableVariants,
+    setAvailableDifficulties,
     computeMatches,
     computeAvailableFilters,
     resetResults,
@@ -352,9 +459,10 @@ const TopicalPages: React.FC = () => {
     setStrictFilterState(false);
     setMonthFilterState(new Set());
     setVariantFilterState(new Set());
+    setDifficultyFilterState(new Set());
 
     if (selectedLevel && selectedBoard && selectedSubject) {
-      navigate(topicalsPath(selectedLevel, selectedBoard, selectedSubject), { replace: true });
+      navigate(buildTopicalsUrl(selectedLevel, selectedBoard, selectedSubject), { replace: true });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedLevel, selectedBoard, selectedSubject]);
@@ -410,8 +518,18 @@ const TopicalPages: React.FC = () => {
     setVariantFilterState(prev => prev.size !== fromQuery.size || ![...prev].every(v => fromQuery.has(v)) ? fromQuery : prev);
   }, [getVariantFilterFromQuery]);
 
+  useEffect(() => {
+    const fromQuery = getDifficultyFilterFromQuery();
+    if (fromQuery.size > 0) {
+      setDifficultyFilterState(prev => prev.size !== fromQuery.size || ![...prev].every(d => fromQuery.has(d)) ? fromQuery : prev);
+    }
+  }, [getDifficultyFilterFromQuery]);
+
+  const isDecisionBranch = selectedSubject.trim().toLowerCase() === 'decision';
   const isPaperMode = isPaperFilterSubject(selectedLevel, selectedBoard, selectedSubject);
-  const showMcqTheoryFilter = !isEdexcelALevelPureMathSubject(selectedLevel, selectedBoard, selectedSubject);
+  const showMcqTheoryFilter =
+    !isDecisionBranch &&
+    !isEdexcelALevelPureMathSubject(selectedLevel, selectedBoard, selectedSubject);
   const showExtraPageOption = isEdexcelALevelPureMathSubject(selectedLevel, selectedBoard, selectedSubject);
   const availablePaperNumbers = getDefaultPaperOptions(selectedLevel, selectedBoard, selectedSubject).filter(n => availablePapers.has(n));
   const isAllPapersSelected = availablePaperNumbers.length > 0 && availablePaperNumbers.every(n => paperFilter.has(n));
@@ -435,6 +553,28 @@ const TopicalPages: React.FC = () => {
   const availableVariantsArr = Array.from(availableVariants).sort();
   const isAllVariantsSelected = availableVariantsArr.length > 0 && (variantFilter.size === 0 || availableVariantsArr.every(v => variantFilter.has(v)));
   const selectedVariantSummary = isAllVariantsSelected ? 'All variants' : availableVariantsArr.filter(v => variantFilter.has(v)).join(', ');
+
+  const availableDifficultiesArr = Array.from(availableDifficulties).sort((a, b) => a - b);
+  const showDifficultyFilter =
+    availableDifficultiesArr.length > 0 ||
+    isDifficultyFilterSubject(selectedLevel, selectedBoard, selectedSubject);
+  const isAllDifficultiesSelected =
+    availableDifficultiesArr.length > 0 &&
+    availableDifficultiesArr.every(d => difficultyFilter.has(d));
+  const selectedDifficultySummary =
+    availableDifficultiesArr.length === 0
+      ? 'Difficulty'
+      : isAllDifficultiesSelected
+        ? 'All difficulties'
+        : difficultyFilter.size === 0
+          ? 'No difficulty selected'
+          : availableDifficultiesArr
+              .filter(d => difficultyFilter.has(d))
+              .map(formatDifficultyLabel)
+              .join(', ');
+  const visibleTopicalQuiz = completedQuestionSnapshot.enabled
+    ? topicalQuiz.filter(question => !completedQuestionSnapshot.paths.has(question.questionContent || question.id))
+    : topicalQuiz;
 
   const setMcqFilter = (filter: 'all' | 'mcq' | 'theory') => {
     setLoadFeedback(null);
@@ -516,6 +656,21 @@ const TopicalPages: React.FC = () => {
     else nextSet.add(variant);
     setVariantFilterState(nextSet);
     updateQueryParams(checked, mcqFilter, paperFilter, yearFilter, orderFilter, limitFilter, strictFilter, monthFilter, nextSet);
+  };
+
+  const toggleDifficultyFilter = (difficulty: number | 'all') => {
+    setLoadFeedback(null);
+    if (difficulty === 'all') {
+      const nextSet = isAllDifficultiesSelected ? new Set<number>() : new Set<number>(availableDifficultiesArr);
+      setDifficultyFilterState(nextSet);
+      updateQueryParams(checked, mcqFilter, paperFilter, yearFilter, orderFilter, limitFilter, strictFilter, monthFilter, variantFilter, nextSet);
+      return;
+    }
+    const nextSet = new Set<number>(difficultyFilter);
+    if (nextSet.has(difficulty)) nextSet.delete(difficulty);
+    else nextSet.add(difficulty);
+    setDifficultyFilterState(nextSet);
+    updateQueryParams(checked, mcqFilter, paperFilter, yearFilter, orderFilter, limitFilter, strictFilter, monthFilter, variantFilter, nextSet);
   };
 
   // ---------------------------------------------------------------------
@@ -642,6 +797,9 @@ const TopicalPages: React.FC = () => {
     if (yearFilter.size === 0) {
       return 'Please select at least one year before loading matching questions.';
     }
+    if (availableDifficultiesArr.length > 0 && difficultyFilter.size === 0) {
+      return 'Please select at least one difficulty before loading matching questions.';
+    }
     return null;
   };
 
@@ -656,6 +814,11 @@ const TopicalPages: React.FC = () => {
       setNeedLoad(false);
       return;
     }
+
+    setCompletedQuestionSnapshot({
+      enabled: excludeCompleted,
+      paths: loadCompletedQuestions(),
+    });
 
     localStorage.removeItem('quiz_annotations_topical');
     localStorage.removeItem('quiz_mcq_answers_topical');
@@ -696,7 +859,7 @@ const TopicalPages: React.FC = () => {
 
     downloadMergedTopicalPDFs(
       type,
-      topicalQuiz,
+      visibleTopicalQuiz,
       exportTopics,
       { level: selectedLevel, board: selectedBoard, subject: selectedSubject },
       {
@@ -725,6 +888,9 @@ const TopicalPages: React.FC = () => {
         limit: limitFilter,
         months: Array.from(monthFilter),
         variants: Array.from(variantFilter),
+        difficulties: availableDifficultiesArr.length > 0
+          ? (isAllDifficultiesSelected ? [] : Array.from(difficultyFilter).sort((a, b) => a - b))
+          : undefined,
       }
     );
   };
@@ -736,15 +902,23 @@ const TopicalPages: React.FC = () => {
       setAvailableFilters({ hasMCQ: true, hasTheory: true });
       setAvailablePapers(new Set(getDefaultPaperOptions(selectedLevel, selectedBoard, selectedSubject)));
       setAvailableYears(new Set());
+      setAvailableMonths(new Set());
+      setAvailableVariants(new Set());
+      setAvailableDifficulties(new Set());
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [checked, matches, configs, selectedBoard, selectedLevel, selectedSubject, strictFilter]);
 
   useEffect(() => {
-    if (mcqFilter === 'mcq' && !availableFilters.hasMCQ) setMcqFilter('all');
-    else if (mcqFilter === 'theory' && !availableFilters.hasTheory) setMcqFilter('all');
+    if (
+      !showMcqTheoryFilter ||
+      (mcqFilter === 'mcq' && !availableFilters.hasMCQ) ||
+      (mcqFilter === 'theory' && !availableFilters.hasTheory)
+    ) {
+      setMcqFilter('all');
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [availableFilters, mcqFilter]);
+  }, [availableFilters, mcqFilter, showMcqTheoryFilter]);
 
   useEffect(() => {
     if (!isPaperMode || checked.size === 0 || availablePapers.size === 0 || paperFilter.size === 0) return;
@@ -775,12 +949,32 @@ const TopicalPages: React.FC = () => {
   }, [availableYears]);
 
   useEffect(() => {
+    if (availableDifficulties.size === 0) {
+      setDifficultyFilterState(new Set());
+      return;
+    }
+    const params = new URLSearchParams(location.search);
+    const diffParam = params.get('difficulty');
+    if (!diffParam || diffParam === 'all' || difficultyFilter.size === 0) {
+      setDifficultyFilterState(new Set(availableDifficulties));
+    } else {
+      const stillValid = Array.from(difficultyFilter).filter(d => availableDifficulties.has(d));
+      if (stillValid.length !== difficultyFilter.size) {
+        const newSet = new Set(stillValid);
+        setDifficultyFilterState(newSet);
+        updateQueryParams(checked, mcqFilter, paperFilter, yearFilter, orderFilter, limitFilter, strictFilter, monthFilter, variantFilter, newSet);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [availableDifficulties]);
+
+  useEffect(() => {
     if (!needLoad) return;
 
     const runLoad = async () => {
       const parsedLimit = parseInt(limitFilter, 10);
       const limitVal = !isNaN(parsedLimit) ? parsedLimit : null;
-      const results = await computeMatches({ configs, checked, matches, mcqFilter, paperFilter, yearFilter, isPaperMode, strict: strictFilter, orderFilter, limitFilter: limitVal, monthFilter, variantFilter });
+      const results = await computeMatches({ configs, checked, matches, mcqFilter, paperFilter, yearFilter, isPaperMode, strict: strictFilter, orderFilter, limitFilter: limitVal, monthFilter, variantFilter, difficultyFilter });
       setNeedLoad(false);
 
       if (results.length === 0) {
@@ -806,7 +1000,7 @@ const TopicalPages: React.FC = () => {
 
     void runLoad();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [needLoad, checked, matches, mcqFilter, paperFilter, yearFilter, configs, isPaperMode, orderFilter, limitFilter, strictFilter, monthFilter, variantFilter]);
+  }, [needLoad, checked, matches, mcqFilter, paperFilter, yearFilter, configs, isPaperMode, orderFilter, limitFilter, strictFilter, monthFilter, variantFilter, difficultyFilter]);
 
   // ---------------------------------------------------------------------
   // Render
@@ -841,8 +1035,35 @@ const TopicalPages: React.FC = () => {
           onBoardChange={setSelectedBoard}
           subjectsForLevelBoard={subjectsForLvlBoard}
           selectedSubject={selectedSubject}
-          onSubjectChange={setSelectedSubject}
+          onSubjectChange={handleSubjectChange}
         />
+
+        {showMathBranchSwitcher && (
+          <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-gray-200 pt-4 dark:border-gray-700">
+            <span className="text-sm font-medium text-gray-700 dark:text-gray-300">Branch</span>
+            <div
+              className="inline-flex max-w-full flex-wrap gap-1 rounded-lg border border-gray-200 bg-gray-50 p-1 dark:border-gray-700 dark:bg-gray-900"
+              role="group"
+              aria-label="Choose mathematics branch"
+            >
+              {EDEXCEL_MATH_BRANCHES.map(branch => (
+                <button
+                  key={branch}
+                  type="button"
+                  onClick={() => setSelectedSubject(branch)}
+                  aria-pressed={selectedSubject === branch}
+                  className={`rounded-md px-3 py-1.5 text-sm transition-colors ${
+                    selectedSubject === branch
+                      ? 'bg-blue-600 text-white'
+                      : 'text-gray-700 hover:bg-gray-200 dark:text-gray-200 dark:hover:bg-gray-700'
+                  }`}
+                >
+                  {branch}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       {!selectedLevel || !selectedBoard || !selectedSubject ? (
@@ -910,6 +1131,8 @@ const TopicalPages: React.FC = () => {
                     onLimitFilterChange={setLimitFilter}
                     strict={strictFilter}
                     onStrictChange={setStrictFilter}
+                    excludeCompleted={excludeCompleted}
+                    onExcludeCompletedChange={setExcludeCompleted}
                     availableMonths={availableMonthsArr}
                     monthFilter={monthFilter}
                     isAllMonthsSelected={isAllMonthsSelected}
@@ -920,6 +1143,12 @@ const TopicalPages: React.FC = () => {
                     isAllVariantsSelected={isAllVariantsSelected}
                     selectedVariantSummary={selectedVariantSummary}
                     onToggleVariant={toggleVariantFilter}
+                    showDifficultyFilter={showDifficultyFilter}
+                    availableDifficulties={availableDifficultiesArr}
+                    difficultyFilter={difficultyFilter}
+                    isAllDifficultiesSelected={isAllDifficultiesSelected}
+                    selectedDifficultySummary={selectedDifficultySummary}
+                    onToggleDifficulty={toggleDifficultyFilter}
                     hasSelectedTopics={hasAnySelectedTopics}
                   />
                 </div>
@@ -955,7 +1184,7 @@ const TopicalPages: React.FC = () => {
                   {/* viewer column: grows to fill the space the picker gave up */}
                   <div className="w-full md:flex-1 md:min-w-0 md:ml-0 pt-6 md:pt-0 transition-all duration-300 ease-in-out">
                     <MatchesViewerPanel
-                      topicalQuiz={topicalQuiz}
+                      topicalQuiz={visibleTopicalQuiz}
                       hasLoadedOnce={hasLoadedOnce}
                       loadingProgress={loadingProgress}
                       showUnitTags={showUnitTags}

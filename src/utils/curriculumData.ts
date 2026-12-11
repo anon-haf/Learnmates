@@ -1,4 +1,5 @@
 import slugify from './slugify.ts';
+import { UNIFIED_MATH_SUBJECT, isEdexcelMathBranch } from './unifiedMathSubject.ts';
 
 // Shared curriculum data structure
 export type BoardKey = 'cambridge' | 'edexcel';
@@ -621,7 +622,15 @@ export function getAvailableSubjectsForLevelAndBoard(
     uniqueSubjects.add(topic.subject);
   });
 
+  const subjects = Array.from(uniqueSubjects);
+
+  // Edexcel IAL Mathematics is offered as a single "Mathematics" subject even
+  // though the underlying topics are authored per branch (Pure/Mechanics/Stats).
+  if (curriculumKey === 'a-level' && boardId === 'edexcel' && subjects.some(isEdexcelMathBranch)) {
+    return [...subjects.filter((s) => !isEdexcelMathBranch(s)), UNIFIED_MATH_SUBJECT].sort();
+  }
+
   // Sort alphabetically for consistency
-  return Array.from(uniqueSubjects).sort();
+  return subjects.sort();
 }
 

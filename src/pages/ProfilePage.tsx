@@ -39,6 +39,7 @@ import {
   uploadAvatar,
   deleteAvatar,
 } from "../utils/profileSync";
+import { isValidDisplayName, isUsernameAvailable } from "../utils/authHelpers";
 import { supabase } from '../lib/supabaseClient';
 import type { FavoriteSubject } from "../utils/favoriteSubjects";
 import { Link, useNavigate } from "react-router-dom";
@@ -63,6 +64,9 @@ const SESSION_RULES: { value: string; boards: BoardKey[] }[] = [
   { value: "Feb/Mar", boards: ["cambridge"] },
   { value: "May/Jun", boards: ["cambridge", "edexcel"] },
 ];
+const USERNAME_PATTERN = /^[a-z0-9._-]{3,30}$/i;
+const INAPPROPRIATE_USERNAME_PATTERN = /\b(?:admin|root|support|staff|moderator|god|sex|fuck|shit|bitch|cunt|pussy|dick|asshole)\b/i;
+const USERNAME_COOLDOWN_MS = 14 * 24 * 60 * 60 * 1000;
 
 const ProfilePageSkeleton = () => (
   <div className="space-y-6">
@@ -143,6 +147,8 @@ const ProfilePage = () => {
   const [isEditing, setIsEditing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [draftName, setDraftName] = useState("");
+  const [draftUsername, setDraftUsername] = useState("");
+  const [profileError, setProfileError] = useState<string | null>(null);
   const [draftLevel, setDraftLevel] = useState("");
   const [draftBoards, setDraftBoards] = useState<BoardKey[]>([]);
   const [draftSession, setDraftSession] = useState("");
@@ -170,6 +176,12 @@ const ProfilePage = () => {
         setSelectedBoards((profileData?.boards ?? []) as BoardKey[]);
         setSelectedSession(profileData?.exam_session ?? null);
         setAvatarUrl(profileData?.avatar_url ?? null);
+        if (profileData?.username && (profileData.name?.trim().length ?? 0) <= 3) {
+          setDraftName(profileData.name ?? "");
+          setDraftUsername(profileData.username);
+          setIsEditing(true);
+          setProfileError("Your display name must be more than 3 characters.");
+        }
       } finally {
         setIsLoadingProfile(false);
       }
@@ -226,6 +238,8 @@ const ProfilePage = () => {
 
   const openEditView = () => {
     setDraftName(displayName);
+    setDraftUsername(profile?.username ?? "");
+    setProfileError(null);
     setDraftLevel(selectedLevel ?? "");
     setDraftBoards(selectedBoards);
     setDraftSession(selectedSession ?? "");
@@ -300,25 +314,75 @@ const ProfilePage = () => {
 
   const handleSaveProfile = async () => {
     if (!authUser) return;
+    setProfileError(null);
+    if (!isValidDisplayName(draftName)) {
+      setProfileError("Display name must be more than 3 characters and cannot contain inappropriate words.");
+      return;
+    }
+
+    const usernameValue = draftUsername.trim().replace(/^@+/, "").toLowerCase();
+    const usernameChanged = usernameValue !== (profile?.username ?? "");
+    const usernameUpdatedAt = usernameChanged
+      ? new Date().toISOString()
+      : profile?.updates_at ?? null;
+    if (usernameChanged) {
+      if (!USERNAME_PATTERN.test(usernameValue) || INAPPROPRIATE_USERNAME_PATTERN.test(usernameValue)) {
+        setProfileError("Usernames must be 3-30 characters and may include letters, numbers, dots, dashes, and underscores.");
+        return;
+      }
+
+      const usernameAvailableAt = profile?.updates_at
+        ? Date.parse(profile.updates_at) + USERNAME_COOLDOWN_MS
+        : 0;
+      if (usernameAvailableAt > Date.now()) {
+        setProfileError(`You can change your username again on ${new Date(usernameAvailableAt).toLocaleDateString()}.`);
+        return;
+      }
+
+      try {
+        if (!(await isUsernameAvailable(usernameValue, authUser.id))) {
+          setProfileError("That username is already taken. Please choose another one.");
+          return;
+        }
+      } catch (error) {
+        console.error("Failed to check username availability:", error);
+        setProfileError("Unable to check username availability right now. Please try again.");
+        return;
+      }
+    }
+
     setIsSaving(true);
     try {
-      const { error } = await updateProfile(authUser.id, {
-        name: draftName,
+      const updates = {
+        name: draftName.trim(),
         study_level: draftLevel || null,
         boards: draftBoards,
         exam_session: draftSession || null,
         is_private: draftPrivate,
+        ...(usernameChanged
+          ? { username: usernameValue, updates_at: usernameUpdatedAt }
+          : {}),
+      };
+      const { error } = await updateProfile(authUser.id, {
+        ...updates,
       });
 
       if (error) {
         console.error("Failed to save profile:", error);
+        setProfileError("Unable to save your profile right now. Please try again.");
       } else {
-        setDisplayName(draftName);
+        setDisplayName(draftName.trim());
         setSelectedLevel(draftLevel || null);
         setSelectedBoards(draftBoards);
         setSelectedSession(draftSession || null);
         if (profile) {
-          setProfile({ ...profile, is_private: draftPrivate });
+          setProfile({
+            ...profile,
+            name: draftName.trim(),
+            username: usernameValue,
+            updates_at: usernameUpdatedAt,
+            is_private: draftPrivate,
+          });
         }
         setIsEditing(false);
       }
@@ -480,16 +544,32 @@ const ProfilePage = () => {
       </div>
 
       <div className="space-y-6 max-w-lg">
-        {/* Locked fields */}
+        {profileError && (
+          <p className="text-sm text-red-600 dark:text-red-400" role="alert">
+            {profileError}
+          </p>
+        )}
+
+        {/* Account identifiers */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
             <label className="text-xs font-semibold uppercase tracking-wide text-slate-400 dark:text-slate-500">
               Username
             </label>
-            <div className="mt-1 flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-700/50 px-3 py-2.5 text-sm text-slate-500 dark:text-slate-400">
-              <span className="truncate">@{profile?.username || "—"}</span>
-              <Lock className="h-3.5 w-3.5 ml-auto shrink-0" />
-            </div>
+            <input
+              type="text"
+              value={draftUsername}
+              onChange={(e) => setDraftUsername(e.target.value)}
+              className="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700 px-3 py-2.5 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-400"
+              aria-label="Username"
+            />
+            {profile?.updates_at &&
+              Date.parse(profile.updates_at) + USERNAME_COOLDOWN_MS > Date.now() && (
+                <p className="mt-1 text-xs text-slate-400 dark:text-slate-500">
+                  You can change your username again on{" "}
+                  {new Date(Date.parse(profile.updates_at) + USERNAME_COOLDOWN_MS).toLocaleDateString()}.
+                </p>
+              )}
           </div>
           <div>
             <label className="text-xs font-semibold uppercase tracking-wide text-slate-400 dark:text-slate-500">
@@ -504,7 +584,7 @@ const ProfilePage = () => {
           </div>
         </div>
         <p className="-mt-3 text-xs text-slate-400 dark:text-slate-500">
-          Your username and email can't be changed.
+          You can change your username once every two weeks. Your email can't be changed.
         </p>
 
         {/* Avatar upload */}
@@ -590,7 +670,12 @@ const ProfilePage = () => {
             type="text"
             value={draftName}
             onChange={(e) => setDraftName(e.target.value)}
-            className="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700 px-3 py-2.5 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-400"
+            aria-invalid={!isValidDisplayName(draftName)}
+            className={`mt-1 w-full rounded-xl border bg-white dark:bg-slate-700 px-3 py-2.5 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 ${
+              isValidDisplayName(draftName)
+                ? "border-slate-200 dark:border-slate-600 focus:ring-blue-400"
+                : "border-red-500 dark:border-red-400 focus:ring-red-500"
+            }`}
             placeholder="Your name"
           />
         </div>

@@ -78,3 +78,5 @@ remotion
 .wrangler
 .opencode
 supabase
+!.vscode/
+!.vscode/mcp.json

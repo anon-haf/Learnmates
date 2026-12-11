@@ -51,6 +51,81 @@ export const isEdexcelALevelPureMathSubject = (level: string, board: string, sub
   return isPureOrMech && (normLevel === '' || ['a-level', 'ial', 'as-level', 'a2-level', 'as', 'a2', 'igcse', 'o-level'].includes(normLevel));
 };
 
+export const isDifficultyFilterSubject = (level: string, board: string, subject: string): boolean => {
+  const normLevel = (level || '').trim().toLowerCase();
+  const normBoard = (board || '').trim().toLowerCase();
+  const normSubject = normalizeSubject(subject);
+
+  if (normLevel !== 'a-level') return false;
+
+  if (normBoard === 'cambridge') {
+    return ['physics', 'chemistry'].includes(normSubject);
+  }
+
+  if (normBoard === 'edexcel') {
+    return [
+      'pure mathematics',
+      'math',
+      'mathematics',
+      'mechanics',
+      'statistics',
+      'decision',
+      'further mathematics',
+    ].includes(normSubject);
+  }
+
+  return false;
+};
+
+export const parseDifficulty = (value: unknown): number | null => {
+  if (typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 3) {
+    return value;
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (trimmed === '1' || trimmed === '2' || trimmed === '3') {
+      return Number(trimmed);
+    }
+  }
+  return null;
+};
+
+export const formatDifficultyLabel = (difficulty: number): string => {
+  if (difficulty === 1) return 'Easy';
+  if (difficulty === 2) return 'Medium';
+  if (difficulty === 3) return 'Hard';
+  return String(difficulty);
+};
+
+export const getDifficultyDotClass = (difficulty: number): string => {
+  if (difficulty === 1) return 'bg-emerald-500';
+  if (difficulty === 2) return 'bg-amber-400';
+  if (difficulty === 3) return 'bg-red-500';
+  return 'bg-gray-400';
+};
+
+export const getDifficultyBadgeClass = (difficulty: number): string => {
+  if (difficulty === 1) {
+    return 'bg-emerald-100 text-emerald-800 border-emerald-300 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-700/60';
+  }
+  if (difficulty === 2) {
+    return 'bg-amber-100 text-amber-800 border-amber-300 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-700/60';
+  }
+  if (difficulty === 3) {
+    return 'bg-red-100 text-red-800 border-red-300 dark:bg-red-950/60 dark:text-red-300 dark:border-red-700/60';
+  }
+  return 'bg-gray-100 text-gray-700 border-gray-300 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-700';
+};
+
+export const formatCompactQuestionTitle = (title: string): string => {
+  return title
+    .replace(/\bJune?\b/gi, 'MJ')
+    .replace(/\bMar(?:ch)?\b/gi, 'FM')
+    .replace(/\bOct(?:ober)?\b/gi, 'ON')
+    .replace(/\bJanuary\b/gi, 'Jan')
+    .replace(/\b(?:19|20)(\d{2})\b/, '$1');
+};
+
 export const getDefaultPaperOptions = (level: string, board: string, subject: string): number[] => {
   const normalized = normalizeSubject(subject);
 

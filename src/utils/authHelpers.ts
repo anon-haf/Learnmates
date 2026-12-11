@@ -20,6 +20,13 @@ function displayNameFromUser(user: User): string {
   );
 }
 
+const inappropriateDisplayNamePattern = /\b(?:admin|root|support|staff|moderator|god|sex|fuck|shit|bitch|cunt|pussy|dick|asshole)\b/i;
+
+export function isValidDisplayName(value: string): boolean {
+  const trimmed = value.trim();
+  return trimmed.length > 3 && trimmed.length <= 50 && !inappropriateDisplayNamePattern.test(trimmed);
+}
+
 
 
 export async function ensureProfile(user: User): Promise<boolean> {

@@ -3,7 +3,7 @@ import { loadPdfDocument } from './pdfThumbnail';
 import { getCachedPdfPageCount, getCachedPdfPageRenders } from './pdfPageRenderCache';
 import { getAssetAuthHeaders, resolveFromR2 } from './r2Utils';
 
-export const TOPICAL_EXPLANATION_PROMPT_VERSION = '2026-10-30-v8';
+export const TOPICAL_EXPLANATION_PROMPT_VERSION = '2026-11-30-v9';
 export const TOPICAL_EXPLANATION_MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 
 export interface TopicalExplanationSection {
@@ -77,7 +77,13 @@ Rules:
 - If the question image or an option is unclear, state exactly what is unclear instead of guessing.
 - Output only the blocks. No preamble, summary, or commentary.`;
 
-export function getTopicalAiSubject(question: Question): string | null {
+interface TopicalAiContext {
+  level: string;
+  board: string;
+  subject: string;
+}
+
+function getTopicalAiContext(question: Question): TopicalAiContext | null {
   const questionUrl = question.questionContent;
   if (!questionUrl) return null;
 
@@ -87,25 +93,67 @@ export function getTopicalAiSubject(question: Question): string | null {
     if (parts[0] !== 'topicals' || parts.length < 4) return null;
 
     const [, level, board, subject] = parts;
-    const normalizedLevel = level.toLowerCase();
-    const normalizedBoard = board.toLowerCase();
-    const levelPrefix = normalizedLevel === 'igcse'
-      ? 'IG'
-      : normalizedLevel === 'ial' || (normalizedLevel === 'a-level' && normalizedBoard === 'edexcel')
-        ? 'IAL'
-        : normalizedLevel === 'a-level'
-          ? 'A'
-          : null;
-    const subjectSuffix: Record<string, string> = {
-      physics: 'Phy',
-      chemistry: 'Chem',
-      biology: 'Bio',
-    };
-    const suffix = subjectSuffix[subject.toLowerCase()];
-    return levelPrefix && suffix ? `${levelPrefix}_${suffix}` : null;
+    return { level, board, subject };
   } catch {
     return null;
   }
+}
+
+export function getTopicalAiSubject(question: Question): string | null {
+  const context = getTopicalAiContext(question);
+  if (!context) return null;
+
+  const normalizedLevel = context.level.toLowerCase();
+  const normalizedBoard = context.board.toLowerCase();
+  const levelPrefix = normalizedLevel === 'igcse'
+    ? 'IG'
+    : normalizedLevel === 'ial' || (normalizedLevel === 'a-level' && normalizedBoard === 'edexcel')
+      ? 'IAL'
+      : normalizedLevel === 'a-level'
+        ? 'A'
+        : normalizedLevel.toUpperCase().replace(/[^A-Z0-9]+/g, '_');
+  const knownSubjectSuffix: Record<string, string> = {
+    physics: 'Phy',
+    chemistry: 'Chem',
+    biology: 'Bio',
+  };
+  const subjectSuffix = knownSubjectSuffix[context.subject.toLowerCase()]
+    || context.subject.trim().replace(/[^a-z0-9]+/gi, '_').replace(/^_|_$/g, '');
+  return levelPrefix && subjectSuffix ? `${levelPrefix}_${subjectSuffix}` : null;
+}
+
+export function getTopicalMathGuidance(question: Question): string | null {
+  const context = getTopicalAiContext(question);
+  if (!context || !/(math|mechanics|statistics)/i.test(context.subject)) return null;
+
+  const level = context.level.toLowerCase() === 'igcse'
+    ? 'IGCSE'
+    : context.level.toLowerCase() === 'ial'
+      ? 'International A Level'
+      : context.level.toLowerCase() === 'a-level'
+        ? 'A-Level'
+        : context.level;
+  const board = context.board.charAt(0).toUpperCase() + context.board.slice(1);
+
+  return `MATHEMATICS-SPECIFIC INSTRUCTIONS:
+You are explaining ${context.subject} for ${level} (${board}). Use methods and notation appropriate to this exact course and level. For example, distinguish IGCSE Mathematics from IGCSE Additional Mathematics, and use the relevant Pure Mathematics, Mechanics, or Statistics methods when that is the topical subject.
+- Use methods taught at this exact level by default; only use a more advanced technique if the supplied mark scheme uses it as a valid method.
+- When a mark scheme is supplied, prefer its valid method and notation rather than substituting a different approach.
+- Show the key working clearly, explain why each step is valid, and include units, exact values, or required accuracy where appropriate.
+- For Mechanics and Statistics, identify the relevant model, assumptions, and quantities before applying the syllabus method.
+- Keep the required explanation block format and all other instructions below.`;
+}
+
+export function getTopicalExplanationPrompt(
+  question: Question,
+  isMcq: boolean,
+  correctAnswer?: string,
+): string {
+  const defaultPrompt = isMcq
+    ? MCQ_EXPLANATION_PROMPT.replace('<correct answer letter>', correctAnswer || '')
+    : NON_MCQ_EXPLANATION_PROMPT;
+  const mathGuidance = getTopicalMathGuidance(question);
+  return mathGuidance ? `${mathGuidance}\n\n${defaultPrompt}` : defaultPrompt;
 }
 
 export function createTopicalExplanationCacheKey(

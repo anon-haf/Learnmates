@@ -12,6 +12,18 @@
 		-webkit-font-smoothing: antialiased;
 		-moz-osx-font-smoothing: grayscale;
 	}
+
+	/* Display face for the public home page only. Scoped to a wrapper class so
+	   the reader, dashboard and quizzes keep their default UI font. */
+	.lm-home-font {
+		font-family: 'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system,
+			'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+	}
+	.lm-home-font h1,
+	.lm-home-font h2,
+	.lm-home-font h3 {
+		letter-spacing: -0.02em;
+	}
 }
 
 @layer utilities {
@@ -107,6 +119,125 @@
 
   .animate-check-spark {
     animation: check-spark 0.35s ease-out forwards;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Resource cover marquee                                             */
+  /* Vertical tracks of real document covers that drift in opposite     */
+  /* directions. Each track is duplicated and translated by -50% so the  */
+  /* loop is seamless. The global .reduce-motion rule freezes it.       */
+  /* ------------------------------------------------------------------ */
+  @keyframes lm-marquee-up {
+    from {
+      transform: translate3d(0, 0, 0);
+    }
+    to {
+      transform: translate3d(0, -50%, 0);
+    }
+  }
+
+  @keyframes lm-marquee-down {
+    from {
+      transform: translate3d(0, -50%, 0);
+    }
+    to {
+      transform: translate3d(0, 0, 0);
+    }
+  }
+
+  .lm-marquee-track {
+    display: flex;
+    flex-direction: column;
+    will-change: transform;
+  }
+
+  .lm-marquee-up {
+    animation: lm-marquee-up 46s linear infinite;
+  }
+
+  .lm-marquee-down {
+    animation: lm-marquee-down 46s linear infinite;
+  }
+
+  /* Let students stop the motion under the pointer to read a cover. */
+  .lm-marquee-panel:hover .lm-marquee-track {
+    animation-play-state: paused;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .lm-marquee-track {
+      animation: none !important;
+    }
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Reference shelf strip                                              */
+  /* A single row of larger covers that drifts sideways, so it reads    */
+  /* differently from the library's vertical columns while still        */
+  /* feeling alive. The list is duplicated and shifted by -50% for a    */
+  /* seamless loop; hovering pauses it so a sheet can be read.          */
+  /* ------------------------------------------------------------------ */
+  @keyframes lm-shelf-scroll {
+    from {
+      transform: translate3d(0, 0, 0);
+    }
+    to {
+      transform: translate3d(-50%, 0, 0);
+    }
+  }
+
+  .lm-shelf-track {
+    display: flex;
+    width: max-content;
+    will-change: transform;
+    animation: lm-shelf-scroll 64s linear infinite;
+  }
+
+  .lm-shelf-panel:hover .lm-shelf-track {
+    animation-play-state: paused;
+  }
+
+  /* Gentle vertical drift for hero/section accents. */
+  @keyframes lm-home-float {
+    0%,
+    100% {
+      transform: translate3d(0, 0, 0);
+    }
+    50% {
+      transform: translate3d(0, -7px, 0);
+    }
+  }
+
+  .lm-home-float {
+    animation: lm-home-float 5.5s ease-in-out infinite;
+  }
+
+  /* One-shot expanding ring used to "land" emphasis on a highlighted box. */
+  @keyframes lm-home-ring {
+    0% {
+      transform: scale(0.92);
+      opacity: 0.5;
+    }
+    70% {
+      transform: scale(1.22);
+      opacity: 0;
+    }
+    100% {
+      transform: scale(1.22);
+      opacity: 0;
+    }
+  }
+
+  .lm-home-ring {
+    animation: lm-home-ring 3s ease-out infinite;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .lm-shelf-track,
+    .lm-home-float,
+    .lm-home-ring {
+      animation: none !important;
+    }
   }
 
   /* ------------------------------------------------------------------ */

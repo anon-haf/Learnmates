@@ -6,6 +6,7 @@ import { AuthLayout } from './components/AuthLayout';
 import { PublicLayout } from './components/PublicLayout';
 import Home from './pages/Home';
 import About from './pages/About';
+// import Team from './pages/Team';
 import Contribute from './pages/Contribute';
 import Donate from './pages/Donate';
 import ContactUs from './pages/ContactUs';
@@ -49,6 +50,9 @@ function AppContent() {
         {/* Public routes - rendered inside AuthLayout's PublicLayout */}
         <Route path="/" element={<Home />} />
         <Route path="/about" element={<About />} />
+        {/* Temporarily hidden */}
+        {/* <Route path="/team" element={<Team />} /> */}
+        <Route path="/team" element={<Navigate to="/" replace />} />
         <Route path="/contribute" element={<Contribute />} />
         <Route path="/donate" element={<Donate />} />
         <Route path="/contact" element={<ContactUs />} />
@@ -67,7 +71,9 @@ function AppContent() {
 
         {/* Public routes using DashboardShell */}
         <Route path="/leaderboard" element={<Leaderboard />} />
-        <Route path="/nibras/:chatId?" element={<AiChat />} />
+        <Route path="/nibras" element={<AiChat />} />
+        <Route path="/nibras/:subject" element={<AiChat />} />
+        <Route path="/nibras/:subject/:chatId" element={<AiChat />} />
         <Route path="/ai" element={<Navigate to="/s" replace />} />
 
         {/* Conditional layout routes - DashboardShell if logged in, PublicLayout if not */}

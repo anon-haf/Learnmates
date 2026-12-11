@@ -2,7 +2,12 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { Helmet } from 'react-helmet-async';
 import { motion } from 'framer-motion';
-import { Download, Eye, Search, X } from 'lucide-react';
+import { Check, Download, Eye, Search, X } from 'lucide-react';
+import {
+  COMPLETED_QUESTIONS_UPDATED_EVENT,
+  loadCompletedQuestions,
+  setQuestionsCompleted,
+} from '../utils/questionProgress';
 import { topicalConfigs } from './topicalpagesdata';
 import { useRouteBase, withBase } from '../utils/routeBase';
 import { resolveFromR2, getAssetAuthHeaders } from '../utils/r2Utils';
@@ -13,6 +18,13 @@ import { commitDownloadAward, logDownload, formatPaperOrTopicalUrl } from '../ut
 
 import Dropdown from '../components/topical/Dropdown';
 import { getSubjectQualificationCode } from '../data/examTimings';
+import {
+  UNIFIED_MATH_SUBJECT,
+  isEdexcelMathBranch,
+  isUnifiedMathLabel,
+  isUnifiedMathBranch,
+  toDisplaySubject,
+} from '../utils/unifiedMathSubject';
 
 interface PaperEntry {
   fileName: string;
@@ -38,6 +50,10 @@ interface PaperGroup {
   paperNumber: number | null;
   variant: number | null;
   unit: string;
+  // Real subject/branch (Pure Mathematics / Mechanics / Statistics) the paper
+  // belongs to, so the viewer can still resolve its data directory even when
+  // the list is shown under the unified "Mathematics" subject.
+  subject: string;
   entries: PaperEntry[];
 }
 
@@ -127,6 +143,7 @@ async function downloadPaperQP(
       board,
       subject,
       unit: paper.unit,
+      isFullPaper: true,
     });
     await commitDownloadAward({
       resourceId: `${paper.key}_questions`,
@@ -183,6 +200,7 @@ async function downloadPaperMS(
       board,
       subject,
       unit: paper.unit,
+      isFullPaper: true,
     });
     await commitDownloadAward({
       resourceId: `${paper.key}_markschemes`,
@@ -241,6 +259,7 @@ async function downloadYearQPZip(
             board,
             subject,
             unit: paper.unit,
+            isFullPaper: true,
           });
           const arrayBuffer = await blob.arrayBuffer();
           zip.file(`${paper.unit} ${paper.displayName} - Questions.pdf`, arrayBuffer);
@@ -308,6 +327,7 @@ async function downloadYearMSZip(
             board,
             subject,
             unit: paper.unit,
+            isFullPaper: true,
           });
           const arrayBuffer = await blob.arrayBuffer();
           zip.file(`${paper.unit} ${paper.displayName} - Mark Scheme.pdf`, arrayBuffer);
@@ -355,27 +375,41 @@ const PastpapersPage: React.FC = () => {
   const configs = topicalConfigs;
   const levels = Array.from(new Set(configs.map(c => c.level)));
   const boardsForLevel = (lvl: string) => Array.from(new Set(configs.filter(c => c.level === lvl).map(c => c.board)));
-  const subjectsForLvlBoard = (lvl: string, bd: string) =>
-    Array.from(new Set(configs.filter(c => c.level === lvl && c.board === bd).map(c => c.subject)))
-      .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+  const subjectsForLvlBoard = (lvl: string, bd: string) => {
+    const raw = Array.from(new Set(configs.filter(c => c.level === lvl && c.board === bd).map(c => c.subject)));
+    // Edexcel IAL maths branches are shown as one "Mathematics" subject.
+    if (lvl === 'a-level' && bd === 'edexcel' && raw.some(isEdexcelMathBranch)) {
+      return [...raw.filter(s => !isEdexcelMathBranch(s)), UNIFIED_MATH_SUBJECT]
+        .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+    }
+    return raw.sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+  };
   const subjectLabel = (subject: string) => {
-    const code = getSubjectQualificationCode(selectedLevel, selectedBoard, subject);
-    return code ? `${subject} · ${code}` : subject;
+    const display = toDisplaySubject(selectedLevel, selectedBoard, subject);
+    const code = getSubjectQualificationCode(selectedLevel, selectedBoard, display);
+    return code ? `${display} · ${code}` : display;
   };
 
   const [selectedLevel, setSelectedLevel] = useState<string>(urlLevel || '');
   const [selectedBoard, setSelectedBoard] = useState<string>(urlBoard || '');
-  const [selectedSubject, setSelectedSubject] = useState<string>(urlSubject || '');
+  const [selectedSubject, setSelectedSubject] = useState<string>(() =>
+    isUnifiedMathBranch(urlLevel, urlBoard, urlSubject) ? UNIFIED_MATH_SUBJECT : (urlSubject || '')
+  );
 
   useEffect(() => {
     setSelectedLevel(urlLevel || '');
     setSelectedBoard(urlBoard || '');
-    setSelectedSubject(urlSubject || '');
+    // Legacy branch URLs map to the unified "Mathematics" subject.
+    setSelectedSubject(isUnifiedMathBranch(urlLevel, urlBoard, urlSubject) ? UNIFIED_MATH_SUBJECT : (urlSubject || ''));
   }, [urlLevel, urlBoard, urlSubject]);
 
   useEffect(() => {
     if (selectedLevel && selectedBoard && selectedSubject) {
-      const newPathUrl = pastpapersPath(selectedLevel, selectedBoard, selectedSubject);
+      const newPathUrl = pastpapersPath(
+        selectedLevel,
+        selectedBoard,
+        toDisplaySubject(selectedLevel, selectedBoard, selectedSubject)
+      );
       if (window.location.pathname !== newPathUrl) {
         navigate(newPathUrl, { replace: true });
       }
@@ -394,8 +428,16 @@ const PastpapersPage: React.FC = () => {
     }
   }, [selectedLevel, selectedBoard, selectedSubject]);
 
+  // "Mathematics" pulls past papers from every branch (Pure / Mechanics /
+  // Statistics); other subjects resolve to a single config.
   const matches = useMemo(
-    () => configs.filter(c => c.level === selectedLevel && c.board === selectedBoard && c.subject === selectedSubject),
+    () => configs.filter(c =>
+      c.level === selectedLevel &&
+      c.board === selectedBoard &&
+      (isUnifiedMathLabel(selectedLevel, selectedBoard, selectedSubject)
+        ? isEdexcelMathBranch(c.subject)
+        : c.subject === selectedSubject)
+    ),
     [configs, selectedLevel, selectedBoard, selectedSubject]
   );
 
@@ -576,7 +618,9 @@ const PastpapersPage: React.FC = () => {
               mcqAnswer,
             };
 
-            const groupKey = `${unit.unit}_${shortName}`;
+            // Include the real branch so branches with identical unit/short name
+            // (when merged under the unified "Mathematics" subject) never collide.
+            const groupKey = `${cfg.subject}_${unit.unit}_${shortName}`;
 
             if (!paperGroupsMap.has(groupKey)) {
               paperGroupsMap.set(groupKey, {
@@ -588,6 +632,7 @@ const PastpapersPage: React.FC = () => {
                 paperNumber,
                 variant,
                 unit: unit.unit,
+                subject: cfg.subject,
                 entries: [],
               });
             }
@@ -652,6 +697,26 @@ const PastpapersPage: React.FC = () => {
     return () => window.clearTimeout(timeout);
   }, [focusPaperKey, loading, papers]);
 
+  const [completedQuestionPaths, setCompletedQuestionPaths] = useState<Set<string>>(() => loadCompletedQuestions());
+
+  useEffect(() => {
+    const syncCompleted = () => setCompletedQuestionPaths(loadCompletedQuestions());
+    window.addEventListener(COMPLETED_QUESTIONS_UPDATED_EVENT, syncCompleted);
+    window.addEventListener('storage', syncCompleted);
+    return () => {
+      window.removeEventListener(COMPLETED_QUESTIONS_UPDATED_EVENT, syncCompleted);
+      window.removeEventListener('storage', syncCompleted);
+    };
+  }, []);
+
+  const togglePaperCompleted = useCallback((paper: PaperGroup, e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (paper.entries.length === 0) return;
+    const paths = paper.entries.map((entry) => entry.pdfUrl).filter(Boolean);
+    const allDone = paths.length > 0 && paths.every((path) => completedQuestionPaths.has(path));
+    setCompletedQuestionPaths(setQuestionsCompleted(paths, !allDone));
+  }, [completedQuestionPaths]);
+
   const toggleYear = (year: number) => {
     setExpandedYears(prev => {
       const next = new Set(prev);
@@ -662,15 +727,19 @@ const PastpapersPage: React.FC = () => {
   };
 
   const navigateToPaper = (paper: PaperGroup) => {
+    // The list is shown under the unified "Mathematics" subject; the real branch
+    // travels in the hash so the viewer can resolve the correct data directory.
+    const display = toDisplaySubject(selectedLevel, selectedBoard, paper.subject);
     const paperPath = pastpapersPath(
       selectedLevel,
       selectedBoard,
-      selectedSubject,
+      display,
       paper.year.toString(),
       paper.shortName,
       paper.unit
     );
-    navigate(paperPath, { state: { focusPaperKey: paper.key } });
+    const hash = isUnifiedMathBranch(selectedLevel, selectedBoard, paper.subject) ? `#${encodeURIComponent(paper.subject)}` : '';
+    navigate(`${paperPath}${hash}`, { state: { focusPaperKey: paper.key } });
   };
 
   const getUnitBadgeColor = (_unit: string) => {
@@ -683,7 +752,7 @@ const PastpapersPage: React.FC = () => {
     e.stopPropagation();
     downloadPaperQP(
       paper,
-      selectedSubject,
+      paper.subject,
       selectedLevel,
       selectedBoard,
       () => setDownloadingQP(prev => ({ ...prev, [paper.key]: true })),
@@ -695,7 +764,7 @@ const PastpapersPage: React.FC = () => {
     e.stopPropagation();
     downloadPaperMS(
       paper,
-      selectedSubject,
+      paper.subject,
       selectedLevel,
       selectedBoard,
       () => setDownloadingMS(prev => ({ ...prev, [paper.key]: true })),
@@ -989,44 +1058,77 @@ const PastpapersPage: React.FC = () => {
                       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
                         {yearPapers.map((paper) => {
                           const hasMsEntries = paper.entries.some(e => !!e.msUrl || !!e.mcqAnswer);
+                          const allCompleted =
+                            paper.entries.length > 0 &&
+                            paper.entries.every((entry) => completedQuestionPaths.has(entry.pdfUrl));
                           return (
                             <div
                               key={paper.key}
                               id={`paper-${paper.key}`}
-                              className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 hover:shadow-lg hover:border-blue-200 dark:hover:border-blue-800 transition-all overflow-hidden flex flex-col"
+                              className={`bg-white dark:bg-gray-800 rounded-xl border transition-all overflow-hidden flex flex-col hover:shadow-lg ${
+                                allCompleted
+                                  ? 'border-blue-300 dark:border-blue-700/80 hover:border-blue-400 dark:hover:border-blue-600'
+                                  : 'border-gray-200 dark:border-gray-700 hover:border-blue-200 dark:hover:border-blue-800'
+                              }`}
                             >
-                              {/* Paper info row — navigates to viewer */}
-                              <button
-                                onClick={() => navigateToPaper(paper)}
-                                className="flex items-center gap-2.5 p-4 text-left w-full cursor-pointer min-w-0 flex-1"
-                              >
-                                <div className="w-8 h-8 rounded-lg bg-blue-100 dark:bg-blue-900/30 flex items-center justify-center shrink-0">
-                                  <svg className="w-4 h-4 text-blue-600 dark:text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                                  </svg>
-                                </div>
-                                <div className="flex flex-col min-w-0 flex-1">
-                                  <span className="text-sm font-medium text-gray-700 dark:text-gray-300 whitespace-nowrap truncate">
-                                    {paper.displayName.replace('Paper ', '').replace(' Variant ', ' V')}
-                                  </span>
-                                  <div className="flex items-center gap-1.5 mt-0.5">
-                                    {hasMultipleUnits && (
-                                      <span
-                                        title={paper.unit}
-                                        className={`inline-block truncate px-1.5 py-0.5 rounded text-[10px] font-medium ${getUnitBadgeColor(paper.unit)}`}
-                                      >
-                                        {paper.unit}
-                                      </span>
-                                    )}
-                                    <span className="text-[10px] text-gray-500 dark:text-gray-400 flex items-center gap-1 whitespace-nowrap">
-                                      <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                                      </svg>
-                                      {paper.entries.length} q
-                                    </span>
+                              {/* Paper info row — navigates to viewer + paper completion checkbox */}
+                              <div className="flex items-start gap-1 flex-1 min-w-0">
+                                <button
+                                  onClick={() => navigateToPaper(paper)}
+                                  className="flex items-center gap-2.5 p-4 pr-1 text-left w-full cursor-pointer min-w-0 flex-1"
+                                >
+                                  <div className="w-8 h-8 rounded-lg bg-blue-100 dark:bg-blue-900/30 flex items-center justify-center shrink-0">
+                                    <svg className="w-4 h-4 text-blue-600 dark:text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                                    </svg>
                                   </div>
-                                </div>
-                              </button>
+                                  <div className="flex flex-col min-w-0 flex-1">
+                                    <span className="text-sm font-medium text-gray-700 dark:text-gray-300 whitespace-nowrap truncate">
+                                      {paper.displayName.replace('Paper ', '').replace(' Variant ', ' V')}
+                                    </span>
+                                    <div className="flex items-center gap-1.5 mt-0.5">
+                                      {hasMultipleUnits && (
+                                        <span
+                                          title={paper.unit}
+                                          className={`inline-block truncate px-1.5 py-0.5 rounded text-[10px] font-medium ${getUnitBadgeColor(paper.unit)}`}
+                                        >
+                                          {paper.unit}
+                                        </span>
+                                      )}
+                                      <span className={`text-[10px] flex items-center gap-1 whitespace-nowrap ${
+                                        allCompleted
+                                          ? 'text-blue-600 dark:text-blue-400 font-semibold'
+                                          : 'text-gray-500 dark:text-gray-400'
+                                      }`}>
+                                        <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                                        </svg>
+                                        {paper.entries.length} q
+                                      </span>
+                                    </div>
+                                  </div>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={(e) => togglePaperCompleted(paper, e)}
+                                  aria-pressed={allCompleted}
+                                  aria-label={allCompleted ? `Unmark all questions in ${paper.displayName}` : `Mark all questions in ${paper.displayName} complete`}
+                                  title={allCompleted ? 'Unmark all questions in this paper' : 'Mark all questions in this paper complete'}
+                                  className="mt-3.5 mr-3 p-1 rounded-md hover:bg-gray-100 dark:hover:bg-gray-700/60 transition-colors shrink-0"
+                                >
+                                  <span
+                                    className={`flex h-4 w-4 items-center justify-center rounded-[4px] border transition-colors ${
+                                      allCompleted
+                                        ? 'border-blue-500 bg-blue-500 text-white'
+                                        : 'border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800'
+                                    }`}
+                                  >
+                                    {allCompleted ? (
+                                      <Check className="h-3 w-3" />
+                                    ) : null}
+                                  </span>
+                                </button>
+                              </div>
 
                               {/* Download buttons row — same style as PaperViewer */}
                               <div className="flex items-center gap-1.5 px-3 pb-3 border-t border-gray-100 dark:border-gray-700 pt-2">

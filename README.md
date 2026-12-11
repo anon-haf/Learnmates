@@ -56,11 +56,30 @@ Nibras is an AI tool and can make mistakes. Check important information against 
 
 Some API-backed features also depend on Learnmates' configured backend services and may not be available with only the local frontend and Supabase settings.
 
+### Run Nibras locally
+
+To run Nibras and its API route locally without deploying, use Vercel's local development runtime:
+
+```bash
+npm run dev:vercel
+```
+
+The first run downloads the Vercel CLI through `npx`. If the CLI reports an invalid token, refresh its local authentication with `vercel login`. Add these server-side values to `.env.local` as well as the Supabase frontend settings above:
+
+```dotenv
+SUPABASE_SERVICE_ROLE_KEY=your-supabase-service-role-key
+API_SHARED_SECRET=your-tutor-api-shared-secret
+API_BASE_URL=https://api.learnmates.org
+```
+
+Keep the service-role key and shared secret out of `VITE_` variables and never commit them. Vercel's local runtime serves `api/ask.ts` on localhost; Nibras requests still use the configured tutor backend.
+
 ## Useful commands
 
 | Command | Description |
 | --- | --- |
 | `npm run dev` | Start the local development server |
+| `npm run dev:vercel` | Run the app and Vercel API functions locally |
 | `npm run build` | Generate production assets |
 | `npm run preview` | Preview a production build locally |
 | `npm run lint` | Run ESLint |

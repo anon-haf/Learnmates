@@ -11,6 +11,7 @@ import {
   shuffleArray,
   getMonthFromFileName,
   getVariantFromFileName,
+  parseDifficulty,
 } from '../utils/topicalHelpers';
 import { deriveMarkSchemeUrl } from '../utils/quizLoader';
 import { resolveFromR2, getAssetAuthHeaders } from '../utils/r2Utils';
@@ -34,6 +35,7 @@ interface ComputeParams {
   limitFilter?: number | null;
   monthFilter?: Set<string>;
   variantFilter?: Set<number>;
+  difficultyFilter?: Set<number>;
 }
 
 const normalizeTopicMatchTerm = (value: string) => value.trim().toLowerCase();
@@ -92,6 +94,42 @@ const buildSelectedTopicsByUnit = (checked: Set<string>, configs: SubjectConfig[
   return selectedTopicsByUnit;
 };
 
+// Edexcel IAL Pure Mathematics shares legacy Core units: C12 covers Pure 1 & Pure 2,
+// and C34 covers Pure 3 & Pure 4. Combining each pair's selected topics ensures C12/C34
+// are queried once without duplicates and strict mode evaluates across both paired units.
+const LEGACY_PURE_UNIT_PAIRS: ReadonlyArray<{ legacyUnit: string; sourceUnits: readonly string[] }> = [
+  { legacyUnit: 'C12', sourceUnits: ['Pure 1', 'Pure 2'] },
+  { legacyUnit: 'C34', sourceUnits: ['Pure 3', 'Pure 4'] },
+];
+
+const getUnitQueriesForConfig = (
+  cfg: SubjectConfig,
+  selectedTopicsByUnit: Map<string, Set<string>>
+): Array<{ unitName: string; selectedTopics: Set<string> }> => {
+  const queries: Array<{ unitName: string; selectedTopics: Set<string> }> = [];
+
+  for (const unit of cfg.units) {
+    const selectedTopics = selectedTopicsByUnit.get(unit.unit);
+    if (selectedTopics && selectedTopics.size > 0) {
+      queries.push({ unitName: unit.unit, selectedTopics });
+    }
+  }
+
+  if (cfg.level === 'a-level' && cfg.board === 'edexcel' && cfg.subject === 'Pure Mathematics') {
+    for (const { legacyUnit, sourceUnits } of LEGACY_PURE_UNIT_PAIRS) {
+      const combinedTopics = new Set<string>();
+      for (const sourceUnit of sourceUnits) {
+        selectedTopicsByUnit.get(sourceUnit)?.forEach(term => combinedTopics.add(term));
+      }
+      if (combinedTopics.size > 0) {
+        queries.push({ unitName: legacyUnit, selectedTopics: combinedTopics });
+      }
+    }
+  }
+
+  return queries;
+};
+
 export function useTopicalMatches() {
   const infoCache = useRef<Map<string, any[]>>(new Map());
   const mcqAnswerCacheRef = useRef<Record<string, Record<string, string>>>({});
@@ -104,6 +142,7 @@ export function useTopicalMatches() {
   const [availableYears, setAvailableYears] = useState<Set<number>>(new Set());
   const [availableMonths, setAvailableMonths] = useState<Set<string>>(new Set());
   const [availableVariants, setAvailableVariants] = useState<Set<number>>(new Set());
+  const [availableDifficulties, setAvailableDifficulties] = useState<Set<number>>(new Set());
 
   useEffect(() => {
     abortControllerRef.current = new AbortController();
@@ -157,15 +196,13 @@ export function useTopicalMatches() {
     const yearsFound = new Set<number>();
     const monthsFound = new Set<string>();
     const variantsFound = new Set<number>();
+    const difficultiesFound = new Set<number>();
 
     const baseUrlPrefix = ((import.meta as any).env?.BASE_URL as string) || '/';
 
     for (const cfg of matches) {
-      for (const unit of cfg.units) {
-        const selectedTopicsForUnit = selectedTopicsByUnit.get(unit.unit);
-        if (!selectedTopicsForUnit || selectedTopicsForUnit.size === 0) continue;
-
-        const basePath = `${baseUrlPrefix}topicals/${cfg.level}/${cfg.board}/${cfg.subject}/${unit.unit}`;
+      for (const { unitName, selectedTopics: selectedTopicsForUnit } of getUnitQueriesForConfig(cfg, selectedTopicsByUnit)) {
+        const basePath = `${baseUrlPrefix}topicals/${cfg.level}/${cfg.board}/${cfg.subject}/${unitName}`;
         const info = await fetchInfoForUnit(basePath);
 
         if (info && Array.isArray(info)) {
@@ -188,6 +225,9 @@ export function useTopicalMatches() {
 
               const variant = getVariantFromFileName(entry.file_name);
               if (variant !== null) variantsFound.add(variant);
+
+              const difficulty = parseDifficulty(entry.difficulty);
+              if (difficulty !== null) difficultiesFound.add(difficulty);
             }
           });
         }
@@ -199,20 +239,18 @@ export function useTopicalMatches() {
     setAvailableYears(yearsFound);
     setAvailableMonths(monthsFound);
     setAvailableVariants(variantsFound);
+    setAvailableDifficulties(difficultiesFound);
   };
 
-  const computeMatches = async ({ configs, checked, matches, mcqFilter, paperFilter, yearFilter, isPaperMode, strict = false, orderFilter = 'newest', limitFilter = null, monthFilter = new Set(), variantFilter = new Set() }: ComputeParams) => {
+  const computeMatches = async ({ configs, checked, matches, mcqFilter, paperFilter, yearFilter, isPaperMode, strict = false, orderFilter = 'newest', limitFilter = null, monthFilter = new Set(), variantFilter = new Set(), difficultyFilter = new Set() }: ComputeParams) => {
     const selectedTopicsByUnit = buildSelectedTopicsByUnit(checked, configs);
     const baseUrlPrefix = ((import.meta as any).env?.BASE_URL as string) || '/';
 
     // First pass: count total potential questions for progress tracking
     let totalQuestions = 0;
     for (const cfg of matches) {
-      for (const unit of cfg.units) {
-        const selectedTopicsForUnit = selectedTopicsByUnit.get(unit.unit);
-        if (!selectedTopicsForUnit || selectedTopicsForUnit.size === 0) continue;
-
-        const basePath = `${baseUrlPrefix}topicals/${cfg.level}/${cfg.board}/${cfg.subject}/${unit.unit}`;
+      for (const { unitName, selectedTopics: selectedTopicsForUnit } of getUnitQueriesForConfig(cfg, selectedTopicsByUnit)) {
+        const basePath = `${baseUrlPrefix}topicals/${cfg.level}/${cfg.board}/${cfg.subject}/${unitName}`;
         const info = await fetchInfoForUnit(basePath);
 
         if (info && Array.isArray(info)) {
@@ -289,11 +327,8 @@ export function useTopicalMatches() {
         }
       }
 
-      for (const unit of cfg.units) {
-        const selectedTopicsForUnit = selectedTopicsByUnit.get(unit.unit);
-        if (!selectedTopicsForUnit || selectedTopicsForUnit.size === 0) continue;
-
-        const basePath = `${baseUrlPrefix}topicals/${cfg.level}/${cfg.board}/${cfg.subject}/${unit.unit}`;
+      for (const { unitName, selectedTopics: selectedTopicsForUnit } of getUnitQueriesForConfig(cfg, selectedTopicsByUnit)) {
+        const basePath = `${baseUrlPrefix}topicals/${cfg.level}/${cfg.board}/${cfg.subject}/${unitName}`;
         const info = infoCache.current.get(basePath); // already loaded in first pass
 
         if (info && Array.isArray(info)) {
@@ -323,6 +358,15 @@ export function useTopicalMatches() {
               const variant = getVariantFromFileName(entry.file_name);
               passFilter = variant !== null && variantFilter.has(variant);
             }
+            if (
+              passFilter &&
+              availableDifficulties.size > 0 &&
+              difficultyFilter.size > 0 &&
+              difficultyFilter.size < availableDifficulties.size
+            ) {
+              const difficulty = parseDifficulty(entry.difficulty);
+              passFilter = difficulty !== null && difficultyFilter.has(difficulty);
+            }
 
             if (passFilter) {
               const paperNumber = getPaperNumberFromFileName(entry.file_name);
@@ -341,16 +385,17 @@ export function useTopicalMatches() {
                   : undefined;
 
               const q: Question = {
-                id: `${cfg.level}-${cfg.board}-${cfg.subject}-${unit.unit}-${entry.file_name}`,
+                id: `${cfg.level}-${cfg.board}-${cfg.subject}-${unitName}-${entry.file_name}`,
                 questionContent: `${basePath}/${entry.file_name}.pdf`,
                 questionContentType: 'pdf',
                 markScheme: deriveMarkSchemeUrl(`${basePath}/${entry.file_name}.pdf`) || undefined,
                 markSchemeType: 'pdf',
                 title: entry.file_name,
                 topicMatches: Array.isArray(entry.topic_matches) ? entry.topic_matches : [],
-                unit: unit.unit,
+                unit: unitName,
                 isMcq: shouldEnableMcqChecker,
                 mcqAnswer,
+                difficulty: parseDifficulty(entry.difficulty) ?? undefined,
               };
 
               newQuestions.push(q);
@@ -389,11 +434,13 @@ export function useTopicalMatches() {
     availableYears,
     availableMonths,
     availableVariants,
+    availableDifficulties,
     setAvailableFilters,
     setAvailablePapers,
     setAvailableYears,
     setAvailableMonths,
     setAvailableVariants,
+    setAvailableDifficulties,
     computeMatches,
     computeAvailableFilters,
     resetResults,

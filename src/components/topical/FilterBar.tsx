@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { btnPrimary, btnToggleBase, btnToggleActive, btnToggleInactive } from './ui';
 import Dropdown from './Dropdown';
-import { Filter } from 'lucide-react';
+import { Filter, Info } from 'lucide-react';
+import { formatDifficultyLabel, getDifficultyDotClass } from '../../utils/topicalHelpers';
 interface FilterBarProps {
   onLoad: () => void;
   isPaperMode: boolean;
@@ -31,6 +32,10 @@ interface FilterBarProps {
   strict?: boolean;
   onStrictChange?: (strict: boolean) => void;
 
+  // Completed-question mode
+  excludeCompleted?: boolean;
+  onExcludeCompletedChange?: (excludeCompleted: boolean) => void;
+
   // Order & Limit
   orderFilter?: 'newest' | 'oldest' | 'random';
   onOrderFilterChange?: (order: 'newest' | 'oldest' | 'random') => void;
@@ -50,6 +55,14 @@ interface FilterBarProps {
   isAllVariantsSelected?: boolean;
   selectedVariantSummary?: string;
   onToggleVariant?: (variant: number | 'all') => void;
+
+  // Difficulty mode
+  showDifficultyFilter?: boolean;
+  availableDifficulties?: number[];
+  difficultyFilter?: Set<number>;
+  isAllDifficultiesSelected?: boolean;
+  selectedDifficultySummary?: string;
+  onToggleDifficulty?: (difficulty: number | 'all') => void;
 
   hasSelectedTopics?: boolean;
 }
@@ -93,8 +106,26 @@ const StrictToggle: React.FC<{
       onClick={() => onChange(!strict)}
       className={`${btnToggleBase} ${strict ? btnToggleActive : btnToggleInactive} rounded-lg`}
       title="Strict mode: only show questions that cover exclusively the selected topics"
+      aria-pressed={strict}
     >
       Strict
+    </button>
+  );
+};
+
+const CompletedToggle: React.FC<{
+  excludeCompleted: boolean;
+  onChange: (excludeCompleted: boolean) => void;
+}> = ({ excludeCompleted, onChange }) => {
+  return (
+    <button
+      type="button"
+      onClick={() => onChange(!excludeCompleted)}
+      className={`${btnToggleBase} ${excludeCompleted ? btnToggleActive : btnToggleInactive} rounded-lg`}
+      title="Hide questions you have marked as completed"
+      aria-pressed={excludeCompleted}
+    >
+      Exclude completed
     </button>
   );
 };
@@ -118,6 +149,8 @@ const FilterBar: React.FC<FilterBarProps> = ({
   onToggleYear,
   strict,
   onStrictChange,
+  excludeCompleted,
+  onExcludeCompletedChange,
   orderFilter,
   onOrderFilterChange,
   limitFilter,
@@ -132,10 +165,39 @@ const FilterBar: React.FC<FilterBarProps> = ({
   isAllVariantsSelected,
   selectedVariantSummary,
   onToggleVariant,
+  showDifficultyFilter = false,
+  availableDifficulties,
+  difficultyFilter,
+  isAllDifficultiesSelected,
+  selectedDifficultySummary,
+  onToggleDifficulty,
   hasSelectedTopics,
 }) => {
   const [showAdvanced, setShowAdvanced] = useState(false);
-  const hasAdvancedFilters = Boolean(onToggleMonth || onToggleVariant);
+  const [showDifficultyInfo, setShowDifficultyInfo] = useState(false);
+  const difficultyInfoRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!showDifficultyInfo) return;
+    const handleClickOutside = (event: MouseEvent | TouchEvent) => {
+      if (difficultyInfoRef.current && !difficultyInfoRef.current.contains(event.target as Node)) {
+        setShowDifficultyInfo(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('touchstart', handleClickOutside);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('touchstart', handleClickOutside);
+    };
+  }, [showDifficultyInfo]);
+  // Only clip while the expand/collapse height animation runs. Once settled we
+  // must allow overflow, otherwise the absolutely-positioned Month/Variant
+  // dropdown panels get clipped by this wrapper.
+  const [advancedAnimating, setAdvancedAnimating] = useState(false);
+  const hasAdvancedFilters = Boolean(
+    onStrictChange || onExcludeCompletedChange || onToggleMonth || onToggleVariant,
+  );
 
   return (
     <div className="flex flex-col gap-4">
@@ -179,6 +241,61 @@ const FilterBar: React.FC<FilterBarProps> = ({
         }
       />
 
+      {showDifficultyFilter && onToggleDifficulty && (
+        <div className="relative inline-flex items-center gap-1 shrink-0" ref={difficultyInfoRef}>
+          <Dropdown
+            multi
+            showAllOption
+            buttonLabel={selectedDifficultySummary || 'All difficulties'}
+            allSelected={isAllDifficultiesSelected || false}
+            onToggleAll={() => onToggleDifficulty('all')}
+            options={(availableDifficulties || []).map(d => ({
+              value: d,
+              label: formatDifficultyLabel(d),
+              dotClassName: getDifficultyDotClass(d),
+            }))}
+            selected={difficultyFilter || new Set()}
+            onToggle={d => onToggleDifficulty(Number(d))}
+            className="max-w-[260px] shrink-0"
+            disabled={!availableDifficulties || availableDifficulties.length === 0}
+            title={
+              difficultyFilter && difficultyFilter.size > 0
+                ? `Filter matches by difficulty (${(availableDifficulties || []).filter(d => difficultyFilter.has(d)).map(formatDifficultyLabel).join(', ')})`
+                : 'Filter matches by difficulty'
+            }
+          />
+          <button
+            type="button"
+            onClick={() => setShowDifficultyInfo(prev => !prev)}
+            aria-label="Difficulty rating note"
+            aria-expanded={showDifficultyInfo}
+            title="About difficulty ratings"
+            className={`h-8 w-8 rounded-lg flex items-center justify-center transition-colors ${
+              showDifficultyInfo
+                ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/50 dark:text-blue-300'
+                : 'text-gray-500 hover:text-gray-700 hover:bg-gray-100 dark:text-gray-400 dark:hover:text-gray-200 dark:hover:bg-gray-800'
+            }`}
+          >
+            <Info className="w-4 h-4" />
+          </button>
+          {showDifficultyInfo && (
+            <div
+              role="note"
+              className="absolute left-0 top-full z-40 mt-2 w-72 rounded-xl border border-gray-200 bg-white p-3 text-xs leading-relaxed text-gray-700 shadow-lg dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200"
+            >
+              <p className="font-semibold text-gray-900 dark:text-gray-100 mb-1">
+                Relative difficulty
+              </p>
+              <p>
+                Difficulty (<span className="text-emerald-600 dark:text-emerald-400 font-medium">Easy</span>,{' '}
+                <span className="text-amber-600 dark:text-amber-400 font-medium">Medium</span>,{' '}
+                <span className="text-red-600 dark:text-red-400 font-medium">Hard</span>) is relative to this paper and subject, not an objective rating.
+              </p>
+            </div>
+          )}
+        </div>
+      )}
+
       {onOrderFilterChange && (
         <Dropdown
           buttonLabel={
@@ -204,8 +321,8 @@ const FilterBar: React.FC<FilterBarProps> = ({
         <input
           type="number"
           min="1"
-          placeholder="Max questions"
-          className="h-9 w-32 shrink-0 rounded-lg border border-gray-300 bg-white px-3 text-sm text-gray-700 placeholder:text-gray-400 transition-colors hover:border-gray-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200 dark:placeholder:text-gray-500 dark:hover:border-gray-600"
+          placeholder="Max"
+          className="lm-number-input h-9 w-20 shrink-0 rounded-lg border border-gray-300 bg-white px-2 text-center text-sm text-gray-700 placeholder:text-gray-400 transition-colors hover:border-gray-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200 dark:placeholder:text-gray-500 dark:hover:border-gray-600"
           value={limitFilter}
           onChange={(e) => {
             const val = e.target.value;
@@ -214,13 +331,6 @@ const FilterBar: React.FC<FilterBarProps> = ({
             }
           }}
           title="Leave empty to show all matches"
-        />
-      )}
-
-      {onStrictChange && (
-        <StrictToggle
-          strict={strict || false}
-          onChange={onStrictChange}
         />
       )}
 
@@ -248,53 +358,73 @@ const FilterBar: React.FC<FilterBarProps> = ({
           animate={{ opacity: 1, height: 'auto' }}
           exit={{ opacity: 0, height: 0 }}
           transition={{ duration: 0.2, ease: 'easeOut' }}
-          className="flex flex-wrap items-center gap-4 pt-2 border-t border-gray-200 dark:border-gray-700"
+          onAnimationStart={() => setAdvancedAnimating(true)}
+          onAnimationComplete={() => setAdvancedAnimating(false)}
+          className={advancedAnimating ? 'overflow-hidden' : 'overflow-visible'}
         >
-          {!hasSelectedTopics ? (
-            <div className="text-sm text-gray-500 dark:text-gray-400 italic">
-              Please choose a topic first to see available months and variants.
-            </div>
-          ) : (
-            <>
-              {onToggleMonth && availableMonths && availableMonths.length > 0 && (
-                <Dropdown
-                  multi
-                  showAllOption
-                  buttonLabel={selectedMonthSummary || 'Months'}
-                  allSelected={isAllMonthsSelected || false}
-                  onToggleAll={() => onToggleMonth('all')}
-                  options={availableMonths.map(m => ({ value: m, label: m }))}
-                  selected={monthFilter?.size ? monthFilter : new Set(availableMonths)}
-                  onToggle={m => onToggleMonth(m as string)}
-                  className="max-w-[280px] shrink-0"
-                  title={
-                    (monthFilter && monthFilter.size > 0)
-                      ? `Filter matches by month (${availableMonths.filter(m => monthFilter.has(m)).join(', ')})`
-                      : 'Filter matches by month'
-                  }
-                />
-              )}
+          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-gray-200 bg-gray-50/70 p-3 dark:border-gray-700 dark:bg-gray-800/40">
+            <span className="mr-1 text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">
+              Advanced filters
+            </span>
+            {onStrictChange && (
+              <StrictToggle
+                strict={strict || false}
+                onChange={onStrictChange}
+              />
+            )}
+            {onExcludeCompletedChange && (
+              <CompletedToggle
+                excludeCompleted={excludeCompleted || false}
+                onChange={onExcludeCompletedChange}
+              />
+            )}
 
-              {onToggleVariant && availableVariants && availableVariants.length > 0 && (
-                <Dropdown
-                  multi
-                  showAllOption
-                  buttonLabel={selectedVariantSummary || 'Variants'}
-                  allSelected={isAllVariantsSelected || false}
-                  onToggleAll={() => onToggleVariant('all')}
-                  options={availableVariants.map(v => ({ value: v, label: `Variant ${v}` }))}
-                  selected={variantFilter?.size ? variantFilter : new Set(availableVariants)}
-                  onToggle={v => onToggleVariant(Number(v))}
-                  className="max-w-[280px] shrink-0"
-                  title={
-                    (variantFilter && variantFilter.size > 0)
-                      ? `Filter matches by variant (${availableVariants.filter(v => variantFilter.has(v)).sort((a, b) => a - b).join(', ')})`
-                      : 'Filter matches by variant'
-                  }
-                />
-              )}
-            </>
-          )}
+            {!hasSelectedTopics ? (
+              <span className="text-sm text-gray-500 dark:text-gray-400">
+                Please choose a topic first to see available months and variants.
+              </span>
+            ) : (
+              <>
+                {onToggleMonth && availableMonths && availableMonths.length > 0 && (
+                  <Dropdown
+                    multi
+                    showAllOption
+                    buttonLabel={selectedMonthSummary || 'Months'}
+                    allSelected={isAllMonthsSelected || false}
+                    onToggleAll={() => onToggleMonth('all')}
+                    options={availableMonths.map(m => ({ value: m, label: m }))}
+                    selected={monthFilter?.size ? monthFilter : new Set(availableMonths)}
+                    onToggle={m => onToggleMonth(m as string)}
+                    className="max-w-[280px] shrink-0"
+                    title={
+                      (monthFilter && monthFilter.size > 0)
+                        ? `Filter matches by month (${availableMonths.filter(m => monthFilter.has(m)).join(', ')})`
+                        : 'Filter matches by month'
+                    }
+                  />
+                )}
+
+                {onToggleVariant && availableVariants && availableVariants.length > 0 && (
+                  <Dropdown
+                    multi
+                    showAllOption
+                    buttonLabel={selectedVariantSummary || 'Variants'}
+                    allSelected={isAllVariantsSelected || false}
+                    onToggleAll={() => onToggleVariant('all')}
+                    options={availableVariants.map(v => ({ value: v, label: `Variant ${v}` }))}
+                    selected={variantFilter?.size ? variantFilter : new Set(availableVariants)}
+                    onToggle={v => onToggleVariant(Number(v))}
+                    className="max-w-[280px] shrink-0"
+                    title={
+                      (variantFilter && variantFilter.size > 0)
+                        ? `Filter matches by variant (${availableVariants.filter(v => variantFilter.has(v)).sort((a, b) => a - b).join(', ')})`
+                        : 'Filter matches by variant'
+                    }
+                  />
+                )}
+              </>
+            )}
+          </div>
         </motion.div>
       )}
       </AnimatePresence>
