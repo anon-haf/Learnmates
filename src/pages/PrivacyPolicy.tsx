@@ -132,16 +132,16 @@ Embedded Educational Content:
 - Google Drive/Dropbox/OneDrive: Links to supplementary materials
 
 Video Advertising:
-- Google Interactive Media Ads (IMA) SDK is loaded on the Profile page and displays ads when a signed-in user presses Play ad
+- The video player displays ads when a signed-in user presses Play ad on the Profile page
 - HilltopAds provides the VAST ad tag, which is requested only after the user starts playback
-- These services may receive your IP address, browser/device information, and ad interaction data; their own privacy policies apply
+- HilltopAds and ad creative hosts may receive your IP address, browser/device information, and ad interaction data; their own privacy policies apply
 - We do not intentionally send account identifiers or learning data with ad requests
 
 How Your Data is Shared:
 - Account data stored in Supabase (our backend provider)
 - Contact form data sent to Formspree
 - No learning data shared with YouTube, Vimeo, or file hosts
-- The Google IMA SDK loads on the Profile page; HilltopAds ad requests are sent only after the user starts playback
+- HilltopAds ad requests are sent only after the user starts playback
 - Embedded content loads from their domains (their cookies/policies apply)
 
 Third-Party Privacy Policies:
@@ -202,7 +202,7 @@ Local Storage (browser):
 Cookies:
 - Supabase Auth session cookies (secure, httpOnly, sameSite)
 - Google Analytics cookies for aggregated, anonymous usage tracking
-- Google IMA or HilltopAds may use cookies or similar technologies for ad delivery and measurement
+- HilltopAds or ad creative hosts may use cookies or similar technologies for ad delivery and measurement
 
 How to Manage:
 - Clear cookies anytime through browser settings
