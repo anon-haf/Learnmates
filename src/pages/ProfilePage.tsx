@@ -120,7 +120,7 @@ const ProfilePageSkeleton = () => (
 
 const ProfilePage = () => {
   const { user: authUser } = useAuth();
-  const { role } = useUserRole(authUser?.id);
+  const { role, loading: isRoleLoading } = useUserRole(authUser?.id);
   const { user } = useUser();
   const navigate = useNavigate();
   const { isReducedMotion, setIsReducedMotion } = useReducedMotion();
@@ -1385,7 +1385,7 @@ const ProfilePage = () => {
                 />
               </button>
             </div>
-            <HilltopVideoAd />
+            {!isRoleLoading && role === 'admin' && <HilltopVideoAd />}
           </div>
         </div>
       </motion.div>

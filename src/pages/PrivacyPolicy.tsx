@@ -132,7 +132,7 @@ Embedded Educational Content:
 - Google Drive/Dropbox/OneDrive: Links to supplementary materials
 
 Video Advertising:
-- The video player displays ads when a signed-in user presses Play ad on the Profile page
+- The video player displays ads when a signed-in admin user presses Play ad on the Profile page
 - HilltopAds provides the VAST ad tag, which is requested only after the user starts playback
 - HilltopAds and ad creative hosts may receive your IP address, browser/device information, and ad interaction data; their own privacy policies apply
 - We do not intentionally send account identifiers or learning data with ad requests
