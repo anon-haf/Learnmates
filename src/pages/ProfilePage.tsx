@@ -52,6 +52,7 @@ import {
   type ShortcutPreferences,
 } from "../utils/shortcutPreferences";
 import { ShortcutKey } from "../components/ui/ShortcutKey";
+import HilltopVideoAd from "../components/HilltopVideoAd";
 import { getMateLevel, MATE_LEVELS } from "../lib/mate-levels";
 
 const ALL_BOARDS: BoardKey[] = ["cambridge", "edexcel"];
@@ -1384,6 +1385,7 @@ const ProfilePage = () => {
                 />
               </button>
             </div>
+            <HilltopVideoAd />
           </div>
         </div>
       </motion.div>

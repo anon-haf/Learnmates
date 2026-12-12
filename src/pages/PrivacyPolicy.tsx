@@ -39,7 +39,7 @@ Information We Do NOT Collect:
 - Payment information (no payments on platform)
 - Precise location data
 - Browsing history beyond the 3 recent topics
-- Data for advertising or tracking purposes`
+- We do not directly collect ad data; third-party ad providers may process browser or device data when an ad is played`
     },
     {
       title: 'How We Use Your Information',
@@ -69,7 +69,7 @@ Platform Operations:
 
 What We Do NOT Do:
 - We do NOT sell your personal information to third parties
-- We do NOT use your information for targeted advertising
+- We do NOT use your account or learning data to target ads
 - We do NOT share your learning data with external services, except for anonymous usage analytics via Google Analytics
 - We do NOT send marketing emails unless you contact us first`
     },
@@ -106,7 +106,7 @@ For Users Under 13:
 Safety Features:
 - No public profiles or social features
 - No chat or messaging between users
-- No advertising or tracking
+- Video ads are only requested after a user activates playback; ad providers may process browser data
 - All learning data is private to the account
 
 For Parents:
@@ -131,10 +131,17 @@ Embedded Educational Content:
 - Vimeo: Embedded videos (governed by Vimeo Terms of Service)
 - Google Drive/Dropbox/OneDrive: Links to supplementary materials
 
+Video Advertising:
+- Google Interactive Media Ads (IMA) SDK is loaded on the Profile page and displays ads when a signed-in user presses Play ad
+- HilltopAds provides the VAST ad tag, which is requested only after the user starts playback
+- These services may receive your IP address, browser/device information, and ad interaction data; their own privacy policies apply
+- We do not intentionally send account identifiers or learning data with ad requests
+
 How Your Data is Shared:
 - Account data stored in Supabase (our backend provider)
 - Contact form data sent to Formspree
 - No learning data shared with YouTube, Vimeo, or file hosts
+- The Google IMA SDK loads on the Profile page; HilltopAds ad requests are sent only after the user starts playback
 - Embedded content loads from their domains (their cookies/policies apply)
 
 Third-Party Privacy Policies:
@@ -195,7 +202,7 @@ Local Storage (browser):
 Cookies:
 - Supabase Auth session cookies (secure, httpOnly, sameSite)
 - Google Analytics cookies for aggregated, anonymous usage tracking
-- No third-party marketing or advertising cookies
+- Google IMA or HilltopAds may use cookies or similar technologies for ad delivery and measurement
 
 How to Manage:
 - Clear cookies anytime through browser settings
@@ -206,7 +213,7 @@ How to Manage:
 
 Analytics & Tracking:
 - We use Google Analytics to understand how users interact with our platform to improve our services
-- We do not use cookies for targeted advertising
+- We do not use account or learning data for targeted advertising
 - Your personal learning data is not shared with Google Analytics`
     },
     {
