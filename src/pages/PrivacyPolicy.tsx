@@ -39,7 +39,7 @@ Information We Do NOT Collect:
 - Payment information (no payments on platform)
 - Precise location data
 - Browsing history beyond the 3 recent topics
-- We do not directly collect ad data; third-party ad providers may process browser or device data when an ad is played`
+- We do not directly collect ad data; third-party ad providers may process browser or device data when you opt in to ads`
     },
     {
       title: 'How We Use Your Information',
@@ -131,10 +131,11 @@ Embedded Educational Content:
 - Vimeo: Embedded videos (governed by Vimeo Terms of Service)
 - Google Drive/Dropbox/OneDrive: Links to supplementary materials
 
-Video Advertising:
+Advertising:
 - The video player displays ads when a signed-in admin user presses Play ad on the Profile page
 - HilltopAds provides the VAST ad tag, which is requested only after the user starts playback
 - HilltopAds and ad creative hosts may receive your IP address, browser/device information, and ad interaction data; their own privacy policies apply
+- Google AdSense loads only if you opt in to ads in your profile settings; Google may process browser/device data for ad delivery and measurement
 - We do not intentionally send account identifiers or learning data with ad requests
 
 How Your Data is Shared:
@@ -142,6 +143,7 @@ How Your Data is Shared:
 - Contact form data sent to Formspree
 - No learning data shared with YouTube, Vimeo, or file hosts
 - HilltopAds ad requests are sent only after the user starts playback
+- Google AdSense is loaded only after you opt in to ads in your profile settings
 - Embedded content loads from their domains (their cookies/policies apply)
 
 Third-Party Privacy Policies:
@@ -202,7 +204,7 @@ Local Storage (browser):
 Cookies:
 - Supabase Auth session cookies (secure, httpOnly, sameSite)
 - Google Analytics cookies for aggregated, anonymous usage tracking
-- HilltopAds or ad creative hosts may use cookies or similar technologies for ad delivery and measurement
+- HilltopAds, Google AdSense, or ad creative hosts may use cookies or similar technologies for ad delivery and measurement
 
 How to Manage:
 - Clear cookies anytime through browser settings

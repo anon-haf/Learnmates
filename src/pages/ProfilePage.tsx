@@ -1362,7 +1362,7 @@ const ProfilePage = () => {
                   </p>
                 </div>
                 <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                  Opt in to a small ad while you study. It helps cover hosting and keeps Learnmates free.
+                  Opt in to ads from our partners, including Google AdSense. Ad partners may process browser or device data to show ads and help cover hosting costs.
                 </p>
               </div>
               <button
