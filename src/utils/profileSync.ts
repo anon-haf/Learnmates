@@ -13,6 +13,7 @@ export type UserProfile = {
   is_private: boolean;
   nibras_disclosure_accepted_at: string | null;
   support_ads_enabled: boolean;
+  prefer_generated_pastpapers?: boolean;
   updates_at: string | null;
 };
 
@@ -132,9 +133,33 @@ export async function fetchAdPreference(userId: string): Promise<boolean> {
   return Boolean(data?.support_ads_enabled);
 }
 
+/**
+ * Lightweight read of the "prefer generated past papers" preference so it does
+ * not depend on the full profile query succeeding.
+ * Returns null if the query fails (e.g. offline or migration not yet applied).
+ */
+export async function fetchPreferGeneratedPastpapers(userId: string): Promise<boolean | null> {
+  const { data, error } = await supabase
+    .from('profiles')
+    .select('prefer_generated_pastpapers')
+    .eq('id', userId)
+    .maybeSingle();
+
+  if (error) {
+    console.error('Failed to fetch past paper preference:', error.message);
+    return null;
+  }
+
+  if (data && typeof data.prefer_generated_pastpapers === 'boolean') {
+    return data.prefer_generated_pastpapers;
+  }
+
+  return null;
+}
+
 export async function updateProfile(
   userId: string,
-  updates: Partial<Pick<UserProfile, 'username' | 'name' | 'study_level' | 'boards' | 'exam_session' | 'avatar_url' | 'is_private' | 'support_ads_enabled' | 'updates_at'>>
+  updates: Partial<Pick<UserProfile, 'username' | 'name' | 'study_level' | 'boards' | 'exam_session' | 'avatar_url' | 'is_private' | 'support_ads_enabled' | 'prefer_generated_pastpapers' | 'updates_at'>>
 ): Promise<{ error: string | null }> {
   const { error } = await supabase
     .from('profiles')

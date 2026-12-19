@@ -56,7 +56,7 @@ const CurriculumPdfViewerPage: React.FC = () => {
   const pageTitle = `${resource.title} | ${topic.subject} Notes | Learnmates`;
   const pageDescription = resource.description
     ? resource.description
-    : `Free ${topic.subject} notes on ${topic.title}${contributor ? ` by ${contributor}` : ''} — part of Learnmates' free ${type?.toUpperCase() === 'IGCSE' ? 'IGCSE' : 'A-Level'} ${board} study resources.`;
+    : `Free ${topic.subject} notes on ${topic.title}${contributor ? ` by ${contributor}` : ''} — part of Learnmates' free ${type?.toUpperCase() === 'IGCSE' ? 'IGCSE' : 'A Level'} ${board} study resources.`;
 
   const canonicalUrl = `https://www.learnmates.org/curriculum/${type}/${board}/${encodeURIComponent(subject || '')}/${title}/${pdfFile}`;
 

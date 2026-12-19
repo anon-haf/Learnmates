@@ -131,7 +131,7 @@ export function getTopicalMathGuidance(question: Question): string | null {
     : context.level.toLowerCase() === 'ial'
       ? 'International A Level'
       : context.level.toLowerCase() === 'a-level'
-        ? 'A-Level'
+        ? 'A Level'
         : context.level;
   const board = context.board.charAt(0).toUpperCase() + context.board.slice(1);
 

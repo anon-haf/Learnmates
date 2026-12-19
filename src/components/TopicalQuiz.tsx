@@ -70,6 +70,41 @@ export interface Question {
   difficulty?: number; // Optional difficulty rating (1 = Easy, 2 = Medium, 3 = Hard)
 }
 
+type SideBlankPageMap = Record<number, { left: boolean; right: boolean }>;
+type SideBlankPagesByUrl = Record<string, SideBlankPageMap>;
+
+const loadSideBlankPagesByUrl = (): SideBlankPagesByUrl => {
+  try {
+    const raw = localStorage.getItem('topical-side-blank-pages-v1');
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return {};
+
+    return Object.fromEntries(
+      Object.entries(parsed).map(([url, pageMap]) => {
+        if (!pageMap || typeof pageMap !== 'object') return [url, {}];
+        const validPages: SideBlankPageMap = {};
+        for (const [pageNumber, sides] of Object.entries(pageMap)) {
+          if (!sides || typeof sides !== 'object') continue;
+          const parsedPageNumber = Number(pageNumber);
+          if (!Number.isInteger(parsedPageNumber) || parsedPageNumber < 1) continue;
+          const value = sides as Record<string, unknown>;
+          if (typeof value.left === 'boolean' || typeof value.right === 'boolean') {
+            validPages[parsedPageNumber] = {
+              left: value.left === true,
+              right: value.right === true,
+            };
+          }
+        }
+        return [url, validPages];
+      })
+    );
+  } catch (error) {
+    console.warn('Failed to load side blank page settings:', error);
+    return {};
+  }
+};
+
 const JumpQuestionTitle: React.FC<{ title: string; isActive?: boolean }> = ({ title, isActive }) => {
   const containerRef = useRef<HTMLSpanElement>(null);
   const measureRef = useRef<HTMLSpanElement>(null);
@@ -251,6 +286,8 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
       return {};
     }
   });
+  const [sideBlankPagesByUrl, setSideBlankPagesByUrl] =
+    useState<SideBlankPagesByUrl>(loadSideBlankPagesByUrl);
   const updateBlankPagesForUrl = useCallback((docUrl: string, delta: number) => {
     if (!docUrl) return;
     setBlankPagesByUrl(prev => {
@@ -266,6 +303,36 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
         localStorage.setItem('topical-blank-pages-v1', JSON.stringify(next));
       } catch {
         // Ignore storage quota errors
+      }
+      return next;
+    });
+  }, []);
+  const updateSideBlankPageForUrl = useCallback((
+    docUrl: string,
+    pageNumber: number,
+    side: 'left' | 'right',
+    enabled: boolean
+  ) => {
+    if (!docUrl) return;
+    setSideBlankPagesByUrl(previous => {
+      const next = { ...previous };
+      const pages = { ...(next[docUrl] ?? {}) };
+      const current = pages[pageNumber] ?? { left: false, right: false };
+      const updated = { ...current, [side]: enabled };
+      if (!updated.left && !updated.right) {
+        delete pages[pageNumber];
+      } else {
+        pages[pageNumber] = updated;
+      }
+      if (Object.keys(pages).length === 0) {
+        delete next[docUrl];
+      } else {
+        next[docUrl] = pages;
+      }
+      try {
+        localStorage.setItem('topical-side-blank-pages-v1', JSON.stringify(next));
+      } catch (error) {
+        console.warn('Failed to save side blank page settings:', error);
       }
       return next;
     });
@@ -637,10 +704,6 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
   }, [currentQuestion, mcqSelections]);
 
   useEffect(() => {
-    setTopicTagsExpanded(false);
-  }, [currentQuestion]);
-
-  useEffect(() => {
     setQuestionJumpInput(String(currentQuestion + 1));
   }, [currentQuestion]);
 
@@ -834,7 +897,7 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
           inputMode="numeric"
           value={questionJumpInput}
           onChange={event => setQuestionJumpInput(event.target.value)}
-          className={`lm-number-input w-12 rounded-md border px-1.5 py-1 text-center text-sm focus:outline-none focus:ring-1 focus:ring-blue-400 ${largeView
+          className={`lm-number-input lm-number-input--plain w-12 rounded-md border px-1.5 py-1 text-center text-sm focus:outline-none focus:ring-1 focus:ring-blue-400 ${largeView
             ? 'border-gray-600 bg-gray-800 text-gray-100 focus:border-blue-400'
             : 'border-gray-300 bg-white text-gray-800 focus:border-blue-400 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100'
             }`}
@@ -2111,6 +2174,7 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
                         key={showMarkScheme && currentQ.markScheme ? currentQ.markScheme : (currentQ.questionContent || 'empty')}
                         mode="inline"
                         surface="light"
+                        pillGroupId="question"
                         pdfUrl={showMarkScheme && currentQ.markScheme ? currentQ.markScheme : (currentQ.questionContent || '')}
                         prependCambridgeChemSectionB={shouldPrependSectionB && !(showMarkScheme && Boolean(currentQ.markScheme))}
                         type={
@@ -2122,6 +2186,23 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
                           blankPagesByUrl[
                             showMarkScheme && currentQ.markScheme ? currentQ.markScheme : (currentQ.questionContent || '')
                           ] ?? 0
+                        }
+                        sideBlankPages={
+                          sideBlankPagesByUrl[
+                            showMarkScheme && currentQ.markScheme
+                              ? currentQ.markScheme
+                              : (currentQ.questionContent || '')
+                          ] ?? {}
+                        }
+                        onSideBlankPageChange={(pageNumber, side, enabled) =>
+                          updateSideBlankPageForUrl(
+                            showMarkScheme && currentQ.markScheme
+                              ? currentQ.markScheme
+                              : (currentQ.questionContent || ''),
+                            pageNumber,
+                            side,
+                            enabled
+                          )
                         }
                         onAddBlankPage={() =>
                           updateBlankPagesForUrl(
@@ -2380,6 +2461,15 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
                   prependCambridgeChemSectionB={shouldPrependSectionB}
                   type={(currentQ.questionContentType || 'pdf') as 'pdf' | 'image'}
                   extraBlankPages={blankPagesByUrl[currentQ.questionContent || ''] ?? 0}
+                  sideBlankPages={sideBlankPagesByUrl[currentQ.questionContent || ''] ?? {}}
+                  onSideBlankPageChange={(pageNumber, side, enabled) =>
+                    updateSideBlankPageForUrl(
+                      currentQ.questionContent || '',
+                      pageNumber,
+                      side,
+                      enabled
+                    )
+                  }
                   onAddBlankPage={() => updateBlankPagesForUrl(currentQ.questionContent || '', 1)}
                   onRemoveLastBlankPage={() => updateBlankPagesForUrl(currentQ.questionContent || '', -1)}
                 />

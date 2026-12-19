@@ -114,9 +114,9 @@ export const curriculumData: Record<string, Curriculum> = {
     }
   },
   'a-level': {
-    title: 'A-Level',
+    title: 'A Level',
     fullName: 'Advanced Level',
-    description: 'Excel in your A-Level studies with advanced content designed for university preparation.',
+    description: 'Excel in your A Level studies with advanced content designed for university preparation.',
     boards: {
       cambridge: {
         topics: [
@@ -377,7 +377,7 @@ export const curriculumData: Record<string, Curriculum> = {
 
           { id: 'chemistry-Unit-3', title: 'Unit 3 Practical Skills in Chemistry I', description: 'Third unit covering practical skills in chemistry.', subject: 'Chemistry', color: 'from-green-600 to-green-500 dark:from-green-700 dark:to-green-800', tags: [{ name: 'U3', color: 'bg-blue-900' }] },
 
-          { id: 'chemistry-T11', title: 'Rates, Equilibria and Further Organic Chemistry', description: 'Advanced kinetics and equilibria topics plus extended organic chemistry concepts for A-level study.', subject: 'Chemistry', group: 'U4' },
+          { id: 'chemistry-T11', title: 'Rates, Equilibria and Further Organic Chemistry', description: 'Advanced kinetics and equilibria topics plus extended organic chemistry concepts for A Level study.', subject: 'Chemistry', group: 'U4' },
           { id: 'chemistry-T12', title: 'Entropy and Energetics', description: 'Thermodynamics topics including enthalpy, entropy and spontaneity of reactions.', subject: 'Chemistry', group: 'U4' },
           { id: 'chemistry-T13', title: 'Chemical Equilibria', description: 'In-depth study of equilibrium constants, Le Chatelier\'s principle and calculations involving equilibria.', subject: 'Chemistry', group: 'U4' },
           { id: 'chemistry-T14', title: 'Acid-base Equilibria', description: 'Acid-base theories, pH calculations, buffers and titration curves for weak/strong acids and bases.', subject: 'Chemistry', group: 'U4' },

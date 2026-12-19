@@ -1,13 +1,26 @@
+export type PdfLassoMode = 'touch' | 'enclose';
+
 export interface PdfDrawingPreferences {
   penColor: string;
   penSize: number;
   eraserSize: number;
   handMode: boolean;
+  lassoMode: PdfLassoMode;
 }
 
 export const PDF_PEN_SIZE_MIN = 1;
 export const PDF_PEN_SIZE_MAX = 20;
 export const PDF_PEN_SIZE_STEP = 1;
+
+/**
+ * Convert the slider value (1–20) to PDF user-space stroke units.
+ * Sizes 1 and 2 map to finer strokes while 3–20 stay 1:1.
+ */
+export function penSizeToStrokeUnits(size: number): number {
+  if (size <= 1) return 0.5;
+  if (size === 2) return 1.25;
+  return size;
+}
 
 const STORAGE_KEY = 'learnmates_pdf_drawing_preferences';
 const DEFAULT_PEN_COLOR = '#000000';
@@ -27,6 +40,7 @@ export function loadPdfDrawingPreferences(): PdfDrawingPreferences {
     penSize: DEFAULT_PEN_SIZE,
     eraserSize: DEFAULT_ERASER_SIZE,
     handMode: getDefaultHandMode(),
+    lassoMode: 'touch',
   };
 
   try {
@@ -58,6 +72,10 @@ export function loadPdfDrawingPreferences(): PdfDrawingPreferences {
         typeof values.handMode === 'boolean'
           ? values.handMode
           : defaults.handMode,
+      lassoMode:
+        values.lassoMode === 'enclose' || values.lassoMode === 'touch'
+          ? values.lassoMode
+          : defaults.lassoMode,
     };
   } catch (error) {
     console.warn('Failed to load PDF drawing preferences', error);

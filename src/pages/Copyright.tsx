@@ -18,8 +18,8 @@ is the intellectual property of Learnmates and is protected by applicable copyri
     {
       title: 'Third-Party Content & Attribution',
       content: `Examination Materials:
-- Cambridge Assessment International Education owns copyright to Cambridge IGCSE and A-Level exam papers, mark schemes, and syllabuses
-- Pearson Edexcel owns copyright to Edexcel IGCSE and A-Level exam papers, mark schemes, and syllabuses
+- Cambridge Assessment International Education owns copyright to Cambridge IGCSE and A Level exam papers, mark schemes, and syllabuses
+- Pearson Edexcel owns copyright to Edexcel IGCSE and A Level exam papers, mark schemes, and syllabuses
 - All official examination materials are used under principles of fair use/fair dealing for educational purposes
 - Learnmates does not claim ownership of any official examination board materials
 - Links to official resources direct users to examination board websites

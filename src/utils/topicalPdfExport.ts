@@ -1,6 +1,26 @@
 // topicalPdfExport.ts - Full version with R2 support
-import { PDFDocument, rgb, StandardFonts, PDFFont, PDFPage, PDFEmbeddedPage } from 'pdf-lib';
-import { Question } from '../components/TopicalQuiz';
+import {
+  PDFDocument,
+  rgb,
+  StandardFonts,
+  PDFFont,
+  PDFPage,
+  PDFEmbeddedPage,
+  LineCapStyle,
+  PDFName,
+  PDFDict,
+  PDFOperator,
+  PDFOperatorNames,
+  pushGraphicsState,
+  popGraphicsState,
+  moveTo,
+  lineTo,
+  closePath,
+  clip,
+  endPath,
+} from 'pdf-lib';
+import type { Question } from '../components/TopicalQuiz';
+import { getSubjectQualificationCode } from '../data/examTimings';
 import { fetchR2AsBlobUrl, resolveFromR2, getAssetAuthHeaders } from '../utils/r2Utils';
 import { commitDownloadAward, logDownload, formatPaperOrTopicalUrl } from './awardDownloadXP';
 import { topicalConfigs } from '../pages/topicalpagesdata';
@@ -203,71 +223,6 @@ const sanitizeForPdf = (text: string): string => {
     .replace(/[^\x00-\x7F\x80-\xFF\u2022]/g, '');
 };
 
-const buildTopicsStructure = (
-  selectedTopics: Set<string>,
-  levelBoardSubject: { level: string; board: string; subject: string }
-) => {
-  interface TopicStructure {
-    [unit: string]: { [mainTopic: string]: string[] };
-  }
-  const topicsStructure: TopicStructure = {};
-  let totalTopicCount = 0;
-
-  const cfg = topicalConfigs.find(
-    c =>
-      c.level.toLowerCase() === levelBoardSubject.level.toLowerCase() &&
-      c.board.toLowerCase() === levelBoardSubject.board.toLowerCase() &&
-      c.subject.toLowerCase() === levelBoardSubject.subject.toLowerCase()
-  );
-
-  Array.from(selectedTopics).forEach(key => {
-    if (!cfg) return;
-    if (typeof key !== 'string') return;
-    const parts = key.split('||');
-    if (parts.length < 5) return;
-
-    const [level, board, subject, unit, ...nameParts] = parts;
-    const name = nameParts.join('||');
-    
-    // Ensure the key belongs to the current subject being exported (case-insensitive)
-    if (
-      level.toLowerCase() !== levelBoardSubject.level.toLowerCase() ||
-      board.toLowerCase() !== levelBoardSubject.board.toLowerCase() ||
-      subject.toLowerCase() !== levelBoardSubject.subject.toLowerCase()
-    ) {
-      return;
-    }
-
-    const unitObj = cfg.units.find(u => u.unit.toLowerCase() === unit.toLowerCase());
-    if (!unitObj) return;
-
-    const mainMatch = unitObj.topics.find(t => t.topic.toLowerCase() === name.toLowerCase());
-    const parentMatch = unitObj.topics.find(t => t.subtopics?.some(st => st.subtopic.toLowerCase() === name.toLowerCase()));
-    const subtopicMatch = parentMatch?.subtopics?.find(st => st.subtopic.toLowerCase() === name.toLowerCase());
-    if (!mainMatch && !subtopicMatch) return;
-
-    const isMainTopic = Boolean(mainMatch);
-    const parentTopic = mainMatch?.topic ?? parentMatch?.topic;
-    if (!parentTopic) return;
-
-    if (!topicsStructure[unitObj.unit]) topicsStructure[unitObj.unit] = {};
-
-    if (!topicsStructure[unitObj.unit][parentTopic]) {
-      topicsStructure[unitObj.unit][parentTopic] = [];
-      totalTopicCount++;
-    }
-
-    if (!isMainTopic && subtopicMatch && parentTopic !== subtopicMatch.subtopic) {
-      if (!topicsStructure[unitObj.unit][parentTopic].includes(subtopicMatch.subtopic)) {
-        topicsStructure[unitObj.unit][parentTopic].push(subtopicMatch.subtopic);
-        totalTopicCount++;
-      }
-    }
-  });
-
-  return { topicsStructure, totalTopicCount };
-};
-
 const extractTopicCode = (topic: string): string => {
   const trimmed = topic.trim();
   if (!trimmed) return '';
@@ -339,6 +294,392 @@ const wrapTextToWidth = (text: string, font: PDFFont, size: number, maxWidth: nu
   return lines.length ? lines : [''];
 };
 
+const LOGO_ICON_PATH =
+  'M402.07 303.72C411.41 303.72 419.828 309.076 425.763 317.653L617.496 486.289L660.95 526.06L713.021 480.889C713.202 480.711 841.833 354.34 893.781 354.339C894.647 354.339 895.488 354.349 896.304 354.368C896.675 354.349 897.048 354.339 897.422 354.339H1060.13C1078.1 354.339 1092.67 376.294 1092.67 403.377V1089.91C1092.67 1116.99 1078.1 1138.95 1060.13 1138.95H897.422C879.45 1138.95 864.881 1116.99 864.881 1089.91V625.392C783.093 693.85 684.571 775.66 684.369 775.828C670.808 787.207 651.466 787.24 637.697 776.997C635.446 775.827 633.243 774.486 631.11 772.977C620.408 765.403 521.122 681.939 434.611 608.934V961.777H578.034C596.672 961.777 611.781 974.998 611.781 991.306V1109.42C611.781 1125.73 596.672 1138.95 578.034 1138.95H240.568C221.931 1138.95 206.822 1125.73 206.822 1109.42V991.306C206.822 988.1 207.408 985.015 208.487 982.125C207.408 977.719 206.822 973.005 206.822 968.105V348.012C206.822 323.55 221.391 303.72 239.363 303.72H402.07ZM993.962 50.6201C1063.85 50.6201 1120.51 107.278 1120.51 177.17C1120.51 247.061 1063.85 303.72 993.962 303.72C924.071 303.72 867.412 247.061 867.412 177.17C867.412 107.279 924.071 50.6202 993.962 50.6201ZM333.372 0C403.263 0.000148439 459.922 56.6584 459.922 126.55C459.922 196.441 403.263 253.099 333.372 253.1C263.481 253.1 206.822 196.441 206.822 126.55C206.822 56.6584 263.481 0 333.372 0Z';
+
+const SUBJECT_ICON_PATHS: Record<string, string[]> = {
+  chemistry: [
+    'M14 2v6a2 2 0 0 0 .245.96l5.51 10.08A2 2 0 0 1 18 22H6a2 2 0 0 1-1.755-2.96l5.51-10.08A2 2 0 0 0 10 8V2',
+    'M6.453 15h11.094',
+    'M8.5 2h7',
+  ],
+  biology: [
+    'm10 16 1.5 1.5',
+    'm14 8-1.5-1.5',
+    'M15 2c-1.798 1.998-2.518 3.995-2.807 5.993',
+    'm16.5 10.5 1 1',
+    'm17 6-2.891-2.891',
+    'M2 15c6.667-6 13.333 0 20-6',
+    'm20 9 .891.891',
+    'M3.109 14.109 4 15',
+    'm6.5 12.5 1 1',
+    'm7 18 2.891 2.891',
+    'M9 22c1.798-1.998 2.518-3.995 2.807-5.993',
+  ],
+  physics: [
+    'M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5',
+    'M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09',
+    'M9 12a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.4 22.4 0 0 1-4 2z',
+    'M9 12H4s.55-3.03 2-4c1.62-1.08 5 .05 5 .05',
+  ],
+  pure_mathematics: [
+    'M6 16c5 0 7-8 12-8a4 4 0 0 1 0 8c-5 0-7-8-12-8a4 4 0 1 0 0 8',
+  ],
+  mathematics: [
+    'M18 7V5a1 1 0 0 0-1-1H6.5a.5.5 0 0 0-.4.8l4.5 6a2 2 0 0 1 0 2.4l-4.5 6a.5.5 0 0 0 .4.8H17a1 1 0 0 0 1-1v-2',
+  ],
+  statistics: [
+    'M21 12c.552 0 1.005-.449.95-.998a10 10 0 0 0-8.953-8.951c-.55-.055-.998.398-.998.95v8a1 1 0 0 0 1 1z',
+    'M21.21 15.89A10 10 0 1 1 8 2.83',
+  ],
+  mechanics: [
+    'm12 14 4-4',
+    'M3.34 19a10 10 0 1 1 17.32 0',
+  ],
+  computer_science: [
+    'M12 20v2',
+    'M12 2v2',
+    'M17 20v2',
+    'M17 2v2',
+    'M2 12h2',
+    'M2 17h2',
+    'M2 7h2',
+    'M20 12h2',
+    'M20 17h2',
+    'M20 7h2',
+    'M7 20v2',
+    'M7 2v2',
+    'M6 4h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2H6a2 2 0 0 1 -2 -2V6a2 2 0 0 1 2 -2z',
+    'M9 8h6a1 1 0 0 1 1 1v6a1 1 0 0 1 -1 1H9a1 1 0 0 1 -1 -1V9a1 1 0 0 1 1 -1z',
+  ],
+  default: [
+    'M12 5v16',
+    'M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0 -1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0 -4-2H4a2 2 0 0 0 -2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z',
+  ],
+};
+
+const getSubjectIconPaths = (subject: string): string[] => {
+  const norm = subject.trim().toLowerCase().replace(/[_-]+/g, ' ');
+  if (norm === 'chemistry') return SUBJECT_ICON_PATHS.chemistry;
+  if (norm === 'biology') return SUBJECT_ICON_PATHS.biology;
+  if (norm === 'physics') return SUBJECT_ICON_PATHS.physics;
+  if (norm === 'pure mathematics' || norm === 'pure math' || norm === 'pure maths') {
+    return SUBJECT_ICON_PATHS.pure_mathematics;
+  }
+  if (norm === 'statistics') return SUBJECT_ICON_PATHS.statistics;
+  if (norm === 'mechanics') return SUBJECT_ICON_PATHS.mechanics;
+  if (norm === 'computer science' || norm === 'cs') return SUBJECT_ICON_PATHS.computer_science;
+  if (
+    norm === 'math' ||
+    norm === 'maths' ||
+    norm === 'mathematics' ||
+    norm === 'additional mathematics' ||
+    norm === 'further mathematics' ||
+    norm === 'further math'
+  ) {
+    return SUBJECT_ICON_PATHS.mathematics;
+  }
+  return SUBJECT_ICON_PATHS.default;
+};
+
+interface SelectedTopicGroup {
+  topic: string;
+  subtopics: string[];
+}
+
+const collectGroupedSelectedTopics = (
+  selectedTopics: Set<string>,
+  levelBoardSubject: { level: string; board: string; subject: string }
+): SelectedTopicGroup[] => {
+  const cfg = topicalConfigs.find(
+    c =>
+      c.level.toLowerCase() === levelBoardSubject.level.toLowerCase() &&
+      c.board.toLowerCase() === levelBoardSubject.board.toLowerCase() &&
+      c.subject.toLowerCase() === levelBoardSubject.subject.toLowerCase()
+  );
+
+  const selectedByUnit = new Map<string, Set<string>>();
+  const fallbackNames: string[] = [];
+
+  Array.from(selectedTopics).forEach(key => {
+    if (typeof key !== 'string') return;
+    const parts = key.split('||');
+    if (parts.length < 5) {
+      const trimmed = key.trim();
+      if (trimmed) fallbackNames.push(trimmed);
+      return;
+    }
+
+    const [level, board, subject, unit, ...nameParts] = parts;
+    const name = nameParts.join('||').trim();
+    if (!name) return;
+    if (
+      level.toLowerCase() !== levelBoardSubject.level.toLowerCase() ||
+      board.toLowerCase() !== levelBoardSubject.board.toLowerCase() ||
+      subject.toLowerCase() !== levelBoardSubject.subject.toLowerCase()
+    ) {
+      return;
+    }
+
+    const unitKey = unit.trim().toLowerCase();
+    if (!selectedByUnit.has(unitKey)) selectedByUnit.set(unitKey, new Set());
+    selectedByUnit.get(unitKey)!.add(name.toLowerCase());
+    if (!cfg) fallbackNames.push(name);
+  });
+
+  if (!cfg) {
+    const unique = Array.from(new Set(fallbackNames));
+    return unique.length ? [{ topic: '', subtopics: unique }] : [];
+  }
+
+  const groups: SelectedTopicGroup[] = [];
+  cfg.units.forEach(unitObj => {
+    const unitSelected = selectedByUnit.get(unitObj.unit.trim().toLowerCase());
+    if (!unitSelected || unitSelected.size === 0) return;
+
+    unitObj.topics.forEach(topicObj => {
+      const topicSelected = unitSelected.has(topicObj.topic.trim().toLowerCase());
+      const subtopics = topicObj.subtopics ?? [];
+
+      if (subtopics.length > 0) {
+        const selectedSubs = subtopics
+          .filter(st => unitSelected.has(st.subtopic.trim().toLowerCase()))
+          .map(st => st.subtopic);
+        if (selectedSubs.length > 0) {
+          groups.push({ topic: topicObj.topic, subtopics: selectedSubs });
+        } else if (topicSelected) {
+          groups.push({ topic: topicObj.topic, subtopics: subtopics.map(st => st.subtopic) });
+        }
+      } else if (topicSelected) {
+        groups.push({ topic: topicObj.topic, subtopics: [] });
+      }
+    });
+  });
+
+  return groups;
+};
+
+const toTitleCase = (value: string): string =>
+  value
+    .trim()
+    .replace(/[_-]+/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean)
+    .map(word => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(' ');
+
+const formatCoverLevel = (level: string): string => {
+  const norm = level.trim().toLowerCase();
+  if (norm === 'igcse') return 'IGCSE';
+  if (norm === 'ial') return 'IAL';
+  if (norm === 'a-level' || norm === 'alevel' || norm === 'a level') return 'A Level';
+  if (norm === 'o-level' || norm === 'olevel' || norm === 'o level') return 'O-Level';
+  if (norm === 'as-level' || norm === 'as') return 'AS-Level';
+  if (norm === 'a2-level' || norm === 'a2') return 'A2-Level';
+  return toTitleCase(level);
+};
+
+const formatCoverBoard = (board: string, long = false): string => {
+  const norm = board.trim().toLowerCase();
+  if (norm === 'cambridge' || norm === 'cie') {
+    return long ? 'Cambridge International' : 'Cambridge';
+  }
+  if (norm === 'edexcel' || norm === 'pearson') {
+    return long ? 'Pearson Edexcel' : 'Edexcel';
+  }
+  if (norm === 'aqa' || norm === 'ocr') return norm.toUpperCase();
+  return toTitleCase(board);
+};
+
+const formatCoverSubject = (subject: string): string => toTitleCase(subject);
+
+interface CoverPalette {
+  bar: ReturnType<typeof rgb>;
+  mark: ReturnType<typeof rgb>;
+  field: ReturnType<typeof rgb>;
+  fieldEnd: ReturnType<typeof rgb>;
+  accent: ReturnType<typeof rgb>;
+  cardBorder: ReturnType<typeof rgb>;
+}
+
+const getSubjectCoverPalette = (subject: string): CoverPalette => {
+  const norm = subject.trim().toLowerCase().replace(/[_-]+/g, ' ');
+
+  // Mathematics group (Math, Pure Math, Further Math, Additional Math, Statistics, Mechanics, Decision)
+  if (
+    norm === 'math' ||
+    norm === 'maths' ||
+    norm === 'mathematics' ||
+    norm === 'additional mathematics' ||
+    norm === 'further mathematics' ||
+    norm === 'further math' ||
+    norm === 'pure mathematics' ||
+    norm === 'pure math' ||
+    norm === 'pure maths' ||
+    norm === 'statistics' ||
+    norm === 'mechanics' ||
+    norm === 'decision'
+  ) {
+    return {
+      bar: rgb(0.78, 0.31, 0.36),
+      mark: rgb(0.82, 0.42, 0.48),
+      field: rgb(0.70, 0.24, 0.34),
+      fieldEnd: rgb(0.90, 0.44, 0.38),
+      accent: rgb(0.94, 0.58, 0.42),
+      cardBorder: rgb(0.64, 0.29, 0.34),
+    };
+  }
+
+  // Physics
+  if (norm === 'physics') {
+    return {
+      bar: rgb(0.22, 0.38, 0.76),
+      mark: rgb(0.38, 0.54, 0.88),
+      field: rgb(0.18, 0.32, 0.68),
+      fieldEnd: rgb(0.34, 0.55, 0.86),
+      accent: rgb(0.46, 0.72, 0.94),
+      cardBorder: rgb(0.20, 0.38, 0.68),
+    };
+  }
+
+  // Chemistry
+  if (norm === 'chemistry') {
+    return {
+      bar: rgb(0.46, 0.33, 0.76),
+      mark: rgb(0.58, 0.44, 0.82),
+      field: rgb(0.34, 0.22, 0.68),
+      fieldEnd: rgb(0.62, 0.42, 0.84),
+      accent: rgb(0.72, 0.56, 0.90),
+      cardBorder: rgb(0.38, 0.28, 0.62),
+    };
+  }
+
+  // Biology
+  if (norm === 'biology') {
+    return {
+      bar: rgb(0.12, 0.52, 0.38),
+      mark: rgb(0.25, 0.62, 0.48),
+      field: rgb(0.10, 0.42, 0.34),
+      fieldEnd: rgb(0.28, 0.64, 0.42),
+      accent: rgb(0.42, 0.76, 0.58),
+      cardBorder: rgb(0.14, 0.42, 0.34),
+    };
+  }
+
+  // Computer Science
+  if (norm === 'computer science' || norm === 'cs') {
+    return {
+      bar: rgb(0.12, 0.48, 0.58),
+      mark: rgb(0.24, 0.58, 0.68),
+      field: rgb(0.08, 0.36, 0.52),
+      fieldEnd: rgb(0.24, 0.60, 0.66),
+      accent: rgb(0.42, 0.74, 0.78),
+      cardBorder: rgb(0.12, 0.38, 0.48),
+    };
+  }
+
+  // Default (LearnMates warm orange)
+  return {
+    bar: rgb(0.82, 0.42, 0.08),
+    mark: rgb(0.90, 0.48, 0.28),
+    field: rgb(0.76, 0.32, 0.20),
+    fieldEnd: rgb(0.94, 0.54, 0.24),
+    accent: rgb(0.88, 0.45, 0.01),
+    cardBorder: rgb(0.68, 0.34, 0.24),
+  };
+};
+
+const drawCoverLogo = (page: PDFPage, x: number, y: number, size: number) => {
+  const navy = rgb(0.051, 0.098, 0.133);
+  const mark = rgb(0.992, 0.663, 0.055);
+  drawRoundedRect(page, x, y, size, size, size * 0.2, { fill: navy });
+  const pad = size * 0.17;
+  const iconMinX = 206.822;
+  const iconMinY = 0;
+  const iconW = 1120.51 - iconMinX;
+  const iconH = 1138.95 - iconMinY;
+  const scale = (size - pad * 2) / iconH;
+  const drawnW = iconW * scale;
+  const drawnH = iconH * scale;
+  const iconX = x + (size - drawnW) / 2 - iconMinX * scale;
+  const iconTop = y + size - (size - drawnH) / 2;
+  page.drawSvgPath(LOGO_ICON_PATH, {
+    x: iconX,
+    y: iconTop + iconMinY * scale,
+    scale,
+    color: mark,
+  });
+};
+
+const drawTrackedText = (
+  page: PDFPage,
+  text: string,
+  x: number,
+  y: number,
+  size: number,
+  font: PDFFont,
+  color: ReturnType<typeof rgb>,
+  tracking: number,
+) => {
+  let cursor = x;
+  for (const ch of text) {
+    page.drawText(ch, { x: cursor, y, size, font, color });
+    cursor += font.widthOfTextAtSize(ch, size) + tracking;
+  }
+  return cursor;
+};
+
+const trackedWidth = (text: string, font: PDFFont, size: number, tracking: number) => {
+  if (!text) return 0;
+  return font.widthOfTextAtSize(text, size) + tracking * Math.max(0, text.length - 1);
+};
+
+const drawLinearGradientPolygon = (
+  pdf: PDFDocument,
+  page: PDFPage,
+  points: { x: number; y: number }[],
+  coords: [number, number, number, number],
+  startColor: ReturnType<typeof rgb>,
+  endColor: ReturnType<typeof rgb>,
+  shadingKey: string,
+) => {
+  if (points.length < 3) return;
+  const shadingFn = pdf.context.obj({
+    FunctionType: 2,
+    Domain: [0, 1],
+    C0: [startColor.red, startColor.green, startColor.blue],
+    C1: [endColor.red, endColor.green, endColor.blue],
+    N: 1,
+  });
+  const shading = pdf.context.obj({
+    ShadingType: 2,
+    ColorSpace: PDFName.of('DeviceRGB'),
+    Coords: coords,
+    Function: shadingFn,
+    Extend: [true, true],
+  });
+  const shadingRef = pdf.context.register(shading);
+  const shadingName = PDFName.of(shadingKey);
+  const resources = page.node.normalizedEntries().Resources;
+  const existingShading = resources.lookupMaybe(PDFName.of('Shading'), PDFDict);
+  if (existingShading) {
+    existingShading.set(shadingName, shadingRef);
+  } else {
+    resources.set(PDFName.of('Shading'), pdf.context.obj({ [shadingKey]: shadingRef }));
+  }
+
+  page.pushOperators(
+    pushGraphicsState(),
+    moveTo(points[0].x, points[0].y),
+    ...points.slice(1).map(pt => lineTo(pt.x, pt.y)),
+    closePath(),
+    clip(),
+    endPath(),
+    PDFOperator.of(PDFOperatorNames.ShadingFill, [shadingName]),
+    popGraphicsState(),
+  );
+};
+
 export const createCoverPage = async (
   pdf: PDFDocument,
   type: ExportType,
@@ -347,139 +688,269 @@ export const createCoverPage = async (
   boldFont: PDFFont,
   regularFont: PDFFont,
   filters?: ExportFilters,
-  questionCount = 0
+  questionCount = 0,
+  titleFontOverride?: PDFFont,
+  unitFontOverride?: PDFFont,
+  subtitleFontOverride?: PDFFont,
 ) => {
-  const width = 595.28; // A4 — matches the worksheet + paper page size
+  const width = 595.28;
   const height = 841.89;
-  const MARGIN = 46;
-  const CONTENT_WIDTH = width - MARGIN * 2;
-  const CONTENT_BOTTOM = 62;
+  const margin = 36;
+  const footerTop = 84;
 
-  // Brand palette — flat solids, no gradients.
-  const INK = rgb(0.09, 0.11, 0.15);
-  const MUTED = rgb(0.42, 0.46, 0.52);
-  const FAINT = rgb(0.6, 0.64, 0.7);
-  const NAVY = rgb(0.055, 0.094, 0.141);
-  const NAVY_SOFT = rgb(0.72, 0.76, 0.83);
-  const ACCENT = rgb(0.145, 0.388, 0.921);
-  const ACCENT_SOFT = rgb(0.945, 0.965, 0.995);
-  const BORDER = rgb(0.855, 0.885, 0.92);
+  const palette = getSubjectCoverPalette(levelBoardSubject.subject);
   const WHITE = rgb(1, 1, 1);
+  const INK = rgb(0.08, 0.1, 0.13);
+  const MUTED = rgb(0.45, 0.46, 0.48);
+  const RULE = rgb(0.74, 0.74, 0.74);
+  const BAR = rgb(1, 0.643, 0.149);
+  const MARK = palette.mark;
+  const ORANGE = palette.field;
+  const ORANGE_END = palette.fieldEnd;
+  const CARD_BORDER = palette.cardBorder;
+
+  const titleFont = titleFontOverride ?? boldFont;
+  const unitFont = unitFontOverride ?? boldFont;
+  const subtitleFont = subtitleFontOverride ?? regularFont;
+
+  const topicGroups = collectGroupedSelectedTopics(selectedTopics, levelBoardSubject);
+  const totalTopicCount = topicGroups.reduce(
+    (sum, group) => sum + (group.subtopics.length > 0 ? group.subtopics.length : 1),
+    0
+  );
+  const levelLabel = formatCoverLevel(levelBoardSubject.level);
+  const boardLabel = formatCoverBoard(levelBoardSubject.board);
+  const boardLong = formatCoverBoard(levelBoardSubject.board, true);
+  const subjectLabel = formatCoverSubject(levelBoardSubject.subject);
+  const qualificationCode = getSubjectQualificationCode(
+    levelBoardSubject.level,
+    levelBoardSubject.board,
+    levelBoardSubject.subject,
+  );
+  const titleText = sanitizeForPdf(subjectLabel);
+  const unitCodeText = sanitizeForPdf(qualificationCode || '');
+  const subtitleText = sanitizeForPdf(
+    `${boardLong} Topical ${type === 'markschemes' ? 'Mark Schemes' : 'Past Papers'}`,
+  );
+  const countLabel = type === 'markschemes' ? 'Mark Schemes Included' : 'Questions Included';
 
   const coverPages: PDFPage[] = [];
 
-  const addPage = (): PDFPage => {
-    const p = pdf.addPage([width, height]);
-    p.drawRectangle({ x: 0, y: 0, width, height, color: WHITE });
-    coverPages.push(p);
-    return p;
+  const drawWordmark = (page: PDFPage, x: number, y: number, size: number) => {
+    const tracking = size * 0.04;
+    const learnW = trackedWidth('LEARN', boldFont, size, tracking);
+    drawTrackedText(page, 'LEARN', x, y, size, boldFont, INK, tracking);
+    drawTrackedText(page, 'MATES', x + learnW + tracking, y, size, boldFont, BAR, tracking);
   };
 
-  // Continuation pages repeat a slim navy header so multi-page covers stay coherent.
+  const leftCutRatio = 0.520;
+  const rightCutRatio = 0.439;
+
+  const drawSubjectIcon = (page: PDFPage, centerX: number, bottomY: number) => {
+    const iconSize = 252;
+    const scale = iconSize / 24;
+    const x = centerX - iconSize / 2;
+    const y = bottomY + iconSize;
+    const paths = getSubjectIconPaths(levelBoardSubject.subject);
+    paths.forEach(pathData => {
+      page.drawSvgPath(pathData, {
+        x,
+        y,
+        scale,
+        borderColor: MARK,
+        borderWidth: 1.6,
+        borderLineCap: LineCapStyle.Round,
+      });
+    });
+  };
+
+  const drawFooter = (page: PDFPage) => {
+    const lineY = 44;
+    const lineInset = 34;
+    const totalText = `Total Topics Selected: ${totalTopicCount}`;
+    const totalSize = 11;
+    const totalW = regularFont.widthOfTextAtSize(totalText, totalSize);
+    const totalX = (width - totalW) / 2;
+    const textGap = 12;
+    page.drawLine({
+      start: { x: lineInset, y: lineY },
+      end: { x: Math.max(lineInset, totalX - textGap), y: lineY },
+      thickness: 1,
+      color: WHITE,
+      opacity: 0.9,
+    });
+    page.drawLine({
+      start: { x: Math.min(width - lineInset, totalX + totalW + textGap), y: lineY },
+      end: { x: width - lineInset, y: lineY },
+      thickness: 1,
+      color: WHITE,
+      opacity: 0.9,
+    });
+    page.drawText(totalText, {
+      x: totalX,
+      y: 40,
+      size: totalSize,
+      font: regularFont,
+      color: WHITE,
+    });
+    const creditText = 'Created using learnmates.org';
+    const creditSize = 9;
+    const creditW = regularFont.widthOfTextAtSize(creditText, creditSize);
+    page.drawText(creditText, {
+      x: (width - creditW) / 2,
+      y: 18,
+      size: creditSize,
+      font: regularFont,
+      color: WHITE,
+      opacity: 0.85,
+    });
+  };
+
+  const addHeroPage = (): PDFPage => {
+    const page = pdf.addPage([width, height]);
+    coverPages.push(page);
+    page.drawRectangle({ x: 0, y: 0, width, height, color: WHITE });
+    page.drawRectangle({ x: 0, y: height - 7, width, height: 7, color: BAR });
+
+    const logoSize = 48;
+    const logoX = margin;
+    const logoY = height - 18 - logoSize;
+    drawCoverLogo(page, logoX, logoY, logoSize);
+
+    const wordX = logoX + logoSize + 12;
+    const wordSize = 19;
+    drawWordmark(page, wordX, logoY + logoSize - 19, wordSize);
+
+    const subHeaderSize = 9.5;
+    const subHeaderY = logoY + 11;
+    const leftBoardText = 'Cambridge IGCSE/A Levels';
+    const rightBoardText = 'Pearson Edexcel';
+    const leftBoardW = regularFont.widthOfTextAtSize(leftBoardText, subHeaderSize);
+    const subDotGap = 7;
+    const subDotRadius = 1.4;
+
+    page.drawText(leftBoardText, {
+      x: wordX,
+      y: subHeaderY,
+      size: subHeaderSize,
+      font: regularFont,
+      color: MUTED,
+    });
+    page.drawCircle({
+      x: wordX + leftBoardW + subDotGap + subDotRadius,
+      y: subHeaderY + 3.2,
+      size: subDotRadius,
+      color: MUTED,
+    });
+    page.drawText(rightBoardText, {
+      x: wordX + leftBoardW + subDotGap * 2 + subDotRadius * 2,
+      y: subHeaderY,
+      size: subHeaderSize,
+      font: regularFont,
+      color: MUTED,
+    });
+
+    page.drawLine({
+      start: { x: wordX, y: logoY + 1 },
+      end: { x: width - margin, y: logoY + 1 },
+      thickness: 0.8,
+      color: RULE,
+    });
+
+    drawSubjectIcon(page, width / 2, 480);
+
+    const levelText = sanitizeForPdf(levelLabel);
+    const boardText = sanitizeForPdf(boardLabel);
+    const sepGap = 8;
+    const dotRadius = 2.2;
+    const dotW = dotRadius * 2;
+    const levelSize = 12;
+    const levelPartW = regularFont.widthOfTextAtSize(levelText, levelSize);
+    const boardPartW = regularFont.widthOfTextAtSize(boardText, levelSize);
+    const totalLevelW = levelPartW + sepGap + dotW + sepGap + boardPartW;
+    const levelStartX = (width - totalLevelW) / 2;
+    const levelY = 460;
+    page.drawText(levelText, {
+      x: levelStartX,
+      y: levelY,
+      size: levelSize,
+      font: regularFont,
+      color: MUTED,
+    });
+    page.drawCircle({
+      x: levelStartX + levelPartW + sepGap + dotRadius,
+      y: levelY + 4.2,
+      size: dotRadius,
+      color: MUTED,
+    });
+    page.drawText(boardText, {
+      x: levelStartX + levelPartW + sepGap + dotW + sepGap,
+      y: levelY,
+      size: levelSize,
+      font: regularFont,
+      color: MUTED,
+    });
+
+    const leftCut = leftCutRatio * height;
+    const rightCut = rightCutRatio * height;
+    drawLinearGradientPolygon(
+      pdf,
+      page,
+      [
+        { x: 0, y: 0 },
+        { x: width, y: 0 },
+        { x: width, y: height - rightCut },
+        { x: 0, y: height - leftCut },
+      ],
+      [0, 0, width, height - rightCut],
+      ORANGE,
+      ORANGE_END,
+      'CoverHeroGrad',
+    );
+    return page;
+  };
+
   const addContinuationPage = (): PDFPage => {
-    const p = addPage();
-    const band = 54;
-    p.drawRectangle({ x: 0, y: height - band, width, height: band, color: NAVY });
-    p.drawRectangle({ x: 0, y: height - band, width, height: 3, color: ACCENT });
-    p.drawText('Learnmates', { x: MARGIN, y: height - band / 2 - 5, size: 13, font: boldFont, color: WHITE });
-    const label = 'Content Covered (continued)';
-    const labelW = regularFont.widthOfTextAtSize(label, 9);
-    p.drawText(label, { x: width - MARGIN - labelW, y: height - band / 2 - 4, size: 9, font: regularFont, color: NAVY_SOFT });
-    return p;
+    const page = pdf.addPage([width, height]);
+    coverPages.push(page);
+    drawLinearGradientPolygon(
+      pdf,
+      page,
+      [
+        { x: 0, y: 0 },
+        { x: width, y: 0 },
+        { x: width, y: height },
+        { x: 0, y: height },
+      ],
+      [0, 0, width, height - 78],
+      ORANGE,
+      ORANGE_END,
+      'CoverContGrad',
+    );
+    page.drawRectangle({ x: 0, y: height - 78, width, height: 78, color: WHITE });
+    page.drawRectangle({ x: 0, y: height - 7, width, height: 7, color: BAR });
+    drawCoverLogo(page, margin, height - 64, 36);
+    drawWordmark(page, margin + 46, height - 48, 13);
+    const continued = 'Topics Selected';
+    const continuedW = boldFont.widthOfTextAtSize(continued, 11);
+    page.drawText(continued, {
+      x: width - margin - continuedW,
+      y: height - 46,
+      size: 13,
+      font: boldFont,
+      color: INK,
+    });
+    return page;
   };
 
-  const drawSectionTitle = (p: PDFPage, text: string, yy: number) => {
-    drawRoundedRect(p, MARGIN, yy - 1.5, 3.5, 14, 1.75, { fill: ACCENT });
-    p.drawText(text, { x: MARGIN + 13, y: yy, size: 12.5, font: boldFont, color: INK });
-  };
+  const page = addHeroPage();
 
-  let page = addPage();
-
-  // ── Header band ──────────────────────────────────────────────
-  const bandH = 96;
-  page.drawRectangle({ x: 0, y: height - bandH, width, height: bandH, color: NAVY });
-  page.drawRectangle({ x: 0, y: height - bandH, width, height: 3, color: ACCENT });
-
-  const boxSize = 46;
-  const boxX = MARGIN;
-  const boxY = height - bandH / 2 - boxSize / 2;
-  try {
-    const logoUrl = '/logos/logo1.png';
-    const logoAbsoluteUrl = new URL(logoUrl, window.location.origin).href;
-    const logoResponse = await fetch(logoAbsoluteUrl);
-
-    if (logoResponse.ok) {
-      const logoArrayBuffer = await logoResponse.arrayBuffer();
-      const contentType = logoResponse.headers.get('content-type') || '';
-
-      let logoImage;
-      if (contentType.includes('png')) {
-        logoImage = await pdf.embedPng(logoArrayBuffer);
-      } else if (contentType.includes('jpeg') || contentType.includes('jpg')) {
-        logoImage = await pdf.embedJpg(logoArrayBuffer);
-      }
-
-      if (logoImage) {
-        drawRoundedRect(page, boxX, boxY, boxSize, boxSize, 12, { fill: WHITE });
-        const pad = 8;
-        page.drawImage(logoImage, { x: boxX + pad, y: boxY + pad, width: boxSize - pad * 2, height: boxSize - pad * 2 });
-      }
-    }
-  } catch (error) {
-    console.warn('Failed to load logo:', error);
-  }
-
-  page.drawText('Learnmates', { x: boxX + boxSize + 14, y: height - bandH / 2 - 6, size: 19, font: boldFont, color: WHITE });
-
-  const headerTag = 'TOPICAL EXPORT';
-  const headerTagW = boldFont.widthOfTextAtSize(headerTag, 9);
-  page.drawText(headerTag, { x: width - MARGIN - headerTagW, y: height - bandH / 2 - 3, size: 9, font: boldFont, color: NAVY_SOFT });
-
-  // ── Title ────────────────────────────────────────────────────
-  let y = height - bandH - 46;
-  page.drawText('Content Covered', { x: MARGIN, y, size: 26, font: boldFont, color: INK });
-  drawRoundedRect(page, MARGIN, y - 16, 46, 3.5, 1.75, { fill: ACCENT });
-  y -= 34;
-  page.drawText(
-    sanitizeForPdf(`${levelBoardSubject.level} \u00B7 ${levelBoardSubject.board} \u00B7 ${levelBoardSubject.subject}`),
-    { x: MARGIN, y, size: 12, font: regularFont, color: MUTED }
-  );
-  y -= 30;
-
-  // ── Resolve topics ───────────────────────────────────────────
-  const { topicsStructure, totalTopicCount } = buildTopicsStructure(selectedTopics, levelBoardSubject);
-  const sortedUnits = Object.keys(topicsStructure).sort();
-
-  // ── Summary cards ────────────────────────────────────────────
-  const cardGap = 12;
-  const cardW = (CONTENT_WIDTH - cardGap * 2) / 3;
-  const cardH = 56;
-  const cardY = y - cardH;
-  const stats = [
-    { label: 'CONTENT', value: type === 'questions' ? 'Question Papers' : 'Mark Schemes' },
-    { label: 'QUESTIONS', value: String(questionCount) },
-    { label: 'TOPICS', value: String(totalTopicCount) },
-  ];
-  stats.forEach((s, i) => {
-    const cx = MARGIN + i * (cardW + cardGap);
-    drawRoundedRect(page, cx, cardY, cardW, cardH, 10, { fill: ACCENT_SOFT, border: BORDER, borderWidth: 0.8 });
-    page.drawText(s.label, { x: cx + 13, y: cardY + cardH - 20, size: 8, font: boldFont, color: ACCENT });
-    page.drawText(sanitizeForPdf(s.value), { x: cx + 13, y: cardY + 15, size: 15, font: boldFont, color: INK });
-  });
-
-  y = cardY - 32;
-
-  const ensureSpace = (needed: number) => {
-    if (y - needed < CONTENT_BOTTOM) {
-      page = addContinuationPage();
-      y = height - 92;
-    }
-  };
-
-  // ── Applied filters ──────────────────────────────────────────
+  const filterRows: { label: string; value: string }[] = [];
   if (filters) {
-    const rows: { label: string; value: string }[] = [];
-    rows.push({ label: 'Papers', value: filters.papers?.length ? filters.papers.map(p => `P${p}`).join(', ') : 'All' });
+    filterRows.push({
+      label: 'Papers',
+      value: filters.papers?.length ? filters.papers.map(p => `P${p}`).join(', ') : 'All',
+    });
     if (filters.years?.length) {
       const sortedYears = [...filters.years].sort((a, b) => a - b);
       const yearRanges: string[] = [];
@@ -495,113 +966,316 @@ export const createCoverPage = async (
         }
       }
       yearRanges.push(start === end ? `${start}` : `${start}-${end}`);
-      rows.push({ label: 'Years', value: yearRanges.join(', ') });
+      filterRows.push({ label: 'Years', value: yearRanges.join(', ') });
     } else {
-      rows.push({ label: 'Years', value: 'All' });
+      filterRows.push({ label: 'Years', value: 'All' });
     }
-    rows.push({ label: 'Question type', value: filters.questionType === 'mcq' ? 'MCQ' : filters.questionType === 'theory' ? 'Theory' : 'All' });
-    rows.push({ label: 'Order', value: filters.order === 'oldest' ? 'Old -> New' : filters.order === 'random' ? 'Random' : 'New -> Old' });
-    rows.push({ label: 'Max questions', value: filters.limit || 'All' });
-    rows.push({ label: 'Strict match', value: filters.strict ? 'On' : 'Off' });
-    if (filters.months) rows.push({ label: 'Months', value: filters.months.length ? filters.months.join(', ') : 'All' });
-    if (filters.variants) rows.push({ label: 'Variants', value: filters.variants.length ? filters.variants.join(', ') : 'All' });
-    if (filters.difficulties) {
-      rows.push({
-        label: 'Difficulty',
-        value: filters.difficulties.length
-          ? filters.difficulties.map(d => formatDifficultyLabel(d)).join(', ')
-          : 'All',
-      });
-    }
-
-    const panelPadX = 16;
-    const panelPadY = 14;
-    const labelW = 96;
-    const colGap = 24;
-    const colW = (CONTENT_WIDTH - panelPadX * 2 - colGap) / 2;
-    const lineH = 12;
-    const rowGap = 7;
-    const perCol = Math.ceil(rows.length / 2);
-
-    const rowLineGroups = rows.map(r => wrapTextToWidth(sanitizeForPdf(r.value), regularFont, 9, colW - labelW));
-    const rowHeights = rowLineGroups.map(lines => lines.length * lineH + rowGap);
-    const colHeights = [0, 0];
-    rows.forEach((_, i) => { colHeights[i < perCol ? 0 : 1] += rowHeights[i]; });
-    const panelH = Math.max(colHeights[0], colHeights[1]) - rowGap + panelPadY * 2;
-
-    ensureSpace(24 + panelH + 30);
-    drawSectionTitle(page, 'Filters Applied', y);
-    y -= 22;
-
-    drawRoundedRect(page, MARGIN, y - panelH, CONTENT_WIDTH, panelH, 10, {
-      fill: rgb(0.985, 0.99, 0.995),
-      border: BORDER,
-      borderWidth: 0.8,
+    filterRows.push({ label: 'Session', value: filters.months?.length ? filters.months.join(', ') : 'All' });
+    filterRows.push({ label: 'Variants', value: filters.variants?.length ? filters.variants.join(', ') : 'All' });
+    filterRows.push({
+      label: 'Question type',
+      value: filters.questionType === 'mcq' ? 'MCQ' : filters.questionType === 'theory' ? 'Theory' : 'All',
     });
-
-    const colCursor = [y - panelPadY, y - panelPadY];
-    rows.forEach((r, i) => {
-      const col = i < perCol ? 0 : 1;
-      const rx = MARGIN + panelPadX + col * (colW + colGap);
-      const ry = colCursor[col];
-      page.drawText(sanitizeForPdf(r.label), { x: rx, y: ry - 1, size: 8.5, font: regularFont, color: FAINT });
-      rowLineGroups[i].forEach((ln, li) => {
-        page.drawText(ln, { x: rx + labelW, y: ry - 1 - li * lineH, size: 9, font: boldFont, color: INK });
-      });
-      colCursor[col] -= rowHeights[i];
+    filterRows.push({
+      label: 'Difficulty',
+      value: filters.difficulties?.length
+        ? filters.difficulties.map(d => formatDifficultyLabel(d)).join(', ')
+        : 'All',
     });
-
-    y = y - panelH - 30;
+    filterRows.push({
+      label: 'Order',
+      value: filters.order === 'oldest' ? 'Old to New' : filters.order === 'random' ? 'Random' : 'New to Old',
+    });
+    filterRows.push({ label: 'Max questions', value: filters.limit || 'All' });
+    filterRows.push({ label: 'Strict', value: filters.strict ? 'On' : 'Off' });
   }
 
-  // ── Topics selected ──────────────────────────────────────────
-  ensureSpace(34);
-  drawSectionTitle(page, 'Topics Selected', y);
-  y -= 24;
+  const contentWidth = width - margin * 2;
+  const cardW = 168;
+  const cardGap = 18;
+  const hasFilters = filterRows.length > 0;
+  const leftColumnWidth = hasFilters ? contentWidth - cardW - cardGap : contentWidth;
 
-  if (sortedUnits.length === 0) {
-    page.drawText('No topics selected.', { x: MARGIN, y, size: 9, font: regularFont, color: FAINT });
-    y -= 14;
+  // Title block sits in the orange field, below the diagonal on the left.
+  let titleSize = 52;
+  while (titleSize > 18 && titleFont.widthOfTextAtSize(titleText, titleSize) > contentWidth) {
+    titleSize -= 0.5;
   }
-
-  sortedUnits.forEach(unit => {
-    ensureSpace(38);
-    drawRoundedRect(page, MARGIN, y - 4, CONTENT_WIDTH, 19, 5, { fill: ACCENT_SOFT });
-    page.drawText(sanitizeForPdf(unit), { x: MARGIN + 10, y: y + 1, size: 10.5, font: boldFont, color: ACCENT });
-    y -= 25;
-
-    Object.keys(topicsStructure[unit]).sort().forEach(mainTopic => {
-      ensureSpace(20);
-      page.drawText(sanitizeForPdf(mainTopic), { x: MARGIN + 10, y, size: 9.5, font: boldFont, color: INK });
-      y -= 14;
-
-      topicsStructure[unit][mainTopic].sort().forEach(subtopic => {
-        const lines = wrapTextToWidth(sanitizeForPdf(`\u2022 ${subtopic}`), regularFont, 8.5, CONTENT_WIDTH - 34);
-        ensureSpace(lines.length * 12 + 2);
-        lines.forEach((ln, li) => {
-          page.drawText(ln, { x: MARGIN + 22 + (li > 0 ? 9 : 0), y, size: 8.5, font: regularFont, color: MUTED });
-          y -= 12;
-        });
-      });
-      y -= 4;
-    });
-    y -= 6;
+  const titleLines = wrapTextToWidth(titleText, titleFont, titleSize, contentWidth).slice(0, 3);
+  let y = height * (1 - leftCutRatio) - 58;
+  let lastTitleY = y;
+  titleLines.forEach((line, index) => {
+    page.drawText(line, { x: margin, y, size: titleSize, font: titleFont, color: WHITE });
+    lastTitleY = y;
+    if (index < titleLines.length - 1) {
+      y -= titleSize + 4;
+    }
   });
 
-  coverPages.forEach((p, index) => {
-    const isLastPage = index === coverPages.length - 1;
-    p.drawLine({ start: { x: MARGIN, y: 52 }, end: { x: width - MARGIN, y: 52 }, thickness: 0.75, color: BORDER });
-    p.drawText('Created using Learnmates.org', { x: MARGIN, y: 38, size: 8.5, font: regularFont, color: FAINT });
-    if (isLastPage) {
-      const topicCountText = `Total Topics: ${totalTopicCount}`;
-      const topicCountWidth = regularFont.widthOfTextAtSize(topicCountText, 8.5);
-      p.drawText(topicCountText, { x: width - MARGIN - topicCountWidth, y: 38, size: 8.5, font: regularFont, color: FAINT });
+  const filtersTop = lastTitleY - 12;
+
+  if (unitCodeText) {
+    let unitSize = 24;
+    while (unitSize > 12 && unitFont.widthOfTextAtSize(unitCodeText, unitSize) > leftColumnWidth) {
+      unitSize -= 0.5;
     }
-    if (coverPages.length > 1) {
-      const pageText = `Page ${index + 1} of ${coverPages.length}`;
-      const pageTextW = regularFont.widthOfTextAtSize(pageText, 8.5);
-      p.drawText(pageText, { x: (width - pageTextW) / 2, y: 38, size: 8.5, font: regularFont, color: FAINT });
+    y = lastTitleY - (unitSize + 8);
+    page.drawText(unitCodeText, { x: margin, y, size: unitSize, font: unitFont, color: WHITE });
+    y -= 21;
+  } else {
+    y = lastTitleY - 26;
+  }
+
+  let subtitleSize = 11;
+  const subtitleLines = wrapTextToWidth(subtitleText, subtitleFont, subtitleSize, leftColumnWidth).slice(0, 2);
+  subtitleLines.forEach(line => {
+    page.drawText(line, { x: margin, y, size: subtitleSize, font: subtitleFont, color: WHITE });
+    y -= 12;
+  });
+  const accentBarW = 124;
+  const accentBarH = 3.2;
+  const accentBarY = y + 6;
+  const accentYellow = rgb(1, 0.78, 0.18);
+  const accentSegments = 24;
+  const segW = accentBarW / accentSegments;
+  for (let i = 0; i < accentSegments; i++) {
+    const t = i / (accentSegments - 1);
+    page.drawRectangle({
+      x: margin + i * segW,
+      y: accentBarY,
+      width: segW,
+      height: accentBarH,
+      color: accentYellow,
+      opacity: 0.95 * (1 - 0.85 * t),
+    });
+  }
+  y -= 16;
+
+  const pillText = sanitizeForPdf(`${countLabel}: ${questionCount}`);
+  const pillSize = 9;
+  const pillPadX = 10;
+  const pillH = 18;
+  const pillW = Math.min(leftColumnWidth, regularFont.widthOfTextAtSize(pillText, pillSize) + pillPadX * 2);
+  const pillY = y - 4;
+  page.drawSvgPath(buildRoundedRectPath(pillW, pillH, pillH / 2), {
+    x: margin,
+    y: pillY + pillH,
+    color: WHITE,
+    opacity: 0.28,
+  });
+  const pillLines = wrapTextToWidth(pillText, regularFont, pillSize, pillW - pillPadX * 2);
+  page.drawText(pillLines[0], {
+    x: margin + pillPadX,
+    y: pillY + 5,
+    size: pillSize,
+    font: regularFont,
+    color: WHITE,
+  });
+  y = pillY - 24;
+
+  const topicsWidth = leftColumnWidth;
+  const topicsTop = y;
+
+  type FilterLine = { text: string; size: number };
+  const layoutFilters = (fontSize: number) => {
+    const innerW = cardW - 22;
+    const lines: FilterLine[] = [];
+    filterRows.forEach(row => {
+      const text = sanitizeForPdf(`${row.label}: ${row.value}`);
+      wrapTextToWidth(text, regularFont, fontSize, innerW - 10).forEach(line => {
+        lines.push({ text: line, size: fontSize });
+      });
+    });
+    const lineH = fontSize >= 8.5 ? fontSize + 4.5 : fontSize + 3.5;
+    const cardH = 28 + lines.length * lineH + 10;
+    return { lines, lineH, cardH, fontSize };
+  };
+
+  let filterLayout = hasFilters ? layoutFilters(9) : null;
+  if (filterLayout && filtersTop - filterLayout.cardH < footerTop) {
+    filterLayout = layoutFilters(8);
+  }
+  if (filterLayout && filtersTop - filterLayout.cardH < footerTop) {
+    filterLayout = layoutFilters(7);
+  }
+
+  if (filterLayout) {
+    const cardH = Math.min(filterLayout.cardH, Math.max(48, filtersTop - footerTop));
+    const cardX = width - margin - cardW;
+    const cardY = filtersTop - cardH;
+    const dividerX = cardX - cardGap / 2;
+    page.drawLine({
+      start: { x: dividerX, y: cardY },
+      end: { x: dividerX, y: filtersTop },
+      thickness: 1,
+      color: WHITE,
+      opacity: 0.6,
+    });
+    page.drawSvgPath(buildRoundedRectPath(cardW, cardH, 10), {
+      x: cardX,
+      y: cardY + cardH,
+      color: WHITE,
+      opacity: 0.22,
+      borderColor: CARD_BORDER,
+      borderWidth: 1.1,
+      borderOpacity: 0.7,
+    });
+    page.drawText('Filters Applied', {
+      x: cardX + 12,
+      y: filtersTop - 16,
+      size: 11,
+      font: boldFont,
+      color: WHITE,
+    });
+    let filterY = filtersTop - 30;
+    const maxFilterY = cardY + 8;
+    filterLayout.lines.forEach((line, index) => {
+      if (filterY < maxFilterY) return;
+      const isStart = index === 0 || filterRows.some(row => line.text.startsWith(`${row.label}:`));
+      if (isStart) {
+        page.drawCircle({
+          x: cardX + 14,
+          y: filterY + 2.4,
+          size: 1.3,
+          color: WHITE,
+        });
+      }
+      page.drawText(line.text, {
+        x: cardX + 20,
+        y: filterY,
+        size: line.size,
+        font: regularFont,
+        color: WHITE,
+      });
+      filterY -= filterLayout!.lineH;
+    });
+  }
+
+  const columnGap = 12;
+  const columnCount = totalTopicCount > 1 || topicGroups.length > 1 ? 2 : 1;
+  const columnW = columnCount === 2 ? (topicsWidth - columnGap) / 2 : topicsWidth;
+  const topicSize = 9;
+  const topicLineH = 12.5;
+  const topicGap = 5;
+  const headingSize = 9.5;
+  const headingLineH = 12.5;
+  const headingGap = 5;
+
+  interface TopicRenderEntry {
+    text: string;
+    isHeading: boolean;
+    placeholder: boolean;
+    groupIndex: number;
+  }
+
+  const topicEntries: TopicRenderEntry[] = [];
+  if (topicGroups.length === 0) {
+    topicEntries.push({ text: 'No topics selected.', isHeading: false, placeholder: true, groupIndex: 0 });
+  } else {
+    topicGroups.forEach((group, groupIndex) => {
+      if (group.subtopics.length > 0) {
+        group.subtopics.forEach(sub => {
+          topicEntries.push({ text: sanitizeForPdf(sub), isHeading: false, placeholder: false, groupIndex });
+        });
+      } else if (group.topic) {
+        topicEntries.push({ text: sanitizeForPdf(group.topic), isHeading: false, placeholder: false, groupIndex });
+      }
+    });
+  }
+
+  let topicPage = page;
+  let column = 0;
+  let topicY = topicsTop;
+  let onContinuation = false;
+  let activeColumnW = columnW;
+  let activeTopicsWidth = topicsWidth;
+  let activeColumns = columnCount;
+  let columnStartY = topicsTop;
+
+  const columnX = (col: number) => margin + col * (activeColumnW + columnGap);
+
+  const startContinuation = () => {
+    topicPage = addContinuationPage();
+    onContinuation = true;
+    column = 0;
+    topicY = height - 100;
+    columnStartY = topicY;
+    activeTopicsWidth = contentWidth;
+    activeColumns = totalTopicCount > 1 || topicGroups.length > 1 ? 2 : 1;
+    activeColumnW = activeColumns === 2 ? (activeTopicsWidth - columnGap) / 2 : activeTopicsWidth;
+  };
+
+  if (topicGroups.length) {
+    topicPage.drawText('Topics Selected:', {
+      x: margin,
+      y: topicY,
+      size: 14,
+      font: boldFont,
+      color: WHITE,
+    });
+    topicY -= 20;
+  } else {
+    topicY -= 4;
+  }
+
+  columnStartY = topicY;
+
+  const measureEntry = (entry: TopicRenderEntry, colW: number) => {
+    const font = entry.isHeading ? boldFont : regularFont;
+    const size = entry.isHeading ? headingSize : topicSize;
+    const lineH = entry.isHeading ? headingLineH : topicLineH;
+    const gap = entry.isHeading ? headingGap : topicGap;
+    const indent = entry.placeholder ? 0 : 12;
+    const lines = wrapTextToWidth(entry.text, font, size, colW - indent - 2);
+    return { lines, height: lines.length * lineH + gap, font, size, lineH, indent };
+  };
+
+  topicEntries.forEach((entry, idx) => {
+    if (entry.isHeading && entry.groupIndex > 0 && topicY < columnStartY) {
+      topicY -= 4;
     }
+    const measured = measureEntry(entry, activeColumnW);
+    const nextEntry = topicEntries[idx + 1];
+    const extraNeeded =
+      entry.isHeading && nextEntry && !nextEntry.isHeading
+        ? measureEntry(nextEntry, activeColumnW).height
+        : 0;
+
+    if (topicY - (measured.height + extraNeeded) < footerTop) {
+      column += 1;
+      topicY = columnStartY;
+      if (column >= activeColumns) {
+        startContinuation();
+      }
+    }
+
+    const finalMeasured = onContinuation ? measureEntry(entry, activeColumnW) : measured;
+    const x = columnX(column);
+
+    if (!entry.placeholder) {
+      topicPage.drawCircle({
+        x: x + 4,
+        y: topicY + 2.3,
+        size: 1.2,
+        color: WHITE,
+      });
+    }
+
+    finalMeasured.lines.forEach((line, lineIndex) => {
+      topicPage.drawText(line, {
+        x: x + finalMeasured.indent,
+        y: topicY - lineIndex * finalMeasured.lineH,
+        size: finalMeasured.size,
+        font: finalMeasured.font,
+        color: WHITE,
+      });
+    });
+
+    topicY -= finalMeasured.height;
+  });
+
+  coverPages.forEach(coverPage => {
+    drawFooter(coverPage);
   });
 };
 
@@ -651,8 +1325,31 @@ export const mergeTopicalPDFs = async (
 ): Promise<Blob> => {
   const mergedPdf = await PDFDocument.create();
 
-  const boldFont = await mergedPdf.embedFont(StandardFonts.HelveticaBold);
-  const regularFont = await mergedPdf.embedFont(StandardFonts.Helvetica);
+  const embedLocalFont = async (path: string, fallback: Promise<PDFFont>): Promise<PDFFont> => {
+    try {
+      const response = await fetch(path);
+      if (!response.ok) throw new Error(`Font request failed: ${response.status}`);
+      return await mergedPdf.embedFont(await response.arrayBuffer());
+    } catch (error) {
+      console.warn(`Failed to load PDF font ${path}; using a standard fallback`, error);
+      return fallback;
+    }
+  };
+
+  const boldFont = await embedLocalFont(
+    '/fonts/Inter-Bold.ttf',
+    mergedPdf.embedFont(StandardFonts.HelveticaBold),
+  );
+  const regularFont = await embedLocalFont(
+    '/fonts/Inter-Regular.ttf',
+    mergedPdf.embedFont(StandardFonts.Helvetica),
+  );
+  const titleFont = boldFont;
+  const unitFont = boldFont;
+  const subtitleFont = await embedLocalFont(
+    '/fonts/Inter-Medium.ttf',
+    mergedPdf.embedFont(StandardFonts.Helvetica),
+  );
 
   // IGCSE Chemistry and Cambridge A-Level Chemistry question papers get the
   // periodic table appended at the very end, each sheet page on its own A4 page.
@@ -721,7 +1418,19 @@ export const mergeTopicalPDFs = async (
 
   if (options.includeCoverPage !== false) {
     try {
-      await createCoverPage(mergedPdf, type, selectedTopics, levelBoardSubject, boldFont, regularFont, filters, questions.length);
+      await createCoverPage(
+        mergedPdf,
+        type,
+        selectedTopics,
+        levelBoardSubject,
+        boldFont,
+        regularFont,
+        filters,
+        questions.length,
+        titleFont,
+        unitFont,
+        subtitleFont,
+      );
     } catch (error) {
       console.warn('Failed to create cover page:', error);
     }

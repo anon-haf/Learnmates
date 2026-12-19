@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { motion } from 'framer-motion';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { Helmet } from 'react-helmet-async';
-import { ArrowRight, Bookmark, Plus, X, Pencil, Sparkles, Heart } from 'lucide-react';
+import { ArrowRight, Bookmark, Plus, X, Pencil, Heart } from 'lucide-react';
 import { useUser } from '../context/UserContext';
 import { useAuth } from '../context/AuthContext';
 import { useUserRole } from '../hooks/useUserRole';
@@ -83,7 +83,6 @@ const Dashboard: React.FC = () => {
   const { user, setUser } = useUser();
   const { user: authUser } = useAuth();
   useRouteBase();
-  const navigate = useNavigate();
   const { role } = useUserRole(authUser?.id);
   const [favoriteSubjects, setFavoriteSubjects] = useState<FavoriteSubject[]>([]);
   const [showAddSubjectModal, setShowAddSubjectModal] = useState(false);
@@ -211,41 +210,11 @@ const Dashboard: React.FC = () => {
         <title>Learnmates | Dashboard</title>
         <meta
           name="description"
-          content="Your personalized Learnmates learning dashboard for IGCSE and A-Level studies."
+          content="Your personalized Learnmates learning dashboard for IGCSE and A Level studies."
         />
       </Helmet>
 
       <motion.div variants={containerVariants} initial="hidden" animate="visible" className="p-4 sm:p-6 lg:p-8">
-        {authUser && (
-          <motion.div variants={itemVariants} className="mb-8">
-            <div className="group max-w-4xl rounded-2xl border border-neutral-200 bg-white p-4 shadow-sm dark:border-neutral-700 dark:bg-gray-800 sm:p-5">
-              <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-                <div className="flex items-center gap-3">
-                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-violet-100 text-violet-700 dark:bg-violet-900/40 dark:text-violet-300">
-                    <Sparkles className="h-5 w-5" aria-hidden="true" />
-                  </div>
-                  <div>
-                    <h2 className="text-lg font-semibold tracking-tight text-neutral-900 dark:text-white">
-                      Meet your study partner
-                    </h2>
-                    <p className="mt-0.5 text-sm text-neutral-600 dark:text-neutral-300">
-                      Science help · 7 requests/day · resets at midnight UTC
-                    </p>
-                  </div>
-                </div>
-                <button
-                  id="tester-ai-cta-btn"
-                  onClick={() => navigate('/nibras')}
-                  className="inline-flex min-h-10 shrink-0 items-center justify-center gap-2 rounded-xl bg-violet-700 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-violet-800 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-violet-500/30 dark:bg-violet-600 dark:hover:bg-violet-500 sm:min-w-36"
-                >
-                  Open Nibras
-                  <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
-                </button>
-              </div>
-            </div>
-          </motion.div>
-        )}
-
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
           <div className="lg:col-span-2 space-y-8">
             <motion.div variants={itemVariants}>

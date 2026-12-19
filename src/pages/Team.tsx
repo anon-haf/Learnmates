@@ -122,8 +122,8 @@ const CONTRIBUTORS: Contributor[] = [
     role: 'Formula & Sheet Creator',
     contribution: '28 sheets shared',
     description:
-      'Compiled clean, exam-ready formula sheets and A-Level reference booklets so students can review key equations in seconds.',
-    tags: ['Mathematics', 'A-Level'],
+      'Compiled clean, exam-ready formula sheets and A Level reference booklets so students can review key equations in seconds.',
+    tags: ['Mathematics', 'A Level'],
     avatarVariant: 'landscape',
   },
   {
@@ -584,7 +584,7 @@ const Team: React.FC = () => {
         />
         <meta
           name="keywords"
-          content="Learnmates, team, core team, contributors, community, IGCSE, A-Level, education"
+          content="Learnmates, team, core team, contributors, community, IGCSE, A Level, education"
         />
       </Helmet>
 

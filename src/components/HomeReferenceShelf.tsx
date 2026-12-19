@@ -18,7 +18,7 @@ interface ReferenceItem {
 const REFERENCE_ITEMS: ReferenceItem[] = [
   {
     title: 'Periodic Table',
-    subtitle: 'Chemistry · IGCSE & A-Level',
+    subtitle: 'Chemistry · IGCSE & A Level',
     url: '/documents/Periodic table.pdf',
     tint: 'emerald',
   },

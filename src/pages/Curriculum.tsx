@@ -40,9 +40,9 @@ const curriculums = [
     },
     {
       id: 'a-level',
-      title: 'A-Level',
+      title: 'A Level',
       fullName: 'Advanced Level',
-      description: 'Advanced study materials for A-Level students aged 16-18, preparing them for university and beyond.',
+      description: 'Advanced study materials for A Level students aged 16-18, preparing them for university and beyond.',
       subjects: ['Mathematics', 'Physics', 'Chemistry', 'Biology'],
       icon: <GraduationCap className="w-12 h-12" />,
       accent: 'bg-teal-600',
@@ -56,8 +56,8 @@ const curriculums = [
     <div className={embedded ? 'text-gray-900 dark:text-gray-100' : 'min-h-screen bg-gray-50 dark:bg-gray-900 text-gray-900 dark:text-gray-100'}>
       <Helmet>
         <title>Learnmates | Curriculum</title>
-        <meta name="keywords" content="Learnmates, Curriculum, IGCSE, A-Level, Education, Study Resources, Learning Paths, Subjects, Interactive Content" />
-        <meta name="description" content="Explore our comprehensive curriculum options for IGCSE and A-Level students. Access structured learning paths, interactive content, and resources tailored to your educational needs." />
+        <meta name="keywords" content="Learnmates, Curriculum, IGCSE, A Level, Education, Study Resources, Learning Paths, Subjects, Interactive Content" />
+        <meta name="description" content="Explore our comprehensive curriculum options for IGCSE and A Level students. Access structured learning paths, interactive content, and resources tailored to your educational needs." />
       </Helmet>
     <motion.div
       variants={containerVariants}
@@ -198,7 +198,7 @@ const curriculums = [
               to={withBase(base, '/curriculum/a-level')}
               className="inline-flex items-center px-8 py-4 border-2 border-white text-white rounded-lg hover:bg-white hover:text-indigo-600 transition-colors font-medium"
             >
-              Explore A-Level
+              Explore A Level
               <ArrowRight className="w-5 h-5 ml-2" />
             </Link>
           </div>

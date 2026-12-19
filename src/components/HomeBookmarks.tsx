@@ -14,6 +14,11 @@ import TopicalQuiz, { type Question } from './TopicalQuiz';
 import { Badge, Card } from '@/components/ui';
 import ExportMenu from './topical/ExportMenu';
 import { mergeTopicalPDFs } from '../utils/topicalPdfExport';
+import {
+  loadTopicalExportPreferences,
+  saveTopicalExportPreferences,
+  type TopicalExportPreferences,
+} from '../utils/topicalExportPreferences';
 
 interface SubjectMeta {
   code?: string;
@@ -29,7 +34,7 @@ function resolveSubjectMeta(bookmark: QuestionBookmark): SubjectMeta {
       bookmark.subjectCode ||
       getSubjectQualificationCode(info.level, info.board, info.subject) ||
       undefined;
-    const levelLabel = info.level.toLowerCase() === 'igcse' ? 'IGCSE' : 'A-Level';
+    const levelLabel = info.level.toLowerCase() === 'igcse' ? 'IGCSE' : 'A Level';
     const subjectLabel = info.subject.replace(/_/g, ' ');
     return {
       code,
@@ -44,7 +49,7 @@ function resolveSubjectMeta(bookmark: QuestionBookmark): SubjectMeta {
         bookmark.subjectCode ||
         getSubjectQualificationCode(level, board, subject) ||
         undefined;
-      const levelLabel = level.toLowerCase() === 'igcse' ? 'IGCSE' : 'A-Level';
+      const levelLabel = level.toLowerCase() === 'igcse' ? 'IGCSE' : 'A Level';
       const subjectLabel = subject.replace(/_/g, ' ');
       return {
         code,
@@ -71,15 +76,24 @@ export const HomeBookmarks: React.FC = () => {
   const [isExporting, setIsExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState<{ current: number; total: number } | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
-  const [extraPageEnabled, setExtraPageEnabled] = useState(false);
-  const [headerPageEnabled, setHeaderPageEnabled] = useState(true);
-  const [headerSize, setHeaderSize] = useState(25);
-  const [worksheetEnabled, setWorksheetEnabled] = useState(true);
-  const [interleaveMsEnabled, setInterleaveMsEnabled] = useState(false);
-  const [headerSeparatePageEnabled, setHeaderSeparatePageEnabled] = useState(false);
-  const [defaultFormatEnabled, setDefaultFormatEnabled] = useState(
-    () => localStorage.getItem('topical_export_default_format') !== 'false'
-  );
+  const [exportPreferences, setExportPreferences] = useState(loadTopicalExportPreferences);
+  const {
+    extraPageEnabled,
+    headerPageEnabled,
+    headerSize,
+    worksheetEnabled,
+    interleaveMsEnabled,
+    headerSeparatePageEnabled,
+    defaultFormatEnabled,
+  } = exportPreferences;
+  const setExportPreference = <K extends keyof TopicalExportPreferences,>(
+    key: K,
+    value: TopicalExportPreferences[K]
+  ) => setExportPreferences(previous => ({ ...previous, [key]: value }));
+
+  useEffect(() => {
+    saveTopicalExportPreferences(exportPreferences);
+  }, [exportPreferences]);
 
   useEffect(() => {
     const sync = () => {
@@ -174,7 +188,21 @@ export const HomeBookmarks: React.FC = () => {
   );
 
   if (enrichedBookmarks.length === 0) {
-    return null;
+    return (
+      <Card
+        variant="elevated"
+        padding="lg"
+        className="border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900"
+      >
+        <h3 className="text-lg font-bold text-slate-900 dark:text-slate-50 flex items-center gap-2">
+          <Bookmark className="w-6 h-6 text-amber-500 fill-amber-500 shrink-0" />
+          <span className="truncate">Bookmarked Questions</span>
+        </h3>
+        <p className="mt-3 text-sm text-slate-600 dark:text-slate-300">
+          No bookmarked papers yet.
+        </p>
+      </Card>
+    );
   }
 
   const openInViewer = (bookmark: QuestionBookmark, scopeItems = enrichedBookmarks, scopeTitle = 'Bookmarked Questions') => {
@@ -208,8 +236,7 @@ export const HomeBookmarks: React.FC = () => {
   };
 
   const handleDefaultFormatToggle = (enabled: boolean) => {
-    setDefaultFormatEnabled(enabled);
-    localStorage.setItem('topical_export_default_format', String(enabled));
+    setExportPreference('defaultFormatEnabled', enabled);
   };
 
   const handleOpenPastPaper = (question: Question) => {
@@ -304,24 +331,42 @@ export const HomeBookmarks: React.FC = () => {
             </span>
           </div>
 
-          {allViewerQuestions.length > 0 && (
-            <button
-              type="button"
-              onClick={() =>
-                setViewerSession({
-                  questions: allViewerQuestions,
-                  startIndex: 0,
-                  title: 'Bookmarked Questions',
-                })
-              }
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold text-blue-600 bg-blue-50 hover:bg-blue-100 dark:text-blue-300 dark:bg-blue-950/50 dark:hover:bg-blue-900/60 transition-colors shrink-0"
-              title="Open all bookmarked questions in full viewer"
-            >
-              <Maximize2 className="w-3.5 h-3.5" />
-              <span>Full Viewer</span>
-            </button>
-          )}
+          <div className="flex items-center gap-2 shrink-0">
+            {allViewerQuestions.length > 0 && (
+              <button
+                type="button"
+                onClick={() =>
+                  setViewerSession({
+                    questions: allViewerQuestions,
+                    startIndex: 0,
+                    title: 'Bookmarked Questions',
+                  })
+                }
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold text-blue-600 bg-blue-50 hover:bg-blue-100 dark:text-blue-300 dark:bg-blue-950/50 dark:hover:bg-blue-900/60 transition-colors shrink-0"
+                title="Open all bookmarked questions in full viewer"
+              >
+                <Maximize2 className="w-3.5 h-3.5" />
+                <span>Full Viewer</span>
+              </button>
+            )}
+          </div>
         </div>
+
+        {(isExporting && exportProgress) || exportError ? (
+          <div
+            className="mb-4 text-xs"
+            role={exportError ? 'alert' : 'status'}
+            aria-live="polite"
+          >
+            {exportError ? (
+              <span className="text-red-600 dark:text-red-400">{exportError}</span>
+            ) : (
+              <span className="text-blue-600 dark:text-blue-400">
+                Preparing PDF: {exportProgress?.current} / {exportProgress?.total}
+              </span>
+            )}
+          </div>
+        ) : null}
 
         <div className="space-y-4 max-h-[28rem] overflow-y-auto pr-1">
           {groupedBookmarks.map((group) => {
@@ -451,21 +496,21 @@ export const HomeBookmarks: React.FC = () => {
                   onExport={handleExport}
                   showExtraPageOption
                   extraPageEnabled={extraPageEnabled}
-                  onExtraPageToggle={setExtraPageEnabled}
+                  onExtraPageToggle={enabled => setExportPreference('extraPageEnabled', enabled)}
                   showHeaderOptions
                   headerPageEnabled={headerPageEnabled}
-                  onHeaderPageToggle={setHeaderPageEnabled}
+                  onHeaderPageToggle={enabled => setExportPreference('headerPageEnabled', enabled)}
                   headerSize={headerSize}
-                  onHeaderSizeChange={setHeaderSize}
+                  onHeaderSizeChange={size => setExportPreference('headerSize', size)}
                   showWorksheetOption
                   worksheetEnabled={worksheetEnabled}
-                  onWorksheetToggle={setWorksheetEnabled}
+                  onWorksheetToggle={enabled => setExportPreference('worksheetEnabled', enabled)}
                   interleaveMsEnabled={interleaveMsEnabled}
-                  onInterleaveMsToggle={setInterleaveMsEnabled}
+                  onInterleaveMsToggle={enabled => setExportPreference('interleaveMsEnabled', enabled)}
                   defaultFormatEnabled={defaultFormatEnabled}
                   onDefaultFormatToggle={handleDefaultFormatToggle}
                   headerSeparatePageEnabled={headerSeparatePageEnabled}
-                  onHeaderSeparatePageToggle={setHeaderSeparatePageEnabled}
+                  onHeaderSeparatePageToggle={enabled => setExportPreference('headerSeparatePageEnabled', enabled)}
                 />
               ) : null
             }

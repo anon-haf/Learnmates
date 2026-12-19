@@ -25,8 +25,8 @@ const About: React.FC = () => {
        <div className="min-h-screen bg-gray-50 dark:bg-gray-900 text-gray-900 dark:text-gray-100">
             <Helmet>
               <title>Learnmates | About</title>
-              <meta name="keywords" content="Learnmates, About, IGCSE, A-Level, Education, Study Resources, Learning Paths, Subjects, Interactive Content" />
-              <meta name="description" content="Learn more about Learnmates, our mission, and the resources we offer to support IGCSE and A-Level students." />
+              <meta name="keywords" content="Learnmates, About, IGCSE, A Level, Education, Study Resources, Learning Paths, Subjects, Interactive Content" />
+              <meta name="description" content="Learn more about Learnmates, our mission, and the resources we offer to support IGCSE and A Level students." />
             </Helmet>
 
 
@@ -45,7 +45,7 @@ const About: React.FC = () => {
           About Learnmates
         </h1>
         <p className="text-base sm:text-lg text-gray-700 dark:text-gray-300 max-w-2xl mx-auto leading-relaxed">
-          Free, curriculum-aligned resources that help students prepare confidently for their IGCSE and A-Level exams.
+          Free, curriculum-aligned resources that help students prepare confidently for their IGCSE and A Level exams.
         </p>
       </motion.div>
 
@@ -91,7 +91,7 @@ const About: React.FC = () => {
               </p>
               <p>
                 Founded by students, for students, we understood first-hand the pressure of preparing for
-                high-stakes exams like IGCSE and A-Levels. So we built a platform that does more than host
+                high-stakes exams like IGCSE and A Levels. So we built a platform that does more than host
                 content — it makes studying clearer, more engaging, and easier to manage.
               </p>
             </div>
@@ -100,7 +100,7 @@ const About: React.FC = () => {
             <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">What we offer</h3>
             <ul className="space-y-3 text-gray-700 dark:text-gray-300">
               {[
-                'IGCSE and A-Level study resources',
+                'IGCSE and A Level study resources',
                 'Interactive quizzes and videos',
                 'Community-contributed notes and materials',
                 'Free access, on any device'

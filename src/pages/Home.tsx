@@ -359,12 +359,12 @@ const Home: React.FC = () => {
     <div className="lm-home-font relative flex min-h-screen flex-col bg-slate-50 text-slate-900 dark:bg-slate-900 dark:text-slate-100">
       <div className="relative z-10 flex min-h-screen flex-col">
         <Helmet>
-          <title>Learnmates | Free IGCSE and A-Level Learning Resources</title>
+          <title>Learnmates | Free IGCSE and A Level Learning Resources</title>
           <meta
             name="description"
-            content="Practise real IGCSE and A-Level past papers and topical questions, mark yourself with the official mark schemes, annotate the pages, and ask Nibras whenever a question will not click."
+            content="Practise real IGCSE and A Level past papers and topical questions, mark yourself with the official mark schemes, annotate the pages, and ask Nibras whenever a question will not click."
           />
-          <meta name="keywords" content="Learnmates, IGCSE, A-Level, past papers, mark schemes, topical questions, education" />
+          <meta name="keywords"           content="Learnmates, IGCSE, A Level, past papers, mark schemes, topical questions, education" />
         </Helmet>
 
         {/* ---------------------------------------------------------------- */}
@@ -385,7 +385,7 @@ const Home: React.FC = () => {
             >
               <div className="mb-5 flex items-center gap-3 text-xs font-bold uppercase tracking-[0.22em] text-blue-700 dark:text-blue-300">
                 <span aria-hidden="true" className="h-px w-10 bg-blue-600 dark:bg-blue-400" />
-                IGCSE &amp; A-Level
+                IGCSE &amp; A Level
               </div>
               <h1 className="text-4xl font-extrabold leading-[1.05] tracking-tight sm:text-5xl lg:text-6xl">
                 Practise the real papers.
@@ -601,7 +601,7 @@ const Home: React.FC = () => {
             </h2>
             <p className="mt-3 max-w-2xl text-slate-600 dark:text-slate-300">
               Definitions, data sheets, formula booklets and chapter notes from across IGCSE and
-              A-Level. Hover to pause a shelf and read a cover.
+              A Level. Hover to pause a shelf and read a cover.
             </p>
             <div className="mt-8">
               <HomeResourceMarquee />

@@ -3306,7 +3306,7 @@ const topicDataRaw: Record<string, TopicDataRawEntry> = {
     subject: "Chemistry",
     curriculum: "A-Level",
     description:
-      "Advanced kinetics and equilibria topics plus extended organic chemistry concepts for A-level study.",
+      "Advanced kinetics and equilibria topics plus extended organic chemistry concepts for A Level study.",
     videos: [],
     resources: [
       {

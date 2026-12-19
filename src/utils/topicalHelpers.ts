@@ -13,7 +13,7 @@ export const PAPER_FILTER_SUBJECTS = ['Biology', 'Physics', 'Chemistry', 'Math',
 export const CAMBRIDGE_SCIENCE_MCQ_SUBJECTS = ['Biology', 'Physics', 'Chemistry'];
 
 export const formatLevelLabel = (level: string) =>
-  level.trim().toLowerCase() === 'a-level' ? 'A-level' : level.toUpperCase();
+  level.trim().toLowerCase() === 'a-level' ? 'A Level' : level.toUpperCase();
 
 export const isPaperFilterSubject = (level: string, board: string, subject: string) =>
   ['igcse', 'a-level'].includes(level) && board === 'cambridge' &&
@@ -173,6 +173,44 @@ export const getPaperKeyFromFileName = (fileName: string | undefined | null): st
   if (!fileName) return null;
   return fileName.replace(/Q\d+$/i, 'MS');
 };
+
+/**
+ * True for Edexcel IAL Mathematics (including its Pure/Mechanics/Statistics/
+ * Decision branches) and Further Mathematics, where past papers should be
+ * grouped and named directly from their file names rather than the generic
+ * `month year Pxx` format (which can collapse distinct papers together).
+ */
+export const usesRawPaperName = (
+  level?: string | null,
+  board?: string | null,
+  subject?: string | null
+): boolean => {
+  const normLevel = (level ?? '').trim().toLowerCase();
+  const normBoard = (board ?? '').trim().toLowerCase();
+  const normSubject = normalizeSubject(subject ?? '');
+  if (normBoard !== 'edexcel') return false;
+  if (normLevel !== 'a-level' && normLevel !== 'alevel' && normLevel !== 'ial') return false;
+  return [
+    'Mathematics',
+    'Math',
+    'Pure Mathematics',
+    'Mechanics',
+    'Statistics',
+    'Decision',
+    'Further Mathematics',
+  ].some(candidate => normalizeSubject(candidate) === normSubject);
+};
+
+/**
+ * Strip the file extension and trailing question number (e.g. ` Q1`, `_Q12`)
+ * so all questions belonging to the same paper share one unique base name.
+ */
+export const getRawPaperBaseName = (fileName: string): string =>
+  fileName
+    .replace(/\.(pdf|png|jpe?g|webp)$/i, '')
+    .replace(/[\s_-]*Q\d+$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
 
 export const getYearFromFileName = (fileName: string | undefined | null): number | null => {
   if (!fileName) return null;

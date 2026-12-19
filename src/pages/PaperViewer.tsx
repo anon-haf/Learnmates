@@ -3,7 +3,7 @@ import { useParams, useNavigate, useSearchParams, useLocation } from 'react-rout
 import { Helmet } from 'react-helmet-async';
 import { motion } from 'framer-motion';
 import { createPortal } from 'react-dom';
-import { Bookmark, Check, Download, Flag, Maximize2, X, ChevronLeft, ChevronRight, ChevronDown, PanelRight, Table, FileText } from 'lucide-react';
+import { Bookmark, Check, Download, Flag, Maximize2, X, ChevronLeft, ChevronRight, ChevronDown, PanelRight, Table, FileText, Settings, Info } from 'lucide-react';
 import {
   BOOKMARKED_QUESTIONS_UPDATED_EVENT,
   COMPLETED_QUESTIONS_UPDATED_EVENT,
@@ -25,8 +25,10 @@ import { SignInPromptModal } from '../components/SignInPromptModal';
 import { McqCheckerHeader, McqOptionButton } from '../components/McqChecker';
 import TopicalQuiz, { type Question } from '../components/TopicalQuiz';
 import { generateMergedPDF, MergeItem } from '../utils/pdfMerger';
+import { fetchFullPaperPdfBlob, getFullPaperBaseName } from '../utils/pastpaperFullPdf';
+import { usePreferGeneratedPastpapers } from '../utils/pastpaperPreferences';
 import { commitDownloadAward, logDownload, formatPaperOrTopicalUrl } from '../utils/awardDownloadXP';
-import { getYearFromFileName, getMonthFromFileName, getPaperNumberFromFileName, getVariantFromFileName, getPaperKeyFromFileName, isCambridgeScienceMcqSubject } from '../utils/topicalHelpers';
+import { getYearFromFileName, getMonthFromFileName, getPaperNumberFromFileName, getVariantFromFileName, getPaperKeyFromFileName, isCambridgeScienceMcqSubject, usesRawPaperName, getRawPaperBaseName } from '../utils/topicalHelpers';
 import { useShortcutPreferences } from '../hooks/useShortcutPreferences';
 import { ShortcutKey } from '../components/ui/ShortcutKey';
 import { formatShortcut, getAriaShortcut, matchesShortcut } from '../utils/shortcutPreferences';
@@ -168,6 +170,61 @@ const QuestionNumberJump: React.FC<{
   </div>
 );
 
+const FULL_PAPER_SIDE_BLANK_PAGES_KEY = 'full-paper-side-blank-pages-v1';
+const FULL_PAPER_BLANK_PAGES_KEY = 'full-paper-blank-pages-v1';
+
+type SideBlankPageMap = Record<number, { left: boolean; right: boolean }>;
+type SideBlankPagesByPaper = Record<string, SideBlankPageMap>;
+
+const loadSideBlankPagesByPaper = (): SideBlankPagesByPaper => {
+  try {
+    const raw = localStorage.getItem(FULL_PAPER_SIDE_BLANK_PAGES_KEY);
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return {};
+
+    return Object.fromEntries(
+      Object.entries(parsed).map(([key, pageMap]) => {
+        if (!pageMap || typeof pageMap !== 'object') return [key, {}];
+        const validPages: SideBlankPageMap = {};
+        for (const [pageNumber, sides] of Object.entries(pageMap)) {
+          if (!sides || typeof sides !== 'object') continue;
+          const parsedPageNumber = Number(pageNumber);
+          if (!Number.isInteger(parsedPageNumber) || parsedPageNumber < 1) continue;
+          const value = sides as Record<string, unknown>;
+          if (typeof value.left === 'boolean' || typeof value.right === 'boolean') {
+            validPages[parsedPageNumber] = {
+              left: value.left === true,
+              right: value.right === true,
+            };
+          }
+        }
+        return [key, validPages];
+      })
+    );
+  } catch {
+    return {};
+  }
+};
+
+const loadBlankPagesByPaper = (): Record<string, number> => {
+  try {
+    const raw = localStorage.getItem(FULL_PAPER_BLANK_PAGES_KEY);
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return {};
+    const result: Record<string, number> = {};
+    for (const [key, count] of Object.entries(parsed)) {
+      if (typeof count === 'number' && Number.isInteger(count) && count > 0) {
+        result[key] = count;
+      }
+    }
+    return result;
+  } catch {
+    return {};
+  }
+};
+
 const LargeViewPanelResizer: React.FC<{
   value: number;
   onChange: (value: number) => void;
@@ -230,6 +287,9 @@ const PaperViewerPage: React.FC = () => {
   const location = useLocation();
   const { user: authUser } = useAuth();
   const canBookmark = Boolean(authUser);
+  const { preferGeneratedPastpapers, setPreferGeneratedPastpapers } = usePreferGeneratedPastpapers();
+  const [paperSettingsOpen, setPaperSettingsOpen] = useState(false);
+  const paperSettingsRef = useRef<HTMLDivElement | null>(null);
 
   // The URL shows the unified "Mathematics" subject; the real branch (Pure /
   // Mechanics / Statistics) is carried in the hash and used for data lookups.
@@ -272,6 +332,64 @@ const PaperViewerPage: React.FC = () => {
   // Annotation temp states
   const [annotations, setAnnotations] = useState<Record<string, string>>({});
   const [msAnnotations, setMsAnnotations] = useState<Record<string, string>>({});
+  const [fullPaperBlankPagesByKey, setFullPaperBlankPagesByKey] = useState<Record<string, number>>(loadBlankPagesByPaper);
+  const [fullPaperSideBlankPagesByKey, setFullPaperSideBlankPagesByKey] = useState<SideBlankPagesByPaper>(loadSideBlankPagesByPaper);
+
+  const fullPaperStorageKey = useMemo(
+    () => [level || '', board || '', dataSubject || '', year || '', unit || '', paperKey || ''].join('/'),
+    [level, board, dataSubject, year, unit, paperKey]
+  );
+
+  const fullPaperExtraBlankPages = fullPaperBlankPagesByKey[fullPaperStorageKey] ?? 0;
+  const fullPaperSideBlankPages = fullPaperSideBlankPagesByKey[fullPaperStorageKey] ?? {};
+
+  const updateFullPaperExtraBlankPages = useCallback((delta: number) => {
+    setFullPaperBlankPagesByKey(prev => {
+      const current = prev[fullPaperStorageKey] ?? 0;
+      const nextCount = Math.max(0, current + delta);
+      const next = { ...prev };
+      if (nextCount === 0) {
+        delete next[fullPaperStorageKey];
+      } else {
+        next[fullPaperStorageKey] = nextCount;
+      }
+      try {
+        localStorage.setItem(FULL_PAPER_BLANK_PAGES_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage quota errors
+      }
+      return next;
+    });
+  }, [fullPaperStorageKey]);
+
+  const updateFullPaperSideBlankPage = useCallback((
+    pageNumber: number,
+    side: 'left' | 'right',
+    enabled: boolean
+  ) => {
+    setFullPaperSideBlankPagesByKey(previous => {
+      const next = { ...previous };
+      const pages = { ...(next[fullPaperStorageKey] ?? {}) };
+      const current = pages[pageNumber] ?? { left: false, right: false };
+      const updated = { ...current, [side]: enabled };
+      if (!updated.left && !updated.right) {
+        delete pages[pageNumber];
+      } else {
+        pages[pageNumber] = updated;
+      }
+      if (Object.keys(pages).length === 0) {
+        delete next[fullPaperStorageKey];
+      } else {
+        next[fullPaperStorageKey] = pages;
+      }
+      try {
+        localStorage.setItem(FULL_PAPER_SIDE_BLANK_PAGES_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage quota errors
+      }
+      return next;
+    });
+  }, [fullPaperStorageKey]);
 
   // MCQ checker states
   const [selectedOption, setSelectedOption] = useState<string | null>(null);
@@ -381,8 +499,11 @@ const PaperViewerPage: React.FC = () => {
 
           if (entryYear === null) return false;
 
+          const useRawName = usesRawPaperName(level, board, dataSubject || subject);
           const entryPaperStr = entryPaperNum ? `P${entryPaperNum}${entryVariant !== null ? entryVariant : ''}` : '';
-          const entryShortName = `${entryMonth} ${entryYear} ${entryPaperStr}`.trim().replace(/\s+/g, '_');
+          const entryShortName = useRawName
+            ? getRawPaperBaseName(fileName).replace(/\s+/g, '_')
+            : `${entryMonth} ${entryYear} ${entryPaperStr}`.trim().replace(/\s+/g, '_');
 
           return entryShortName === paperKey;
         })
@@ -481,66 +602,132 @@ const PaperViewerPage: React.FC = () => {
     }, { replace: true });
   }, [viewMode, currentPdf, questionIndex, loading, papers.length, searchParams, setSearchParams]);
 
+  const startedFullPaperQKeyRef = useRef<string | null>(null);
+  const startedFullPaperMsKeyRef = useRef<string | null>(null);
+
   useEffect(() => {
-    if (viewMode === 'full' && !fullPaperPdfUrl && !isMerging && papers.length > 0) {
-      setIsMerging(true);
-      const mergeQ = async () => {
-        try {
-          const qItems: MergeItem[] = papers.map(p => ({ id: `q${p.questionNumber}`, url: p.pdfUrl, type: 'pdf' }));
-          const qBlob = await generateMergedPDF(qItems, 'Question', {
-            title: paperDisplayName,
-            subtitle: `${level ? level.toUpperCase() : ''} ${board ? board.charAt(0).toUpperCase() + board.slice(1) : ''} ${subject} - ${unit}`,
+    if (!paperSettingsOpen) return;
+    const handleOutsideClick = (event: MouseEvent) => {
+      if (paperSettingsRef.current && !paperSettingsRef.current.contains(event.target as Node)) {
+        setPaperSettingsOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, [paperSettingsOpen]);
+
+  const handleTogglePreferGenerated = useCallback(async () => {
+    const nextValue = !preferGeneratedPastpapers;
+    startedFullPaperQKeyRef.current = null;
+    startedFullPaperMsKeyRef.current = null;
+    setFullPaperPdfUrl(null);
+    setFullPaperMsUrl(null);
+    const { error } = await setPreferGeneratedPastpapers(nextValue);
+    if (error) {
+      console.error('Failed to update past paper preference:', error);
+    }
+  }, [preferGeneratedPastpapers, setPreferGeneratedPastpapers]);
+
+  useEffect(() => {
+    if (viewMode !== 'full' || fullPaperPdfUrl || papers.length === 0) return;
+    const loadKey = `${fullPaperStorageKey}:${preferGeneratedPastpapers ? 'gen' : 'prebuilt'}`;
+    if (startedFullPaperQKeyRef.current === loadKey) return;
+    startedFullPaperQKeyRef.current = loadKey;
+
+    setIsMerging(true);
+    const mergeQ = async () => {
+      try {
+        if (!preferGeneratedPastpapers) {
+          const paperBaseName = getFullPaperBaseName(papers[0]?.fileName, paperDisplayName);
+          const prebuiltQBlob = await fetchFullPaperPdfBlob({
             level,
             board,
-            subject,
+            subject: dataSubject || subject,
             unit,
-            isFullPaper: true,
+            paperBaseName,
+            kind: 'Q',
           });
-          setFullPaperPdfUrl(URL.createObjectURL(qBlob));
-        } catch (error) {
-          console.error("Error generating question paper:", error);
-        } finally {
-          setIsMerging(false);
+          if (prebuiltQBlob) {
+            setFullPaperPdfUrl(URL.createObjectURL(prebuiltQBlob));
+            return;
+          }
         }
-      };
-      mergeQ();
-    }
-  }, [viewMode, fullPaperPdfUrl, isMerging, papers]);
+
+        const qItems: MergeItem[] = papers.map(p => ({ id: `q${p.questionNumber}`, url: p.pdfUrl, type: 'pdf' }));
+        const qBlob = await generateMergedPDF(qItems, 'Question', {
+          title: paperDisplayName,
+          subtitle: `${level ? level.toUpperCase() : ''} ${board ? board.charAt(0).toUpperCase() + board.slice(1) : ''} ${subject} - ${unit}`,
+          level,
+          board,
+          subject,
+          unit,
+          isFullPaper: true,
+        });
+        setFullPaperPdfUrl(URL.createObjectURL(qBlob));
+      } catch (error) {
+        console.error("Error generating question paper:", error);
+        startedFullPaperQKeyRef.current = null;
+      } finally {
+        setIsMerging(false);
+      }
+    };
+    mergeQ();
+  }, [viewMode, fullPaperPdfUrl, papers, fullPaperStorageKey, preferGeneratedPastpapers]);
 
   const [isMergingMs, setIsMergingMs] = useState(false);
 
   useEffect(() => {
-    if (viewMode === 'full' && !fullPaperMsUrl && !isMergingMs && papers.length > 0) {
-      setIsMergingMs(true);
-      const mergeMs = async () => {
-        try {
-          const msPapers = papers.filter(p => p.msUrl || p.mcqAnswer);
-          if (msPapers.length > 0) {
-            const msItems: MergeItem[] = msPapers.map(p => ({
-              id: `q${p.questionNumber}`,
-              url: p.msUrl || '',
-              type: p.mcqAnswer ? 'mcqAnswer' : 'pdf',
-              mcqAnswer: p.mcqAnswer
-            }));
-            const msBlob = await generateMergedPDF(msItems, 'Mark Scheme', {
-              title: paperDisplayName,
-              subtitle: `${level ? level.toUpperCase() : ''} ${board ? board.charAt(0).toUpperCase() + board.slice(1) : ''} ${subject} - ${unit} (Mark Scheme)`,
-              level,
-              board,
-              subject,
-              unit
-            });
-            setFullPaperMsUrl(URL.createObjectURL(msBlob));
+    if (viewMode !== 'full' || fullPaperMsUrl || papers.length === 0) return;
+    const loadKey = `${fullPaperStorageKey}:${preferGeneratedPastpapers ? 'gen' : 'prebuilt'}`;
+    if (startedFullPaperMsKeyRef.current === loadKey) return;
+    startedFullPaperMsKeyRef.current = loadKey;
+
+    setIsMergingMs(true);
+    const mergeMs = async () => {
+      try {
+        if (!preferGeneratedPastpapers) {
+          const paperBaseName = getFullPaperBaseName(papers[0]?.fileName, paperDisplayName);
+          const prebuiltMsBlob = await fetchFullPaperPdfBlob({
+            level,
+            board,
+            subject: dataSubject || subject,
+            unit,
+            paperBaseName,
+            kind: 'MS',
+          });
+          if (prebuiltMsBlob) {
+            setFullPaperMsUrl(URL.createObjectURL(prebuiltMsBlob));
+            return;
           }
-        } catch (error) {
-          console.error("Error generating mark scheme:", error);
-        } finally {
-          setIsMergingMs(false);
         }
-      };
-      mergeMs();
-    }
-  }, [viewMode, fullPaperMsUrl, isMergingMs, papers]);
+
+        const msPapers = papers.filter(p => p.msUrl || p.mcqAnswer);
+        if (msPapers.length > 0) {
+          const msItems: MergeItem[] = msPapers.map(p => ({
+            id: `q${p.questionNumber}`,
+            url: p.msUrl || '',
+            type: p.mcqAnswer ? 'mcqAnswer' : 'pdf',
+            mcqAnswer: p.mcqAnswer
+          }));
+          const msBlob = await generateMergedPDF(msItems, 'Mark Scheme', {
+            title: paperDisplayName,
+            subtitle: `${level ? level.toUpperCase() : ''} ${board ? board.charAt(0).toUpperCase() + board.slice(1) : ''} ${subject} - ${unit} (Mark Scheme)`,
+            level,
+            board,
+            subject,
+            unit
+          });
+          setFullPaperMsUrl(URL.createObjectURL(msBlob));
+        }
+      } catch (error) {
+        console.error("Error generating mark scheme:", error);
+        startedFullPaperMsKeyRef.current = null;
+      } finally {
+        setIsMergingMs(false);
+      }
+    };
+    mergeMs();
+  }, [viewMode, fullPaperMsUrl, papers, fullPaperStorageKey, preferGeneratedPastpapers]);
 
   const handleQuestionClick = (entry: PaperEntry, index: number) => {
     setCurrentPdf(entry);
@@ -686,7 +873,11 @@ const PaperViewerPage: React.FC = () => {
 
   // Reconstruct display name from loaded papers
   const firstPaper = papers[0];
-  const paperDisplayName = firstPaper ? `${firstPaper.month} ${firstPaper.year} ${firstPaper.paperNumber ? `P${firstPaper.paperNumber}${firstPaper.variant !== null ? firstPaper.variant : ''}` : ''}`.trim() : paperKey.replace(/_/g, ' ');
+  const paperDisplayName = firstPaper
+    ? usesRawPaperName(level, board, dataSubject || subject)
+      ? getRawPaperBaseName(firstPaper.fileName)
+      : `${firstPaper.month} ${firstPaper.year} ${firstPaper.paperNumber ? `P${firstPaper.paperNumber}${firstPaper.variant !== null ? firstPaper.variant : ''}` : ''}`.trim()
+    : paperKey.replace(/_/g, ' ');
 
   const subjectCode = useMemo(() => {
     if (!level || !board || !subject) return undefined;
@@ -1238,6 +1429,67 @@ const PaperViewerPage: React.FC = () => {
                   <ShortcutKey>{formatShortcut(shortcutPreferences.toggleMarkScheme)}</ShortcutKey>
                 </button>
               )}
+              <div ref={paperSettingsRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setPaperSettingsOpen(open => !open)}
+                  aria-expanded={paperSettingsOpen}
+                  aria-haspopup="true"
+                  aria-label="Full paper settings"
+                  title="Full paper settings"
+                  className="inline-flex items-center justify-center rounded-lg border border-gray-200 bg-white p-1.5 text-gray-700 transition-colors hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
+                >
+                  <Settings className="h-4 w-4" aria-hidden="true" />
+                </button>
+                {paperSettingsOpen && (
+                  <div className="absolute right-0 top-full z-[80] mt-2 w-max max-w-[calc(100vw-1rem)] rounded-xl border border-gray-200 bg-white p-3 shadow-xl dark:border-gray-700 dark:bg-gray-800">
+                    <div className="flex items-center gap-3">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1 whitespace-nowrap">
+                          <p className="shrink-0 text-sm font-medium text-gray-900 dark:text-gray-100">
+                            Prefer generated paper
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={preferGeneratedPastpapers}
+                        aria-label="Prefer generated paper"
+                        onClick={handleTogglePreferGenerated}
+                        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full p-1 transition-colors focus:outline-none focus:ring-2 focus:ring-blue-400 ${
+                          preferGeneratedPastpapers
+                            ? 'bg-blue-600'
+                            : 'bg-slate-200 dark:bg-slate-600'
+                        }`}
+                      >
+                        <span
+                          className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform ${
+                            preferGeneratedPastpapers ? 'translate-x-5' : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
+                      <span className="group relative inline-flex shrink-0">
+                        <button
+                          type="button"
+                          aria-label="Why is generated paper recommended?"
+                          aria-describedby="generated-paper-recommendation-tooltip"
+                          className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-gray-300 text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 dark:border-gray-600 dark:text-gray-300 dark:hover:bg-gray-700 dark:hover:text-white"
+                        >
+                          <Info className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                        <span
+                          id="generated-paper-recommendation-tooltip"
+                          role="tooltip"
+                          className="invisible absolute right-0 top-full z-10 mt-2 w-64 whitespace-normal rounded-lg bg-gray-900 px-3 py-2 text-xs leading-relaxed text-white opacity-0 shadow-lg transition-opacity group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100"
+                        >
+                          Recommended by Learnmates. Generating from individual questions first can reduce unnecessary pages and keep the paper shorter.
+                        </span>
+                      </span>
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
 
@@ -1258,8 +1510,14 @@ const PaperViewerPage: React.FC = () => {
                           key={fullPaperViewerUrl}
                           mode="inline"
                           surface="light"
+                          pageBorder
                           pdfUrl={fullPaperViewerUrl}
                           type="pdf"
+                          extraBlankPages={!(markSchemeOpenFull && fullPaperMsUrl) ? fullPaperExtraBlankPages : 0}
+                          sideBlankPages={!(markSchemeOpenFull && fullPaperMsUrl) ? fullPaperSideBlankPages : undefined}
+                          onSideBlankPageChange={!(markSchemeOpenFull && fullPaperMsUrl) ? updateFullPaperSideBlankPage : undefined}
+                          onAddBlankPage={!(markSchemeOpenFull && fullPaperMsUrl) ? () => updateFullPaperExtraBlankPages(1) : undefined}
+                          onRemoveLastBlankPage={!(markSchemeOpenFull && fullPaperMsUrl) ? () => updateFullPaperExtraBlankPages(-1) : undefined}
                           savedAnnotation={markSchemeOpenFull && fullPaperMsUrl
                             ? msAnnotations[fullPaperMsUrl]
                             : annotations[fullPaperPdfUrl]}
@@ -1468,11 +1726,17 @@ const PaperViewerPage: React.FC = () => {
                   : (fullPaperPdfUrl || 'empty')}
                 mode="inline"
                 surface="light"
+                pageBorder={viewMode === 'full'}
                 pdfUrl={viewMode === 'single'
                   ? (currentPdf?.pdfUrl || '')
                   : (fullPaperPdfUrl || '')}
                 type="pdf"
                 prependCambridgeChemSectionB={shouldPrependSectionB}
+                extraBlankPages={viewMode === 'full' ? fullPaperExtraBlankPages : 0}
+                sideBlankPages={viewMode === 'full' ? fullPaperSideBlankPages : undefined}
+                onSideBlankPageChange={viewMode === 'full' ? updateFullPaperSideBlankPage : undefined}
+                onAddBlankPage={viewMode === 'full' ? () => updateFullPaperExtraBlankPages(1) : undefined}
+                onRemoveLastBlankPage={viewMode === 'full' ? () => updateFullPaperExtraBlankPages(-1) : undefined}
                 savedAnnotation={viewMode === 'single'
                   ? (currentPdf ? annotations[currentPdf.pdfUrl] : undefined)
                   : (fullPaperPdfUrl ? annotations[fullPaperPdfUrl] : undefined)}
@@ -1525,7 +1789,7 @@ const PaperViewerPage: React.FC = () => {
 
             {viewMode === 'full' && markSchemeOpenFull && fullPaperMsUrl && (
               <div
-                className="flex-[0_0_var(--expanded-panel-height)] lg:flex-1 relative bg-[#0a1628] flex flex-col min-h-0 min-w-0 border-t lg:border-t-0 lg:border-l border-[#1a2d47]"
+                className="flex-[0_0_var(--expanded-panel-height)] lg:flex-1 relative bg-[#0a1628] flex flex-col min-h-0 min-w-0 border-t-4 lg:border-t-0 lg:border-l-4 border-blue-800/90 shadow-[0_-4px_12px_rgba(15,23,42,0.32)] lg:shadow-[-4px_0_12px_rgba(15,23,42,0.32)]"
                 style={{ '--expanded-panel-height': `${largeViewPanelHeight}%` } as React.CSSProperties}
               >
                 <div className="flex-1 relative min-h-0">
@@ -1533,6 +1797,7 @@ const PaperViewerPage: React.FC = () => {
                     key={fullPaperMsUrl}
                     mode="inline"
                     surface="light"
+                    pageBorder
                     pdfUrl={fullPaperMsUrl}
                     type="pdf"
                     savedAnnotation={msAnnotations[fullPaperMsUrl]}

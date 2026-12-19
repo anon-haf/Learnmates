@@ -1,8 +1,10 @@
 import {
   getMonthFromFileName,
   getPaperNumberFromFileName,
+  getRawPaperBaseName,
   getVariantFromFileName,
   getYearFromFileName,
+  usesRawPaperName,
 } from './topicalHelpers';
 import { supabase } from '../lib/supabaseClient';
 
@@ -189,7 +191,9 @@ export function derivePastPaperUrl(
 
         if (year !== null && month) {
           const paperStr = paperNum ? `P${paperNum}${variant !== null ? variant : ''}` : '';
-          const paperKey = `${month} ${year} ${paperStr}`.trim().replace(/\s+/g, '_');
+          const paperKey = usesRawPaperName(level, board, subject)
+            ? getRawPaperBaseName(fileName).replace(/\s+/g, '_')
+            : `${month} ${year} ${paperStr}`.trim().replace(/\s+/g, '_');
           const qNum = fileName.match(/Q(\d+)$/i)?.[1];
           const basePath = `/pastpapers/${encodeURIComponent(level)}/${encodeURIComponent(board)}/${encodeURIComponent(subject)}/${year}/${encodeURIComponent(paperKey)}/${encodeURIComponent(resolvedUnit)}`;
           return qNum ? `${basePath}?q=${qNum}` : basePath;

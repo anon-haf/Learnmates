@@ -43,6 +43,8 @@ public/Questions/**/*.webp
 # Ignore topical question assets as well since they are served from R2
 public/topicals/
 public/topicals/**
+public/pastpapers/
+public/pastpapers/**
 supabase
 !supabase/
 supabase/*

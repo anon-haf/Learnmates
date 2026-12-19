@@ -145,14 +145,14 @@ const Footer: React.FC<{ isHomePage?: boolean }> = ({ isHomePage = false }) => {
                 className="text-gray-600 dark:text-gray-200 hover:text-blue-400 transition-colors duration-200"
                 onClick={scrollTop}
               >
-                A-Level Cambridge
+                A Level Cambridge
               </Link>
               <Link
                 to="/curriculum/a-level/edexcel"
                 className="text-gray-600 dark:text-gray-200 hover:text-blue-400 transition-colors duration-200"
                 onClick={scrollTop}
               >
-                A-Level Edexcel
+                A Level Edexcel
               </Link>
             </div>
           </div>

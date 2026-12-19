@@ -38,27 +38,27 @@ const COVERS: Cover[] = [
   },
   {
     title: 'AS Physics Definitions',
-    subject: 'A-Level · Cambridge',
+    subject: 'A Level · Cambridge',
     url: '/documents/alevel/cambridge/Physics/AS revision/AS Physics Definitions.pdf',
   },
   {
     title: 'A2 Physics Data Sheet',
-    subject: 'A-Level · Cambridge',
+    subject: 'A Level · Cambridge',
     url: '/documents/physics A2 data sheet.pdf',
   },
   {
     title: 'Electrochemistry',
-    subject: 'A-Level Chemistry · AS',
+    subject: 'A Level Chemistry · AS',
     url: '/documents/alevel/cambridge/Chemistry/AS/6-Electrochemistry/Electrochemistry.pdf',
   },
   {
     title: 'A2 Chemistry Definitions',
-    subject: 'A-Level · Cambridge',
+    subject: 'A Level · Cambridge',
     url: '/documents/alevel/cambridge/Chemistry/A2/A2 revision/A2 Chemistry Definitions.pdf',
   },
   {
     title: 'Motion in a Circle',
-    subject: 'A-Level Physics',
+    subject: 'A Level Physics',
     url: '/documents/alevel/cambridge/Physics/12-Motion in a circle/12 Motion in a circle.pdf',
   },
   {

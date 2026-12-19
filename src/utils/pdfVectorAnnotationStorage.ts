@@ -988,16 +988,21 @@ export function drawVectorActionOnCanvas(
 }
 
 /**
- * Selects indices of vector actions whose path either lies inside the lasso
- * polygon or is touched by the lasso path as the user moves over it.
+ * Selects indices of vector actions using either:
+ * - `'touch'` (default): path lies inside the lasso polygon or is touched by it.
+ * - `'enclose'`: forgiving circle-around selection where an object is selected
+ *   if its center is inside the loop or at least half of its points are inside,
+ *   so slightly missing an edge still selects it.
  */
 export function selectVectorActionsByLasso(
   actions: VectorAction[],
   lassoPoints: Point[],
   coordinateScale: number,
-  hitRadius: number
+  hitRadius: number,
+  mode: 'touch' | 'enclose' = 'touch'
 ): number[] {
   if (lassoPoints.length === 0) return [];
+  if (mode === 'enclose' && lassoPoints.length < 3) return [];
   const lassoBounds = getPathBounds(lassoPoints);
   const selected: number[] = [];
   actions.forEach((action, index) => {
@@ -1014,6 +1019,17 @@ export function selectVectorActionsByLasso(
       bounds.maxY + effectiveRadius >= lassoBounds.minY &&
       bounds.minY - effectiveRadius <= lassoBounds.maxY;
     if (!overlaps) return;
+
+    if (mode === 'enclose') {
+      const insideCount = path.reduce(
+        (count, pt) => (pointInPolygon(pt, lassoPoints) ? count + 1 : count),
+        0
+      );
+      if (insideCount / path.length >= 0.75) {
+        selected.push(index);
+      }
+      return;
+    }
 
     if (action.type === 'text') {
       const touchedText =

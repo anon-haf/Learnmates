@@ -43,6 +43,8 @@ const A4_ASPECT = 297 / 210;
 // re-encode the whole canvas, which is a major source of jank.
 const encodedPreviewKeys = new Set<string>();
 
+import type { PdfLassoMode } from '../utils/pdfDrawingPreferences';
+
 export type DrawTool = 'pen' | 'eraser' | 'line' | 'rectangle' | 'ellipse' | 'text' | 'lasso';
 
 interface PdfDrawablePageProps {
@@ -53,6 +55,7 @@ interface PdfDrawablePageProps {
   /** Percentage (100 = 100%). Drives PDF canvas resolution after zoom settles. */
   renderZoom?: number;
   renderScale?: number;
+  pageBorder?: boolean;
   /**
    * Inline-only: stretch this page's annotation surface to fill the empty
    * space below it so short questions can be annotated in the whitespace.
@@ -65,6 +68,7 @@ interface PdfDrawablePageProps {
   textColor?: string;
   penSize?: number;
   eraserSize?: number;
+  lassoMode?: PdfLassoMode;
   annotationTextSize?: number;
   /** When false, skip the text layer. PDF pixels are unchanged. */
   showTextLayer?: boolean;
@@ -83,8 +87,9 @@ interface PdfDrawablePageProps {
   restoredAnnotation?: StoredAnnotationPage | null;
   getRestoredAnnotation?: () => StoredAnnotationPage | null;
   onPageAspectMeasured?: (pageNumber: number, aspect: number) => void;
-  /** Render an A4 blank white page instead of a PDF page (used for user scratchpad pages). */
+  /** Render a blank white page instead of a PDF page. */
   isBlankPage?: boolean;
+  blankPageAspect?: number;
 }
 
 function shouldAnnotateWithPointer(
@@ -368,6 +373,7 @@ const PdfDrawablePageInner: React.FC<PdfDrawablePageProps> = ({
   pageWidth,
   renderZoom = 100,
   renderScale,
+  pageBorder = false,
   fillContainer = false,
   pdfCacheKey,
   drawingEnabled = false,
@@ -376,6 +382,7 @@ const PdfDrawablePageInner: React.FC<PdfDrawablePageProps> = ({
   textColor = '#000000',
   penSize = 2,
   eraserSize = 20,
+  lassoMode = 'touch',
   annotationTextSize = 12,
   showTextLayer,
   onTextActionSelect,
@@ -390,6 +397,7 @@ const PdfDrawablePageInner: React.FC<PdfDrawablePageProps> = ({
   getRestoredAnnotation,
   onPageAspectMeasured,
   isBlankPage = false,
+  blankPageAspect = A4_ASPECT,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const drawCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -415,6 +423,7 @@ const PdfDrawablePageInner: React.FC<PdfDrawablePageProps> = ({
   const textColorRef = useRef(textColor);
   const penSizeRef = useRef(penSize);
   const eraserSizeRef = useRef(eraserSize);
+  const lassoModeRef = useRef(lassoMode);
   const annotationTextSizeRef = useRef(annotationTextSize);
   const onTextActionSelectRef = useRef(onTextActionSelect);
   const onTextActionUpdateRef = useRef(onTextActionUpdate);
@@ -452,7 +461,9 @@ const PdfDrawablePageInner: React.FC<PdfDrawablePageProps> = ({
   const hasRenderedPdf = renderedPdfIdentity === pdfIdentity;
   const renderIdentityRef = useRef(renderIdentity);
   renderIdentityRef.current = renderIdentity;
-  const [pageHeight, setPageHeight] = useState(() => pageWidth * A4_ASPECT);
+  const [pageHeight, setPageHeight] = useState(() =>
+    pageWidth * (isBlankPage ? blankPageAspect : A4_ASPECT)
+  );
   // On-screen height of the whitespace below the page that should also be
   // drawable (inline mode only). Kept in screen pixels so it can be added to
   // the zoom-scaled page height.
@@ -532,6 +543,7 @@ const PdfDrawablePageInner: React.FC<PdfDrawablePageProps> = ({
     textColorRef.current = textColor;
     penSizeRef.current = penSize;
     eraserSizeRef.current = eraserSize;
+    lassoModeRef.current = lassoMode;
     annotationTextSizeRef.current = annotationTextSize;
     onTextActionSelectRef.current = onTextActionSelect;
     onTextActionUpdateRef.current = onTextActionUpdate;
@@ -546,6 +558,7 @@ const PdfDrawablePageInner: React.FC<PdfDrawablePageProps> = ({
     textColor,
     penSize,
     eraserSize,
+    lassoMode,
     annotationTextSize,
     onTextActionSelect,
     onTextActionUpdate,
@@ -563,7 +576,7 @@ const PdfDrawablePageInner: React.FC<PdfDrawablePageProps> = ({
   }, [getRestoredAnnotation, restoredAnnotation]);
 
   useEffect(() => {
-    setPageHeight(pageWidth * A4_ASPECT);
+    setPageHeight(pageWidth * (isBlankPage ? blankPageAspect : A4_ASPECT));
     drawCtxRef.current = null;
     liveCtxRef.current = null;
     appliedRestoreKeyRef.current = null;
@@ -580,7 +593,7 @@ const PdfDrawablePageInner: React.FC<PdfDrawablePageProps> = ({
       }
       return previous?.pdfKey === pdfCacheKey ? previous : null;
     });
-  }, [pageNumber, pageWidth, displayWidth, pdfCacheKey, pageRenderCacheKey]);
+  }, [pageNumber, pageWidth, displayWidth, pdfCacheKey, pageRenderCacheKey, isBlankPage, blankPageAspect]);
 
   const getDrawContext = useCallback((canvas: HTMLCanvasElement) => {
     if (!drawCtxRef.current) {
@@ -784,7 +797,7 @@ const PdfDrawablePageInner: React.FC<PdfDrawablePageProps> = ({
     ) as HTMLCanvasElement | null;
     if (blankCanvas) {
       const targetW = Math.max(1, Math.round(displayWidth * outputDevicePixelRatio));
-      const targetH = Math.max(1, Math.round(displayWidth * A4_ASPECT * outputDevicePixelRatio));
+      const targetH = Math.max(1, Math.round(displayWidth * blankPageAspect * outputDevicePixelRatio));
       if (blankCanvas.width !== targetW || blankCanvas.height !== targetH) {
         blankCanvas.width = targetW;
         blankCanvas.height = targetH;
@@ -804,6 +817,7 @@ const PdfDrawablePageInner: React.FC<PdfDrawablePageProps> = ({
     });
   }, [
     isBlankPage,
+    blankPageAspect,
     renderIdentity,
     pdfIdentity,
     displayWidth,
@@ -1833,7 +1847,8 @@ const PdfDrawablePageInner: React.FC<PdfDrawablePageProps> = ({
           stored.actions,
           lassoStored,
           coordScale,
-          hitRadius
+          hitRadius,
+          lassoModeRef.current
         );
         if (indices.length > 0) {
           const bounds = getVectorActionsBounds(stored.actions, indices, coordScale);
@@ -2142,7 +2157,7 @@ const PdfDrawablePageInner: React.FC<PdfDrawablePageProps> = ({
         ref={containerRef}
         className={`pdf-viewer-page relative origin-top-left rounded ${
           rendered || mode === 'inline' ? 'bg-white' : 'bg-gray-200 dark:bg-gray-800'
-        }`}
+        } ${pageBorder ? 'outline outline-1 outline-gray-300 dark:outline-gray-600' : ''}`}
         style={{
           transform: `scale(calc(var(--pdf-zoom, 1) / ${renderZoomFactor}))`,
           transformOrigin: 'top left',
@@ -2162,7 +2177,7 @@ const PdfDrawablePageInner: React.FC<PdfDrawablePageProps> = ({
             className="react-pdf__Page__canvas bg-white block"
             style={{
               width: `${displayWidth}px`,
-              height: `${Math.round(displayWidth * A4_ASPECT)}px`,
+              height: `${Math.round(displayWidth * blankPageAspect)}px`,
             }}
           />
         ) : (
@@ -2499,7 +2514,9 @@ function pdfDrawablePagePropsAreEqual(
   if (prev.pageNumber !== next.pageNumber) return false;
   if (prev.pageWidth !== next.pageWidth) return false;
   if (prev.fillContainer !== next.fillContainer) return false;
+  if (prev.pageBorder !== next.pageBorder) return false;
   if (prev.isBlankPage !== next.isBlankPage) return false;
+  if (prev.blankPageAspect !== next.blankPageAspect) return false;
   if (prev.pdfCacheKey !== next.pdfCacheKey) return false;
   if (prev.drawingEnabled !== next.drawingEnabled) return false;
   if (prev.allowTouchNavigation !== next.allowTouchNavigation) return false;
@@ -2508,6 +2525,7 @@ function pdfDrawablePagePropsAreEqual(
   if (prev.textColor !== next.textColor) return false;
   if (prev.penSize !== next.penSize) return false;
   if (prev.eraserSize !== next.eraserSize) return false;
+  if (prev.lassoMode !== next.lassoMode) return false;
   if (prev.annotationTextSize !== next.annotationTextSize) return false;
   const prevRenderZoom = prev.renderScale != null ? prev.renderScale * 100 : (prev.renderZoom ?? 100);
   const nextRenderZoom = next.renderScale != null ? next.renderScale * 100 : (next.renderZoom ?? 100);

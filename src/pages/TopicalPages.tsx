@@ -32,6 +32,11 @@ import FilterBar from '../components/topical/FilterBar';
 import MatchesViewerPanel from '../components/topical/MatchesViewerPanel';
 import { useRouteBase, withBase } from '../utils/routeBase';
 import { loadCompletedQuestions } from '../utils/questionProgress';
+import {
+  loadTopicalExportPreferences,
+  saveTopicalExportPreferences,
+  type TopicalExportPreferences,
+} from '../utils/topicalExportPreferences';
 
 
 const containerVariants = {
@@ -387,28 +392,36 @@ const TopicalPages: React.FC = () => {
   const [isExporting, setIsExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState<{ current: number; total: number } | null>(null);
   const [loadFeedback, setLoadFeedback] = useState<string | null>(null);
-  const [extraPageEnabled, setExtraPageEnabled] = useState(false);
-  const [headerPageEnabled, setHeaderPageEnabled] = useState(true);
-  const [headerSize, setHeaderSize] = useState<number>(25);
-  const [worksheetEnabled, setWorksheetEnabled] = useState(true);
-  const [interleaveMsEnabled, setInterleaveMsEnabled] = useState(false);
-  const [headerSeparatePageEnabled, setHeaderSeparatePageEnabled] = useState(false);
-  const [defaultFormatEnabled, setDefaultFormatEnabled] = useState<boolean>(() => {
-    const saved = localStorage.getItem('topical_export_default_format');
-    return saved !== null ? saved === 'true' : true;
-  });
+  const [exportPreferences, setExportPreferences] = useState(loadTopicalExportPreferences);
+  const {
+    extraPageEnabled,
+    headerPageEnabled,
+    headerSize,
+    worksheetEnabled,
+    interleaveMsEnabled,
+    headerSeparatePageEnabled,
+    defaultFormatEnabled,
+  } = exportPreferences;
+  const setExportPreference = <K extends keyof TopicalExportPreferences,>(
+    key: K,
+    value: TopicalExportPreferences[K]
+  ) => setExportPreferences(previous => ({ ...previous, [key]: value }));
   const [loadId, setLoadId] = useState<number>(0);
 
+  useEffect(() => {
+    saveTopicalExportPreferences(exportPreferences);
+  }, [exportPreferences]);
+
   const handleDefaultFormatToggle = (enabled: boolean) => {
-    setDefaultFormatEnabled(enabled);
-    localStorage.setItem('topical_export_default_format', String(enabled));
+    setExportPreference('defaultFormatEnabled', enabled);
   };
 
   const handleWorksheetToggle = (enabled: boolean) => {
-    setWorksheetEnabled(enabled);
-    if (!enabled) {
-      setHeaderPageEnabled(true);
-    }
+    setExportPreferences(previous => ({
+      ...previous,
+      worksheetEnabled: enabled,
+      headerPageEnabled: enabled ? previous.headerPageEnabled : true,
+    }));
   };
 
   const {
@@ -447,9 +460,6 @@ const TopicalPages: React.FC = () => {
     setHasLoadedOnce(false);
     setPickerCollapsed(false);
     setLoadFeedback(null);
-    setExtraPageEnabled(false);
-    setHeaderPageEnabled(true);
-    setHeaderSize(25);
     resetResults();
     setMcqFilterState('all');
     setPaperFilterState(new Set(getDefaultPaperOptions(selectedLevel, selectedBoard, selectedSubject)));
@@ -1009,15 +1019,15 @@ const TopicalPages: React.FC = () => {
     <motion.div variants={containerVariants} initial="hidden" animate="visible" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
       <Helmet>
         <title>Topical Questions Generator | Learnmates</title>
-        <meta name="description" content="Generate topical questions from structured IGCSE/A-Level configuration, with filtered past paper questions and downloadable PDFs." />
-        <meta name="keywords" content="Learnmates, topical questions, past papers, IGCSE, A-Level, curriculum, practice questions, exam preparation" />
+        <meta name="description" content="Generate topical questions from structured IGCSE/A Level configuration, with filtered past paper questions and downloadable PDFs." />
+        <meta name="keywords" content="Learnmates, topical questions, past papers, IGCSE, A Level, curriculum, practice questions, exam preparation" />
         <meta property="og:title" content="Topical Questions Generator | Learnmates" />
-        <meta property="og:description" content="Generate topical questions from structured IGCSE/A-Level configuration, with filtered past paper questions and downloadable PDFs." />
+        <meta property="og:description" content="Generate topical questions from structured IGCSE/A Level configuration, with filtered past paper questions and downloadable PDFs." />
         <meta property="og:type" content="website" />
         <meta property="og:url" content="https://www.learnmates.org/topicals" />
         <meta name="twitter:card" content="summary_large_image" />
         <meta name="twitter:title" content="Topical Questions Generator | Learnmates" />
-        <meta name="twitter:description" content="Generate topical questions from structured IGCSE/A-Level configuration, with filtered past paper questions and downloadable PDFs." />
+        <meta name="twitter:description" content="Generate topical questions from structured IGCSE/A Level configuration, with filtered past paper questions and downloadable PDFs." />
       </Helmet>
 
       <motion.div variants={itemVariants}>
@@ -1194,21 +1204,21 @@ const TopicalPages: React.FC = () => {
                       loadFeedback={loadFeedback}
                       showExtraPageOption={showExtraPageOption}
                       extraPageEnabled={extraPageEnabled}
-                      onExtraPageToggle={setExtraPageEnabled}
+                      onExtraPageToggle={enabled => setExportPreference('extraPageEnabled', enabled)}
                       showHeaderOptions={true}
                       headerPageEnabled={headerPageEnabled}
-                      onHeaderPageToggle={setHeaderPageEnabled}
+                      onHeaderPageToggle={enabled => setExportPreference('headerPageEnabled', enabled)}
                       headerSize={headerSize}
-                      onHeaderSizeChange={setHeaderSize}
+                      onHeaderSizeChange={size => setExportPreference('headerSize', size)}
                       showWorksheetOption={true}
                       worksheetEnabled={worksheetEnabled}
                       onWorksheetToggle={handleWorksheetToggle}
                       interleaveMsEnabled={interleaveMsEnabled}
-                      onInterleaveMsToggle={setInterleaveMsEnabled}
+                      onInterleaveMsToggle={enabled => setExportPreference('interleaveMsEnabled', enabled)}
                       defaultFormatEnabled={defaultFormatEnabled}
                       onDefaultFormatToggle={handleDefaultFormatToggle}
                       headerSeparatePageEnabled={headerSeparatePageEnabled}
-                      onHeaderSeparatePageToggle={setHeaderSeparatePageEnabled}
+                      onHeaderSeparatePageToggle={enabled => setExportPreference('headerSeparatePageEnabled', enabled)}
                       loadId={loadId}
                     />
                   </div>

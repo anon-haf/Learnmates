@@ -82,11 +82,11 @@ interface PastPaperDocument {
 
 const SUBJECTS = [
   { value: 'IG_Phy', label: 'IGCSE Physics', shortLabel: 'IG Phy', icon: Rocket, theme: 'physics', level: 'IGCSE', subjectName: 'Physics' },
-  { value: 'A_Phy', label: 'A-Level Physics', shortLabel: 'AL Phy', icon: Rocket, theme: 'physics', level: 'A-Level', subjectName: 'Physics' },
+  { value: 'A_Phy', label: 'A Level Physics', shortLabel: 'AL Phy', icon: Rocket, theme: 'physics', level: 'A-Level', subjectName: 'Physics' },
   { value: 'IG_Chem', label: 'IGCSE Chemistry', shortLabel: 'IG Chem', icon: FlaskConical, theme: 'chemistry', level: 'IGCSE', subjectName: 'Chemistry' },
-  { value: 'A_Chem', label: 'A-Level Chemistry', shortLabel: 'AL Chem', icon: FlaskConical, theme: 'chemistry', level: 'A-Level', subjectName: 'Chemistry' },
+  { value: 'A_Chem', label: 'A Level Chemistry', shortLabel: 'AL Chem', icon: FlaskConical, theme: 'chemistry', level: 'A-Level', subjectName: 'Chemistry' },
   { value: 'IG_Bio', label: 'IGCSE Biology', shortLabel: 'IG Bio', icon: Dna, theme: 'biology', level: 'IGCSE', subjectName: 'Biology' },
-  { value: 'A_Bio', label: 'A-Level Biology', shortLabel: 'AL Bio', icon: Dna, theme: 'biology', level: 'A-Level', subjectName: 'Biology' },
+  { value: 'A_Bio', label: 'A Level Biology', shortLabel: 'AL Bio', icon: Dna, theme: 'biology', level: 'A-Level', subjectName: 'Biology' },
   { value: 'IAL_Chem', label: 'Edexcel IAL Chemistry', shortLabel: 'IAL Chem', icon: FlaskConical, theme: 'chemistry', level: 'IAL', subjectName: 'Chemistry' },
   { value: 'IAL_Phy', label: 'Edexcel IAL Physics', shortLabel: 'IAL Phy', icon: Rocket, theme: 'physics', level: 'IAL', subjectName: 'Physics' },
   { value: 'IAL_Bio', label: 'Edexcel IAL Biology', shortLabel: 'IAL Bio', icon: Dna, theme: 'biology', level: 'IAL', subjectName: 'Biology' },
@@ -1671,7 +1671,7 @@ const AiChat: React.FC = () => {
     <div className={`flex h-[calc(100dvh-5rem)] lg:h-[calc(100vh-5rem)] text-slate-900 dark:text-slate-100 overflow-hidden bg-slate-50 dark:bg-slate-950 relative theme-${activeSubject?.theme ?? 'physics'}`}>
       <Helmet>
         <title>AI Tutor | Learnmates</title>
-        <meta name="description" content="Ask your IGCSE and A-Level science questions and get instant, curriculum-aligned answers with Learnmates AI Tutor." />
+        <meta name="description" content="Ask your IGCSE and A Level science questions and get instant, curriculum-aligned answers with Learnmates AI Tutor." />
       </Helmet>
 
       {/* ── Unified Sidebar (Sections + Chats) ── */}
@@ -2109,7 +2109,7 @@ const AiChat: React.FC = () => {
                 </h1>
                 <p className="text-sm sm:text-base text-slate-500 dark:text-slate-400 max-w-lg leading-relaxed text-center mb-8">
                   Ask questions, check your working, and get mark-scheme aligned help for the{' '}
-                  {activeSubject.level === 'IAL' ? 'Edexcel International A-Level' : `Cambridge ${activeSubject.level}`}{' '}
+                  {activeSubject.level === 'IAL' ? 'Edexcel International A Level' : `Cambridge ${activeSubject.level === 'A-Level' ? 'A Level' : activeSubject.level}`}{' '}
                   {activeSubject.subjectName} syllabus.
                 </p>
 

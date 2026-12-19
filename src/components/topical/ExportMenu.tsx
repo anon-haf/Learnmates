@@ -33,6 +33,8 @@ interface ExportMenuProps {
   onDefaultFormatToggle?: (enabled: boolean) => void;
   headerSeparatePageEnabled?: boolean;
   onHeaderSeparatePageToggle?: (enabled: boolean) => void;
+  /** Render a smaller trigger button, for tight inline contexts. */
+  compact?: boolean;
 }
 
 const DEFAULT_FORMAT_EXPLANATION =

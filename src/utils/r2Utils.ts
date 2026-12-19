@@ -37,7 +37,8 @@ const r2BlobCache = new Map<string, Promise<Blob | null>>();
 const isR2ManagedAssetPath = (localPath: string) => {
   const stripped = localPath.replace(/^\/+/, ''); // remove any leading slashes
   return stripped.startsWith('Questions/') || stripped.includes('/Questions/') ||
-         stripped.startsWith('topicals/') || stripped.includes('/topicals/');
+         stripped.startsWith('topicals/') || stripped.includes('/topicals/') ||
+         stripped.startsWith('pastpapers/') || stripped.includes('/pastpapers/');
 };
 
 function normalizeR2AssetUrl(value: string): string | null {
@@ -108,10 +109,10 @@ export function encodeR2Path(filePath: string): string {
 
 /**
  * Transform a local file path to an R2 URL
- * Only applies to /Questions/ directory
+ * Applies to managed Questions, topicals, and pastpapers asset paths.
  * 
- * @param localPath - Local file path (e.g., '/Questions/alevel/cambridge/physics/MCQ/9702_p1 forces, density & pressure.pdf')
- * @returns R2 URL (e.g., 'https://learnmates.org/Questions/alevel/cambridge/physics/MCQ/9702_p1%20forces%2Cdensity%20%26%20pressure.pdf')
+ * @param localPath - Asset path (e.g., 'Questions/alevel/cambridge/physics/MCQ/9702_p1 forces, density & pressure.pdf')
+ * @returns R2 URL, or null when the path is not a managed asset.
  */
 export function getR2Url(localPath: string): string | null {
   // Normalize absolute LearnMates / assets URLs to the canonical R2 asset host.
@@ -137,7 +138,7 @@ export function getR2Url(localPath: string): string | null {
     }
   }
 
-  // Only handle Questions/topicals asset directories
+  // Only handle managed asset directories
   if (!isR2ManagedAssetPath(pathToTransform)) {
     return null;
   }
@@ -180,7 +181,7 @@ export async function resolveFromR2(localPath: string): Promise<string | null> {
     return normalizedAbsoluteUrl;
   }
 
-  // Resolve Questions/topicals assets from R2 only
+  // Resolve Questions, topicals, and pastpapers assets from R2 only
   const normalizedPath = localPath.startsWith('http://') || localPath.startsWith('https://')
     ? (() => {
         try {
@@ -209,7 +210,7 @@ export async function resolveFromR2(localPath: string): Promise<string | null> {
 
 /**
  * Dual-path file resolution:
- * For /Questions/ directory: Go directly to R2 (files are stored there, skip local check)
+ * For managed asset directories: Go directly to R2 (files are stored there, skip local check)
  * For other paths: Try local first, then R2 fallback
  * 
  * @param localPath - Local file path or already-resolved R2 URL
@@ -221,15 +222,15 @@ export async function resolveFileUrl(localPath: string): Promise<string> {
     return localPath;
   }
   
-  // For Questions/topicals assets, go directly to R2 (skip local check since files are stored in R2)
+  // For managed assets, go directly to R2 (skip local check since files are stored in R2)
   if (isR2ManagedAssetPath(localPath)) {
     const r2Url = await resolveFromR2(localPath);
     if (r2Url) {
-      console.log(`[R2 Utils] Using R2 URL directly for Questions path (skipped local check): ${r2Url}`);
+      console.log(`[R2 Utils] Using R2 URL directly for managed asset (skipped local check): ${r2Url}`);
       return r2Url;
     }
     // If R2 URL not available, return local path (will be handled by MediaViewer)
-    console.warn(`[R2 Utils] R2 URL not available for Questions path, returning local: ${localPath}`);
+    console.warn(`[R2 Utils] R2 URL not available for managed asset, returning local: ${localPath}`);
     return localPath;
   }
 

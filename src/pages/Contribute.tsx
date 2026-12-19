@@ -20,7 +20,7 @@ const Contribute: React.FC = () => {
       title: "Content & Education",
       desc: "Create and curate lessons, notes, and quizzes.",
       details: {
-        description: "Review, curate, and ensure quality of educational content across our platform. You'll review submitted educational materials for accuracy, verify curriculum alignment with IGCSE/A-Level standards, provide constructive feedback to contributors, organize and categorize content, and suggest improvements for submitted resources."
+        description: "Review, curate, and ensure quality of educational content across our platform. You'll review submitted educational materials for accuracy, verify curriculum alignment with IGCSE/A Level standards, provide constructive feedback to contributors, organize and categorize content, and suggest improvements for submitted resources."
       }
     },
     {
@@ -139,7 +139,7 @@ const Contribute: React.FC = () => {
             <ul className="space-y-2 text-sm text-gray-600 dark:text-gray-300">
               <li className="flex items-start gap-2">
                 <CheckCircle className="w-4 h-4 text-green-600 mt-0.5 flex-shrink-0" />
-                IGCSE/A-Level curriculum aligned
+                IGCSE/A Level curriculum aligned
               </li>
               <li className="flex items-start gap-2">
                 <CheckCircle className="w-4 h-4 text-green-600 mt-0.5 flex-shrink-0" />

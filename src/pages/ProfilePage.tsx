@@ -30,6 +30,7 @@ import { type BoardKey } from "../utils/curriculumData";
 import { useAuth } from "../context/AuthContext";
 import { useUser } from "../context/UserContext";
 import { useAds } from "../context/AdsContext";
+import { usePreferGeneratedPastpapers } from "../utils/pastpaperPreferences";
 import { useUserRole } from "../hooks/useUserRole";
 import {
   fetchProfile,
@@ -58,6 +59,14 @@ import { getMateLevel, MATE_LEVELS } from "../lib/mate-levels";
 const ALL_BOARDS: BoardKey[] = ["cambridge", "edexcel"];
 
 const LEVEL_OPTIONS = ["IGCSE", "A-Level"];
+
+const normalizeProfileLevel = (level: string | null): string | null => {
+  if (!level) return null;
+  const normalized = level.trim().toLowerCase();
+  if (normalized === "a-level" || normalized === "alevel" || normalized === "a level") return "A-Level";
+  if (normalized === "igcse") return "IGCSE";
+  return level;
+};
 
 const SESSION_RULES: { value: string; boards: BoardKey[] }[] = [
   { value: "Oct/Nov", boards: ["cambridge", "edexcel"] },
@@ -125,6 +134,8 @@ const ProfilePage = () => {
   const navigate = useNavigate();
   const { isReducedMotion, setIsReducedMotion } = useReducedMotion();
   const { adsEnabled, setAdsEnabled } = useAds();
+  const { preferGeneratedPastpapers, setPreferGeneratedPastpapers } = usePreferGeneratedPastpapers();
+  const [isSavingPastpaperPref, setIsSavingPastpaperPref] = useState(false);
   const shortcutPreferences = useShortcutPreferences();
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [favoriteSubjects, setFavoriteSubjects] = useState<FavoriteSubject[]>(
@@ -173,7 +184,7 @@ const ProfilePage = () => {
         setProfile(profileData);
         setFavoriteSubjects(subjects);
         setDisplayName(profileData?.name || user?.name || "");
-        setSelectedLevel(profileData?.study_level ?? null);
+        setSelectedLevel(normalizeProfileLevel(profileData?.study_level ?? null));
         setSelectedBoards((profileData?.boards ?? []) as BoardKey[]);
         setSelectedSession(profileData?.exam_session ?? null);
         setAvatarUrl(profileData?.avatar_url ?? null);
@@ -426,6 +437,18 @@ const ProfilePage = () => {
       }
     } finally {
       setIsSavingAds(false);
+    }
+  };
+
+  const handleTogglePreferGeneratedPastpapers = async () => {
+    setIsSavingPastpaperPref(true);
+    try {
+      const { error } = await setPreferGeneratedPastpapers(!preferGeneratedPastpapers);
+      if (error) {
+        console.error("Failed to update past paper preference:", error);
+      }
+    } finally {
+      setIsSavingPastpaperPref(false);
     }
   };
 
@@ -698,7 +721,7 @@ const ProfilePage = () => {
               <option value="">Select a level</option>
               {LEVEL_OPTIONS.map((level) => (
                 <option key={level} value={level}>
-                  {level}
+                  {level === "A-Level" ? "A Level" : level}
                 </option>
               ))}
             </select>
@@ -1020,7 +1043,7 @@ const ProfilePage = () => {
         {/* stat strip */}
         <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-gray-100 dark:divide-gray-700 bg-white dark:bg-gray-800/80 rounded-b-[28px]">
           {[
-            { icon: BarChart3, label: "Level", value: selectedLevel || "—" },
+            { icon: BarChart3, label: "Level", value: selectedLevel === "A-Level" ? "A Level" : selectedLevel || "—" },
             { icon: Calendar, label: "Session", value: selectedSession || "—" },
             {
               icon: Building2,
@@ -1349,6 +1372,35 @@ const ProfilePage = () => {
                 <span
                   className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
                     isReducedMotion ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+            <div className="flex items-center justify-between p-4 rounded-xl bg-gray-50 dark:bg-gray-700/50 border border-gray-100 dark:border-gray-700">
+              <div className="flex-1 min-w-0 pr-4">
+                <p className="font-medium text-gray-900 dark:text-white">
+                  Prefer generated past papers
+                </p>
+                <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                  Recommended by Learnmates — generates full papers and downloads from individual questions first, reducing length and removing unnecessary pages instead of using the prebuilt PDF.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={preferGeneratedPastpapers}
+                aria-label="Prefer generated past papers"
+                disabled={isSavingPastpaperPref}
+                onClick={handleTogglePreferGeneratedPastpapers}
+                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-blue-400 focus:ring-offset-2 dark:focus:ring-offset-slate-800 disabled:opacity-60 ${
+                  preferGeneratedPastpapers
+                    ? 'bg-blue-600'
+                    : 'bg-slate-200 dark:bg-slate-600'
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                    preferGeneratedPastpapers ? 'translate-x-6' : 'translate-x-1'
                   }`}
                 />
               </button>

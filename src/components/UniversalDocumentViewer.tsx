@@ -48,6 +48,10 @@ import {
   DraftingCompass,
   Lasso,
   Plus,
+  Info,
+  Lock,
+  Unlock,
+  Check,
 } from 'lucide-react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { PdfDocumentSkeleton } from './PdfPageSkeleton';
@@ -81,9 +85,17 @@ import {
   PDF_PEN_SIZE_MAX,
   PDF_PEN_SIZE_MIN,
   PDF_PEN_SIZE_STEP,
+  penSizeToStrokeUnits,
   savePdfDrawingPreferences,
 } from '../utils/pdfDrawingPreferences';
-import type { PdfDrawingPreferences } from '../utils/pdfDrawingPreferences';
+import type { PdfDrawingPreferences, PdfLassoMode } from '../utils/pdfDrawingPreferences';
+import {
+  ANNOTATION_TEXT_BASE_SIZE,
+  ANNOTATION_TEXT_SIZE_MAX_LEVEL,
+  ANNOTATION_TEXT_SIZE_MIN_LEVEL,
+  annotationTextSizeForLevel,
+  levelForAnnotationTextSize,
+} from '../utils/pdfAnnotationMetrics';
 
 type PdfFileSource = string | { data: Uint8Array };
 
@@ -101,6 +113,8 @@ export interface UniversalDocumentViewerProps {
   readOnly?: boolean;
   /** Background of the area around the PDF pages. `light` renders a white surface. */
   surface?: 'dark' | 'light';
+  /** Draw an outline around each PDF page. */
+  pageBorder?: boolean;
 
   pdfUrl: string;
   fileName?: string;
@@ -118,11 +132,18 @@ export interface UniversalDocumentViewerProps {
   onAddBlankPage?: () => void;
   /** Optional callback to remove the last added blank page. */
   onRemoveLastBlankPage?: () => void;
+  /** Side pages associated with each document page. */
+  sideBlankPages?: Record<number, { left: boolean; right: boolean }>;
+  onSideBlankPageChange?: (
+    pageNumber: number,
+    side: 'left' | 'right',
+    enabled: boolean
+  ) => void;
   /** Prepend Cambridge A-Level Chemistry Paper 1 (<=2018) Section B rubric above page 1. */
   prependCambridgeChemSectionB?: boolean;
 }
 
-const MIN_ZOOM = 50;
+const MIN_ZOOM = 25;
 const MAX_ZOOM = 500;
 const PDF_RENDER_ZOOM = 100;
 const A4_ASPECT = 297 / 210;
@@ -137,17 +158,18 @@ const isShapeTool = (tool: DrawTool) =>
 
 type PillPopupSide = 'top' | 'bottom' | 'left' | 'right';
 type PillPopupAlign = 'start' | 'center' | 'end';
-type PillPopupTool = 'pen' | 'shapes' | 'eraser' | 'text' | 'geometry' | 'more';
+type PillPopupTool = 'pen' | 'shapes' | 'eraser' | 'text' | 'lasso' | 'geometry' | 'more';
 
 // Approximate popover sizes (px, border-box) used to decide which side of the
 // pill has enough room to show the menu without it being clipped.
 const PILL_POPUP_SIZES: Record<PillPopupTool, { w: number; h: number }> = {
   pen: { w: 230, h: 110 },
   shapes: { w: 250, h: 150 },
-  text: { w: 250, h: 150 },
+  text: { w: 216, h: 85 },
   eraser: { w: 200, h: 90 },
-  geometry: { w: 240, h: 190 },
-  more: { w: 280, h: 250 },
+  lasso: { w: 192, h: 100 },
+  geometry: { w: 192, h: 155 },
+  more: { w: 224, h: 225 },
 };
 
 // Geometry instruments offered by the pill: ruler, protractor and compass.
@@ -196,11 +218,22 @@ export type SharedPillTimer = {
   onToggle: () => void;
 };
 
+// Where the floating pill has been parked. Kept in the provider (not the
+// viewer) so it survives the viewer remounting, e.g. when moving to the next
+// question while staying in the same pane.
+export type PillPlacement = {
+  pos: { x: number; y: number } | null;
+  wall: 'left' | 'right' | 'top' | 'bottom' | null;
+  locked?: boolean;
+};
+
 type SharedPillContextValue = {
   activeId: string;
   setActiveId: (id: string) => void;
   registerViewer: (id: string) => void;
   unregisterViewer: (id: string) => void;
+  pillPlacement: Record<string, PillPlacement>;
+  setPillPlacement: (id: string, placement: PillPlacement) => void;
   drawingEnabled: boolean;
   setDrawingEnabled: React.Dispatch<React.SetStateAction<boolean>>;
   drawTool: DrawTool;
@@ -235,6 +268,20 @@ export const SharedPillProvider: React.FC<{
     if (viewersRef.current.delete(id)) setVersion(v => v + 1);
   }, []);
 
+  // Persisted pill placements, keyed by viewer group so each pane keeps its
+  // own spot even across remounts (e.g. navigating to another question).
+  const [pillPlacement, setPillPlacementState] = useState<Record<string, PillPlacement>>({});
+  const setPillPlacement = useCallback((id: string, placement: PillPlacement) => {
+    setPillPlacementState(current => {
+      const prev = current[id];
+      const samePos =
+        (!prev?.pos && !placement.pos) ||
+        (prev?.pos && placement.pos && prev.pos.x === placement.pos.x && prev.pos.y === placement.pos.y);
+      if (prev && prev.wall === placement.wall && Boolean(prev.locked) === Boolean(placement.locked) && samePos) return current;
+      return { ...current, [id]: placement };
+    });
+  }, []);
+
   // A viewer may remount (e.g. changing questions) without the user switching
   // panes; only fall back to another viewer once the dust has settled.
   useEffect(() => {
@@ -258,7 +305,7 @@ export const SharedPillProvider: React.FC<{
     savePdfDrawingPreferences(drawingPreferences);
   }, [drawingPreferences]);
   const [textColor, setTextColor] = useState('#000000');
-  const [annotationTextSize, setAnnotationTextSize] = useState(12);
+  const [annotationTextSize, setAnnotationTextSize] = useState(ANNOTATION_TEXT_BASE_SIZE);
 
   const value = useMemo<SharedPillContextValue>(
     () => ({
@@ -266,6 +313,8 @@ export const SharedPillProvider: React.FC<{
       setActiveId,
       registerViewer,
       unregisterViewer,
+      pillPlacement,
+      setPillPlacement,
       drawingEnabled,
       setDrawingEnabled,
       drawTool,
@@ -282,6 +331,8 @@ export const SharedPillProvider: React.FC<{
       activeId,
       registerViewer,
       unregisterViewer,
+      pillPlacement,
+      setPillPlacement,
       drawingEnabled,
       drawTool,
       drawingPreferences,
@@ -300,7 +351,11 @@ const iconBtn =
 const iconBtnActive = 'bg-blue-600 text-white';
 const iconBtnIdle = 'text-gray-300 hover:bg-gray-700';
 const toolbarIconSize = 'w-4 h-4 sm:w-5 sm:h-5';
-const pillIconSize = 'w-3.5 h-3.5 sm:w-4 sm:h-4';
+// The floating pill hovers over the page, so it and its buttons/icons run a
+// touch smaller than the modal toolbar to stay out of the way.
+const pillIconBtn =
+  'p-1 sm:p-1.5 rounded transition disabled:opacity-40 disabled:cursor-not-allowed';
+const pillIconSize = 'w-3 h-3 sm:w-3.5 sm:h-3.5';
 
 // Memoized PdfDrawablePage with custom comparator
 const MemoizedPdfDrawablePage = React.memo(
@@ -316,6 +371,7 @@ const MemoizedPdfDrawablePage = React.memo(
       prevProps.textColor === nextProps.textColor &&
       prevProps.penSize === nextProps.penSize &&
       prevProps.eraserSize === nextProps.eraserSize &&
+      prevProps.lassoMode === nextProps.lassoMode &&
       prevProps.annotationTextSize === nextProps.annotationTextSize &&
       prevProps.allowTouchNavigation === nextProps.allowTouchNavigation &&
       prevProps.renderScale === nextProps.renderScale &&
@@ -347,6 +403,7 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
   hideToolbar = false,
   readOnly = false,
   surface = 'dark',
+  pageBorder = false,
   pdfUrl,
   fileName = 'document.pdf',
   onClose,
@@ -355,6 +412,8 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
   extraBlankPages = 0,
   onAddBlankPage,
   onRemoveLastBlankPage,
+  sideBlankPages = {},
+  onSideBlankPageChange,
   prependCambridgeChemSectionB = false,
 }) => {
   // When nested in a SharedPillProvider the annotation state is hoisted to the
@@ -431,8 +490,13 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
   const [localDrawingPreferences, setLocalDrawingPreferences] =
     useState<PdfDrawingPreferences>(loadPdfDrawingPreferences);
   const drawingPreferences = sharedPill ? sharedPill.drawingPreferences : localDrawingPreferences;
-  const { penColor, penSize, eraserSize, handMode: touchScrollInDrawMode } =
+  const { penColor, penSize, eraserSize, handMode: touchScrollInDrawMode, lassoMode } =
     drawingPreferences;
+  const effectivePenSize = penSizeToStrokeUnits(penSize);
+  const sliderTrackStyle = (value: number, min: number, max: number): React.CSSProperties =>
+    ({
+      '--lm-slider-pct': `${max > min ? ((value - min) / (max - min)) * 100 : 0}%`,
+    }) as React.CSSProperties;
   const updateDrawingPreferences = useCallback(
     (updates: Partial<PdfDrawingPreferences>) => {
       if (sharedPill) {
@@ -455,6 +519,10 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
     (value: number) => updateDrawingPreferences({ eraserSize: value }),
     [updateDrawingPreferences]
   );
+  const setLassoMode = useCallback(
+    (value: PdfLassoMode) => updateDrawingPreferences({ lassoMode: value }),
+    [updateDrawingPreferences]
+  );
   const toggleTouchScrollInDrawMode = useCallback(() => {
     updateDrawingPreferences({ handMode: !touchScrollInDrawMode });
   }, [updateDrawingPreferences, touchScrollInDrawMode]);
@@ -464,7 +532,7 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
   const [localTextColor, setLocalTextColor] = useState('#000000');
   const textColor = sharedPill ? sharedPill.textColor : localTextColor;
   const setTextColor = sharedPill ? sharedPill.setTextColor : setLocalTextColor;
-  const [localAnnotationTextSize, setLocalAnnotationTextSize] = useState(12);
+  const [localAnnotationTextSize, setLocalAnnotationTextSize] = useState(ANNOTATION_TEXT_BASE_SIZE);
   const annotationTextSize = sharedPill ? sharedPill.annotationTextSize : localAnnotationTextSize;
   const setAnnotationTextSize = sharedPill
     ? sharedPill.setAnnotationTextSize
@@ -481,7 +549,7 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
   const [storedPages, setStoredPages] = useState<Record<number, StoredAnnotationPage>>({});
   const [showSaveDialog, setShowSaveDialog] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
-  const [activeDropdown, setActiveDropdown] = useState<'pen' | 'shapes' | 'eraser' | 'text' | 'geometry' | null>(null);
+  const [activeDropdown, setActiveDropdown] = useState<'pen' | 'shapes' | 'eraser' | 'text' | 'lasso' | 'geometry' | null>(null);
   // Geometry instruments (ruler / protractor / compass) are draggable overlays
   // rather than ink annotations, so they live outside the drawing tool state.
   // Several can be placed at once; each instance keeps its own position.
@@ -491,10 +559,22 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
   // and rotates to match the wall it sticks to (vertical on left/right,
   // horizontal on top/bottom).
   const [pillMenuOpen, setPillMenuOpen] = useState(false);
-  const [pillPos, setPillPos] = useState<{ x: number; y: number } | null>(null);
+  const [openInfoId, setOpenInfoId] = useState<string | null>(null);
+  // Restore the pill's saved spot (position + wall + lock) so it doesn't jump back to
+  // its default corner when the viewer remounts, e.g. moving to the next
+  // question while the same pane keeps ownership of the pill.
+  const savedPillPlacement = sharedPill?.pillPlacement[groupViewerId];
+  const savedPillWall: 'left' | 'right' | 'top' | 'bottom' | null =
+    savedPillPlacement?.wall ?? null;
+  const [pillPos, setPillPos] = useState<{ x: number; y: number } | null>(
+    savedPillPlacement?.pos ?? null
+  );
   const [pillDragging, setPillDragging] = useState(false);
-  const [pillWall, setPillWall] = useState<'left' | 'right' | 'top' | 'bottom' | null>(null);
-  const [pillSnap, setPillSnap] = useState<{ wall: 'left' | 'right' | 'top' | 'bottom' } | null>(null);
+  const [pillLocked, setPillLocked] = useState<boolean>(savedPillPlacement?.locked ?? false);
+  const [pillWall, setPillWall] = useState<'left' | 'right' | 'top' | 'bottom' | null>(savedPillWall);
+  const [pillSnap, setPillSnap] = useState<{ wall: 'left' | 'right' | 'top' | 'bottom' } | null>(
+    savedPillWall ? { wall: savedPillWall } : null
+  );
   // Which side each popover opens toward, chosen from the room actually
   // available so the menu is never clipped by the viewer bounds.
   const [pillPopup, setPillPopup] = useState<{
@@ -519,6 +599,16 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
     setActiveDropdown(null);
     setPillMenuOpen(false);
   }, [sharedPill, isPillGroupActive]);
+
+  // Mirror the pill placement into the shared store so it survives a remount
+  // (e.g. navigating to the next question). Skip mid-drag frames so the sibling
+  // pane isn't re-rendered on every pointer move; the release persists the
+  // final spot.
+  const setSharedPillPlacement = sharedPill?.setPillPlacement;
+  useEffect(() => {
+    if (!setSharedPillPlacement || pillDragging) return;
+    setSharedPillPlacement(groupViewerId, { pos: pillPos, wall: pillWall, locked: pillLocked });
+  }, [setSharedPillPlacement, groupViewerId, pillPos, pillWall, pillLocked, pillDragging]);
 
   const toggleAnnotationMode = useCallback(() => {
     setDrawingEnabled(prev => {
@@ -556,7 +646,10 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
   }, [drawTool]);
 
   useEffect(() => {
-    if (!activeDropdown && !pillMenuOpen) return;
+    if (!activeDropdown && !pillMenuOpen) {
+      setOpenInfoId(null);
+      return;
+    }
     const handlePointerDownOutside = (e: PointerEvent) => {
       if (
         e.target instanceof Element &&
@@ -574,7 +667,8 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
   // Drag the inline annotation pill around the viewer; on release it snaps to
   // the nearest left/right wall so it stays out of the way.
   const handlePillPointerDown = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
-    if ((event.target as HTMLElement).closest('button, input, label, a')) return;
+    if (pillLocked) return;
+    if ((event.target as HTMLElement).closest('button:not([data-pill-drag-handle]), input, label, a')) return;
     const el = pillRef.current;
     const root = rootRef.current;
     if (!el || !root) return;
@@ -588,7 +682,7 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
     setPillPos({ x: pillRect.left - rootRect.left, y: pillRect.top - rootRect.top });
     setPillDragging(true);
     el.setPointerCapture(event.pointerId);
-  }, []);
+  }, [pillLocked]);
 
   const handlePillPointerMove = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     const drag = pillDragRef.current;
@@ -629,35 +723,101 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
   }, []);
 
   // Runs after the pill has rotated, so we can align it flush to its wall using
-  // the new (rotated) width/height.
-  useLayoutEffect(() => {
-    if (!pillSnap) return;
+  // the new (rotated) width/height. Also re-runs whenever the viewer resizes
+  // (e.g. switching to a shorter question or loading a PDF of a different
+  // height) so the pill is never clipped underneath the viewer edge.
+  const reconcilePillBounds = useCallback((forceSnapWall?: 'left' | 'right' | 'top' | 'bottom') => {
     const el = pillRef.current;
     const root = rootRef.current;
     if (!el || !root) return;
     const width = el.offsetWidth;
     const height = el.offsetHeight;
     const bounds = root.getBoundingClientRect();
+    if (bounds.width < 1 || bounds.height < 1 || width < 1 || height < 1) return;
+
     const gap = 8;
     const clamp = (value: number, min: number, max: number) =>
       Math.min(Math.max(value, min), Math.max(min, max));
-    const x = el.offsetLeft;
-    const y = el.offsetTop;
-    switch (pillSnap.wall) {
-      case 'left':
-        setPillPos({ x: gap, y: clamp(y, gap, bounds.height - height - gap) });
-        break;
-      case 'right':
-        setPillPos({ x: bounds.width - width - gap, y: clamp(y, gap, bounds.height - height - gap) });
-        break;
-      case 'top':
-        setPillPos({ x: clamp(x, gap, bounds.width - width - gap), y: gap });
-        break;
-      case 'bottom':
-        setPillPos({ x: clamp(x, gap, bounds.width - width - gap), y: bounds.height - height - gap });
-        break;
+    const currentX = el.offsetLeft;
+    const currentY = el.offsetTop;
+    const wall = forceSnapWall ?? pillWall;
+
+    // Wait for a horizontal fallback rotation instead of leaving a vertical
+    // pill clipped past the bottom of a short viewer.
+    if (wall === 'left' || wall === 'right') {
+      if (height + gap * 2 > bounds.height) {
+        const nextWall: 'top' | 'bottom' =
+          currentY + height / 2 <= bounds.height / 2 ? 'top' : 'bottom';
+        setPillWall(nextWall);
+        setPillSnap({ wall: nextWall });
+        return;
+      }
+      const nextX = wall === 'left' ? gap : Math.max(gap, bounds.width - width - gap);
+      const nextY = clamp(currentY, gap, bounds.height - height - gap);
+      setPillPos(prev =>
+        prev && Math.abs(prev.x - nextX) < 0.5 && Math.abs(prev.y - nextY) < 0.5
+          ? prev
+          : { x: nextX, y: nextY }
+      );
+      return;
     }
-  }, [pillSnap]);
+
+    if (wall === 'top') {
+      const nextX = clamp(currentX, gap, bounds.width - width - gap);
+      const nextY = gap;
+      setPillPos(prev =>
+        prev && Math.abs(prev.x - nextX) < 0.5 && Math.abs(prev.y - nextY) < 0.5
+          ? prev
+          : { x: nextX, y: nextY }
+      );
+      return;
+    }
+
+    if (wall === 'bottom') {
+      const nextX = clamp(currentX, gap, bounds.width - width - gap);
+      // Stick to the bottom edge; if the viewer is shorter than the pill,
+      // pin to the top gap so the controls stay reachable.
+      const nextY = Math.max(gap, bounds.height - height - gap);
+      setPillPos(prev =>
+        prev && Math.abs(prev.x - nextX) < 0.5 && Math.abs(prev.y - nextY) < 0.5
+          ? prev
+          : { x: nextX, y: nextY }
+      );
+      return;
+    }
+
+    // Unsnapped custom position: clamp back inside the visible bounds.
+    setPillPos(prev => {
+      if (!prev) return prev;
+      const nextX = clamp(prev.x, gap, bounds.width - width - gap);
+      const nextY = clamp(prev.y, gap, bounds.height - height - gap);
+      return Math.abs(prev.x - nextX) < 0.5 && Math.abs(prev.y - nextY) < 0.5
+        ? prev
+        : { x: nextX, y: nextY };
+    });
+  }, [pillWall]);
+
+  useLayoutEffect(() => {
+    if (!pillSnap || pillDragging) return;
+    reconcilePillBounds(pillSnap.wall);
+  }, [pillSnap, pillDragging, reconcilePillBounds]);
+
+  // Keep the pill inside the viewer whenever the container or pill changes size
+  // (e.g. switching between questions of different heights).
+  useLayoutEffect(() => {
+    if (mode !== 'inline' || readOnly || !isPillGroupActive || pillDragging) return;
+    const root = rootRef.current;
+    const pill = pillRef.current;
+    if (!root || !pill) return;
+    reconcilePillBounds();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      reconcilePillBounds();
+    });
+    observer.observe(root);
+    observer.observe(pill);
+    return () => observer.disconnect();
+  }, [mode, readOnly, isPillGroupActive, pillDragging, reconcilePillBounds]);
 
   // Keep popovers beside vertical toolbars and above/below horizontal ones;
   // fall back to another side only when the preferred side cannot fit.
@@ -777,6 +937,7 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
     new Map()
   );
   const pageAspectRatiosRef = useRef<Record<number, number>>({});
+  const [pageAspectRatios, setPageAspectRatios] = useState<Record<number, number>>({});
   storedPagesRef.current = storedPages;
 
   // Keep zoom input display in sync when not actively editing
@@ -919,7 +1080,7 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
         start: { x: a.x, y: a.y },
         end: { x: b.x, y: b.y },
         color: penColor,
-        size: penSize,
+        size: effectivePenSize,
       });
       if (label) {
         const pdfPageWidthAtScale1 = await resolvePdfPageWidthScale1(a.pageNumber);
@@ -935,7 +1096,7 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
         });
       }
     },
-    [commitTrace, mapClientToCanvas, penColor, penSize, resolvePdfPageWidthScale1]
+    [commitTrace, mapClientToCanvas, penColor, effectivePenSize, resolvePdfPageWidthScale1]
   );
 
   const handleTraceCircle = useCallback(
@@ -951,10 +1112,10 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
         start: { x: c.x - radius, y: c.y - radius },
         end: { x: c.x + radius, y: c.y + radius },
         color: penColor,
-        size: penSize,
+        size: effectivePenSize,
       });
     },
-    [commitTrace, mapClientToCanvas, penColor, penSize]
+    [commitTrace, mapClientToCanvas, penColor, effectivePenSize]
   );
 
   const handleTraceArc = useCallback(
@@ -975,10 +1136,10 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
         tool: 'pen',
         points: canvasPoints,
         color: penColor,
-        size: penSize,
+        size: effectivePenSize,
       });
     },
-    [commitTrace, mapClientToCanvas, penColor, penSize]
+    [commitTrace, mapClientToCanvas, penColor, effectivePenSize]
   );
 
   const handleTextActionSelect = useCallback(
@@ -1087,6 +1248,10 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
 
   const handlePageAspectMeasured = useCallback((pageNum: number, aspect: number) => {
     pageAspectRatiosRef.current[pageNum] = aspect;
+    setPageAspectRatios(previous => {
+      if (Math.abs((previous[pageNum] ?? 0) - aspect) < 0.001) return previous;
+      return { ...previous, [pageNum]: aspect };
+    });
   }, []);
 
   // Load the full PDF into memory so embedded images decode reliably
@@ -1099,6 +1264,8 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
       setFetchError(null);
       setPdfNumPages(0);
       setCurrentPage(1);
+      pageAspectRatiosRef.current = {};
+      setPageAspectRatios({});
 
       try {
         const resolvedUrl = (await resolveFromR2(pdfUrl)) || pdfUrl;
@@ -1426,30 +1593,24 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
       }, 200);
 
       const ratio = clamped / oldZoom;
-      const containerRect = container.getBoundingClientRect();
+      const docLayer = docLayerRef.current;
+      const oldDocRect = docLayer?.getBoundingClientRect();
 
-      const pointerX = clientX - containerRect.left;
-      const pointerY = clientY - containerRect.top;
+      if (docLayer && oldDocRect && oldDocRect.width > 0) {
+        const docOffsetX = clientX - oldDocRect.left;
+        const docOffsetY = clientY - oldDocRect.top;
 
-      const containerWidth = container.clientWidth;
-      const baseWidth = pageWidthRef.current;
-      const oldDocWidth = baseWidth * (oldZoom / 100);
-      const newDocWidth = baseWidth * (clamped / 100);
+        container.style.setProperty('--pdf-zoom', String(clamped / 100));
 
-      // Account for flexbox centering offset (items-center / mx-auto)
-      const oldOffset = oldDocWidth < containerWidth - 32 ? (containerWidth - oldDocWidth) / 2 : 16;
-      const newOffset = newDocWidth < containerWidth - 32 ? (containerWidth - newDocWidth) / 2 : 16;
+        const newDocRect = docLayer.getBoundingClientRect();
+        const currentPointClientX = newDocRect.left + docOffsetX * ratio;
+        const currentPointClientY = newDocRect.top + docOffsetY * ratio;
 
-      const topPadding = 16;
-      const contentPointX = container.scrollLeft + pointerX - oldOffset;
-      const contentPointY = container.scrollTop + pointerY - topPadding;
-
-      const targetScrollLeft = newOffset + contentPointX * ratio - pointerX;
-      const targetScrollTop = topPadding + contentPointY * ratio - pointerY;
-
-      container.style.setProperty('--pdf-zoom', String(clamped / 100));
-      container.scrollLeft = Math.max(0, targetScrollLeft);
-      container.scrollTop = Math.max(0, targetScrollTop);
+        container.scrollLeft = Math.max(0, container.scrollLeft + (currentPointClientX - clientX));
+        container.scrollTop = Math.max(0, container.scrollTop + (currentPointClientY - clientY));
+      } else {
+        container.style.setProperty('--pdf-zoom', String(clamped / 100));
+      }
 
       // Only update React state (which causes a re-render) AFTER the user stops
       // zooming. The CSS variable and zoomRef are updated imperatively above, so
@@ -1475,10 +1636,7 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
       }
 
       const rect = container.getBoundingClientRect();
-      const pointer = lastPointerInContainerRef.current;
-      const clientX = pointer ? rect.left + pointer.x : rect.left + rect.width / 2;
-      const clientY = pointer ? rect.top + pointer.y : rect.top + rect.height / 2;
-      applyZoomAtPoint(newZoom, clientX, clientY);
+      applyZoomAtPoint(newZoom, rect.left + rect.width / 2, rect.top + rect.height / 2);
     },
     [applyZoomAtPoint]
   );
@@ -1802,25 +1960,137 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
     return { marginTop: offset };
   };
 
-  // Fixing a set of swatches keeps annotation colours consistent and readable.
-  const renderColorSwatches = (current: string, onPick: (color: string) => void) => (
-    <div className="flex items-center gap-1.5">
-      {ANNOTATION_COLORS.map(color => {
-        const active = current.toLowerCase() === color.value;
-        return (
-          <button
-            key={color.value}
-            type="button"
-            onClick={() => onPick(color.value)}
-            className={`h-6 w-6 rounded-full border border-white/20 shadow-md shadow-black/40 ring-1 ring-inset ring-white/10 transition ${active ? 'ring-2 ring-blue-400 ring-offset-2 ring-offset-gray-800' : 'hover:scale-110'}`}
-            style={{ backgroundColor: color.value }}
-            title={color.name}
-            aria-label={color.name}
-            aria-pressed={active}
+  // Compact (i) badge that reveals extra help on hover, focus, or tap without
+  // widening the parent popover.
+  const renderInfoTip = (id: string, text: string, label: string) => {
+    const isOpen = openInfoId === id;
+    return (
+      <div className="relative group/info shrink-0">
+        <button
+          type="button"
+          onClick={e => {
+            e.stopPropagation();
+            setOpenInfoId(current => (current === id ? null : id));
+          }}
+          className={`flex h-6 w-6 items-center justify-center rounded-md transition ${isOpen ? 'bg-gray-700 text-gray-100' : 'text-gray-400 hover:bg-gray-700/70 hover:text-gray-200'}`}
+          title={text}
+          aria-label={label}
+          aria-expanded={isOpen}
+        >
+          <Info className="h-3.5 w-3.5" />
+        </button>
+        <div
+          role="tooltip"
+          className={`pointer-events-none absolute bottom-full right-0 mb-1.5 z-[70] w-48 rounded-lg border border-gray-700 bg-gray-900 px-2.5 py-2 text-[11px] leading-snug text-gray-200 shadow-xl ${isOpen ? 'block' : 'hidden group-hover/info:block group-focus-within/info:block'}`}
+        >
+          {text}
+        </div>
+      </div>
+    );
+  };
+
+  // Fixing a set of swatches keeps annotation colours consistent and readable,
+  // with a rainbow circle for picking any custom color.
+  const isLightHex = (hex: string) => {
+    const clean = hex.replace('#', '');
+    if (clean.length !== 6) return false;
+    const r = parseInt(clean.slice(0, 2), 16);
+    const g = parseInt(clean.slice(2, 4), 16);
+    const b = parseInt(clean.slice(4, 6), 16);
+    return (r * 299 + g * 587 + b * 114) / 1000 > 180;
+  };
+  const renderColorSwatches = (current: string, onPick: (color: string) => void) => {
+    const isCustom = !ANNOTATION_COLORS.some(
+      color => color.value.toLowerCase() === current.toLowerCase()
+    );
+    const swatchClass = (active: boolean, light: boolean) =>
+      `relative flex h-6 w-6 shrink-0 items-center justify-center rounded-full transition-transform duration-150 ${
+        active
+          ? 'scale-105 ring-2 ring-white ring-offset-2 ring-offset-gray-800 shadow-lg shadow-black/50'
+          : `border ${light ? 'border-black/15' : 'border-white/25'} shadow-sm shadow-black/40 hover:scale-110`
+      }`;
+    return (
+      <div className="flex items-center gap-2 py-0.5">
+        {ANNOTATION_COLORS.map(color => {
+          const active = current.toLowerCase() === color.value;
+          const light = isLightHex(color.value);
+          return (
+            <button
+              key={color.value}
+              type="button"
+              onClick={() => onPick(color.value)}
+              className={swatchClass(active, light)}
+              style={{ backgroundColor: color.value }}
+              title={color.name}
+              aria-label={color.name}
+              aria-pressed={active}
+            >
+              {active && (
+                <Check
+                  className={`h-3.5 w-3.5 ${light ? 'text-gray-900' : 'text-white'}`}
+                  strokeWidth={3}
+                  aria-hidden="true"
+                />
+              )}
+            </button>
+          );
+        })}
+        <span className="h-4 w-px bg-gray-600/80" aria-hidden="true" />
+        <label
+          className={`${swatchClass(isCustom, isCustom && isLightHex(current))} cursor-pointer`}
+          title={isCustom ? `Custom color (${current})` : 'Pick custom color'}
+          aria-label="Pick custom color"
+        >
+          <span
+            className="flex h-full w-full items-center justify-center rounded-full"
+            style={{
+              background: isCustom
+                ? current
+                : 'conic-gradient(from 0deg, #ff4d4f, #faad14, #fadb14, #52c41a, #13c2c2, #1677ff, #722ed1, #ff4d4f)',
+            }}
+            aria-hidden="true"
+          >
+            {isCustom ? (
+              <Check
+                className={`h-3.5 w-3.5 ${isLightHex(current) ? 'text-gray-900' : 'text-white'}`}
+                strokeWidth={3}
+              />
+            ) : (
+              <span className="flex h-3 w-3 items-center justify-center rounded-full bg-gray-900/75 text-white">
+                <Plus className="h-2.5 w-2.5" strokeWidth={3} />
+              </span>
+            )}
+          </span>
+          <input
+            type="color"
+            value={current}
+            onChange={e => onPick(e.target.value)}
+            className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+            aria-label="Custom color picker"
           />
-        );
-      })}
-    </div>
+        </label>
+      </div>
+    );
+  };
+
+  const textSizeLevel = levelForAnnotationTextSize(annotationTextSize);
+  const renderTextSizeControl = () => (
+    <label className="flex items-center gap-2 text-xs text-gray-400">
+      Size
+      <input
+        type="range"
+        min={ANNOTATION_TEXT_SIZE_MIN_LEVEL}
+        max={ANNOTATION_TEXT_SIZE_MAX_LEVEL}
+        step={1}
+        value={textSizeLevel}
+        onChange={event =>
+          handleTextSizeChange(annotationTextSizeForLevel(Number(event.target.value)))
+        }
+        className="lm-slider w-20"
+        style={sliderTrackStyle(textSizeLevel, ANNOTATION_TEXT_SIZE_MIN_LEVEL, ANNOTATION_TEXT_SIZE_MAX_LEVEL)}
+      />
+      <span className="w-4 tabular-nums text-gray-300">{textSizeLevel}</span>
+    </label>
   );
 
   return (
@@ -1971,7 +2241,7 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
                   setZoomInputValue(String(Math.round(zoom)));
                 }
               }}
-              className="lm-number-input w-14 sm:w-16 bg-gray-700 text-gray-100 text-xs sm:text-sm text-center rounded outline-none focus:ring-1 focus:ring-blue-500 tabular-nums"
+              className="lm-number-input lm-number-input--plain w-14 sm:w-16 bg-gray-700 text-gray-100 text-xs sm:text-sm text-center rounded outline-none focus:ring-1 focus:ring-blue-500 tabular-nums"
               title="Zoom percentage (25-400%) - Press Enter to apply"
               aria-label="Zoom percentage"
             />
@@ -2101,7 +2371,7 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
                     <input type="color" value={penColor} onChange={e => setPenColor(e.target.value)} className="w-8 h-8 rounded cursor-pointer border-0 bg-transparent" title="Pen color" />
                     <label className="flex items-center gap-2 text-gray-400 text-xs flex-1">
                       <span>Size</span>
-                      <input type="range" min={PDF_PEN_SIZE_MIN} max={PDF_PEN_SIZE_MAX} step={PDF_PEN_SIZE_STEP} value={penSize} onChange={e => setPenSize(Number(e.target.value))} className="flex-1 min-w-[4rem]" />
+                      <input type="range" min={PDF_PEN_SIZE_MIN} max={PDF_PEN_SIZE_MAX} step={PDF_PEN_SIZE_STEP} value={penSize} onChange={e => setPenSize(Number(e.target.value))} className="lm-slider flex-1 min-w-[4rem]" style={sliderTrackStyle(penSize, PDF_PEN_SIZE_MIN, PDF_PEN_SIZE_MAX)} />
                       <span className="w-8 tabular-nums text-gray-300">{penSize}</span>
                     </label>
                   </div>
@@ -2122,7 +2392,7 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
                     <input type="color" value={penColor} onChange={e => setPenColor(e.target.value)} className="w-8 h-8 rounded cursor-pointer border-0 bg-transparent" title="Stroke color" />
                     <label className="flex items-center gap-2 text-gray-400 text-xs flex-1">
                       <span>Border</span>
-                      <input type="range" min={PDF_PEN_SIZE_MIN} max={PDF_PEN_SIZE_MAX} step={PDF_PEN_SIZE_STEP} value={penSize} onChange={e => setPenSize(Number(e.target.value))} className="flex-1 min-w-[4rem]" />
+                      <input type="range" min={PDF_PEN_SIZE_MIN} max={PDF_PEN_SIZE_MAX} step={PDF_PEN_SIZE_STEP} value={penSize} onChange={e => setPenSize(Number(e.target.value))} className="lm-slider flex-1 min-w-[4rem]" style={sliderTrackStyle(penSize, PDF_PEN_SIZE_MIN, PDF_PEN_SIZE_MAX)} />
                       <span className="w-8 tabular-nums text-gray-300">{penSize}</span>
                     </label>
                   </div>
@@ -2157,18 +2427,7 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
                         aria-label="Text color"
                       />
                     </label>
-                    <label className="flex items-center gap-2 text-xs text-gray-400">
-                      Size
-                      <input
-                        type="range"
-                        min={8}
-                        max={48}
-                        value={annotationTextSize}
-                        onChange={event => handleTextSizeChange(Number(event.target.value))}
-                        className="w-20"
-                      />
-                      <span className="w-4 tabular-nums text-gray-300">{annotationTextSize}</span>
-                    </label>
+                    {renderTextSizeControl()}
                   </div>
                   <p className="text-[11px] text-gray-500">Click text to edit or a blank area to add. Drag the right edge to resize; height adjusts automatically. Ctrl+Enter adds a line.</p>
                 </div>
@@ -2181,14 +2440,50 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
                 <div className="absolute top-full left-0 mt-1 bg-gray-800 border border-gray-700 rounded-lg p-3 shadow-xl z-50 flex flex-col gap-3 min-w-[180px]">
                   <label className="flex items-center gap-2 text-gray-400 text-xs flex-1">
                     <span>Size</span>
-                    <input type="range" min={1} max={100} value={eraserSize} onChange={e => setEraserSize(Number(e.target.value))} className="flex-1 min-w-[4rem]" />
+                    <input type="range" min={1} max={100} value={eraserSize} onChange={e => setEraserSize(Number(e.target.value))} className="lm-slider flex-1 min-w-[4rem]" style={sliderTrackStyle(eraserSize, 1, 100)} />
                     <span className="w-6 tabular-nums text-gray-300">{eraserSize}</span>
                   </label>
                 </div>
               )}
             </div>
 
-            <button onClick={() => { setDrawTool('lasso'); setActiveDropdown(null); }} className={`${iconBtn} ${drawTool === 'lasso' ? iconBtnActive : iconBtnIdle}`} title="Lasso select"><Lasso className={toolbarIconSize} /></button>
+            <div className="relative tool-dropdown-container">
+              <button
+                onClick={() => { setDrawTool('lasso'); setActiveDropdown(activeDropdown === 'lasso' ? null : 'lasso'); }}
+                className={`${iconBtn} ${drawTool === 'lasso' ? iconBtnActive : iconBtnIdle}`}
+                title="Lasso select"
+                aria-pressed={drawTool === 'lasso'}
+                aria-expanded={activeDropdown === 'lasso'}
+              >
+                <Lasso className={toolbarIconSize} />
+              </button>
+              {activeDropdown === 'lasso' && (
+                <div className="absolute top-full left-0 mt-1 w-44 bg-gray-800 border border-gray-700 rounded-xl p-1.5 shadow-xl z-50 flex flex-col gap-1">
+                  <div className={`flex items-center gap-1 rounded-lg pr-1 transition ${lassoMode === 'touch' ? 'bg-blue-600/20 text-blue-200' : 'text-gray-300 hover:bg-gray-700'}`}>
+                    <button
+                      type="button"
+                      onClick={() => { setLassoMode('touch'); setDrawTool('lasso'); }}
+                      className="flex flex-1 items-center gap-2 p-1.5 text-left text-xs font-medium"
+                      aria-pressed={lassoMode === 'touch'}
+                    >
+                      Touch
+                    </button>
+                    {renderInfoTip('lasso-touch-modal', 'Select objects you brush across or circle.', 'Touch lasso info')}
+                  </div>
+                  <div className={`flex items-center gap-1 rounded-lg pr-1 transition ${lassoMode === 'enclose' ? 'bg-blue-600/20 text-blue-200' : 'text-gray-300 hover:bg-gray-700'}`}>
+                    <button
+                      type="button"
+                      onClick={() => { setLassoMode('enclose'); setDrawTool('lasso'); }}
+                      className="flex flex-1 items-center gap-2 p-1.5 text-left text-xs font-medium"
+                      aria-pressed={lassoMode === 'enclose'}
+                    >
+                      Circle around
+                    </button>
+                    {renderInfoTip('lasso-enclose-modal', 'Circle around objects to select them — forgiving if you miss an edge.', 'Circle around lasso info')}
+                  </div>
+                </div>
+              )}
+            </div>
 
             <div className="w-px h-6 sm:h-7 bg-gray-700 mx-0.5" />
 
@@ -2214,19 +2509,32 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
           onPointerMove={handlePillPointerMove}
           onPointerUp={handlePillPointerUp}
           onPointerCancel={handlePillPointerUp}
-          className={`absolute z-[60] flex select-none gap-0.5 sm:gap-1 rounded-full border border-gray-600 sm:border-2 bg-gray-900/95 shadow-xl sm:shadow-2xl backdrop-blur-sm ${pillVertical ? 'flex-col items-center px-1 sm:px-1.5 py-1.5 sm:py-2' : 'flex-row items-center px-1.5 sm:px-2 py-1 sm:py-1.5'} ${pillDragging ? 'cursor-grabbing' : 'cursor-grab'}`}
+          className={`absolute z-[60] flex select-none gap-0.5 rounded-full border border-gray-600 sm:border-2 bg-gray-900/95 shadow-xl sm:shadow-2xl backdrop-blur-sm ${pillVertical ? 'flex-col items-center px-0.5 sm:px-1 py-1 sm:py-1.5' : 'flex-row items-center px-1 sm:px-1.5 py-0.5 sm:py-1'} ${pillLocked ? 'cursor-default' : pillDragging ? 'cursor-grabbing' : 'cursor-grab'}`}
           style={{
             touchAction: 'none',
-            ...(pillPos ? { left: pillPos.x, top: pillPos.y } : { right: 12, top: 12 }),
+            ...(pillPos
+              ? { left: pillPos.x, top: pillPos.y }
+              : { left: '50%', top: 12, transform: 'translateX(-50%)' }),
           }}
         >
-          <span className="flex items-center pl-0.5 pr-0.5 sm:pl-1 text-gray-500" aria-hidden="true">
-            <GripVertical className={pillIconSize} />
+          <span className="group relative flex items-center pl-0.5 pr-0.5 text-gray-500 sm:pl-1">
+            <GripVertical
+              className={`${pillIconSize} transition-colors ${pillLocked ? 'opacity-40' : 'group-hover:text-gray-300'}`}
+              aria-hidden="true"
+            />
+            <button
+              type="button"
+              data-pill-drag-handle
+              disabled={pillLocked}
+              className={`absolute left-1/2 top-1/2 z-10 flex h-10 w-9 sm:h-11 sm:w-10 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-transparent ${pillLocked ? 'cursor-default' : pillDragging ? 'cursor-grabbing' : 'cursor-grab'}`}
+              title={pillLocked ? 'Toolbar is locked' : 'Drag annotation toolbar'}
+              aria-label={pillLocked ? 'Toolbar is locked' : 'Drag annotation toolbar'}
+            />
           </span>
 
           <button
             onClick={() => setDrawingEnabled(false)}
-            className={`${iconBtn} ${!drawingEnabled ? iconBtnActive : iconBtnIdle}`}
+            className={`relative z-20 ${pillIconBtn} ${!drawingEnabled ? iconBtnActive : iconBtnIdle}`}
             title="Pointer (read & scroll, annotation off)"
             aria-label="Pointer mode"
             aria-pressed={!drawingEnabled}
@@ -2234,12 +2542,12 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
             <MousePointer2 className={pillIconSize} />
           </button>
 
-          <div className={pillVertical ? 'h-px w-5 sm:w-6 bg-gray-700 my-0.5' : 'w-px h-5 sm:h-6 bg-gray-700 mx-0.5'} />
+          <div className={pillVertical ? 'h-px w-4 sm:w-5 bg-gray-700 my-0.5' : 'w-px h-4 sm:h-5 bg-gray-700 mx-0.5'} />
 
           <div className="relative tool-dropdown-container" data-pill-tool="pen">
             <button
               onClick={() => { activateDrawTool('pen'); setActiveDropdown(activeDropdown === 'pen' ? null : 'pen'); }}
-              className={`${iconBtn} ${drawingEnabled && drawTool === 'pen' ? iconBtnActive : iconBtnIdle}`}
+              className={`${pillIconBtn} ${drawingEnabled && drawTool === 'pen' ? iconBtnActive : iconBtnIdle}`}
               title="Pen"
               aria-pressed={drawingEnabled && drawTool === 'pen'}
             >
@@ -2253,7 +2561,7 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
                 </div>
                 <label className="flex items-center gap-2 text-gray-400 text-xs flex-1">
                   <span>Size</span>
-                  <input type="range" min={PDF_PEN_SIZE_MIN} max={PDF_PEN_SIZE_MAX} step={PDF_PEN_SIZE_STEP} value={penSize} onChange={e => setPenSize(Number(e.target.value))} className="flex-1 min-w-[4rem]" />
+                  <input type="range" min={PDF_PEN_SIZE_MIN} max={PDF_PEN_SIZE_MAX} step={PDF_PEN_SIZE_STEP} value={penSize} onChange={e => setPenSize(Number(e.target.value))} className="lm-slider flex-1 min-w-[4rem]" style={sliderTrackStyle(penSize, PDF_PEN_SIZE_MIN, PDF_PEN_SIZE_MAX)} />
                   <span className="w-8 tabular-nums text-gray-300">{penSize}</span>
                 </label>
               </div>
@@ -2263,7 +2571,7 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
           <div className="relative tool-dropdown-container" data-pill-tool="shapes">
             <button
               onClick={() => { activateDrawTool(isShapeTool(drawTool) ? drawTool : 'line'); setActiveDropdown(activeDropdown === 'shapes' ? null : 'shapes'); }}
-              className={`${iconBtn} ${drawingEnabled && isShapeTool(drawTool) ? iconBtnActive : iconBtnIdle}`}
+              className={`${pillIconBtn} ${drawingEnabled && isShapeTool(drawTool) ? iconBtnActive : iconBtnIdle}`}
               title="Shapes"
               aria-pressed={drawingEnabled && isShapeTool(drawTool)}
             >
@@ -2282,7 +2590,7 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
                 </div>
                 <label className="flex items-center gap-2 text-gray-400 text-xs flex-1">
                   <span>Border</span>
-                  <input type="range" min={PDF_PEN_SIZE_MIN} max={PDF_PEN_SIZE_MAX} step={PDF_PEN_SIZE_STEP} value={penSize} onChange={e => setPenSize(Number(e.target.value))} className="flex-1 min-w-[4rem]" />
+                  <input type="range" min={PDF_PEN_SIZE_MIN} max={PDF_PEN_SIZE_MAX} step={PDF_PEN_SIZE_STEP} value={penSize} onChange={e => setPenSize(Number(e.target.value))} className="lm-slider flex-1 min-w-[4rem]" style={sliderTrackStyle(penSize, PDF_PEN_SIZE_MIN, PDF_PEN_SIZE_MAX)} />
                   <span className="w-8 tabular-nums text-gray-300">{penSize}</span>
                 </label>
               </div>
@@ -2292,7 +2600,7 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
           <div className="relative tool-dropdown-container" data-pill-tool="text">
             <button
               onClick={() => { activateDrawTool('text'); setActiveDropdown(activeDropdown === 'text' ? null : 'text'); }}
-              className={`${iconBtn} ${drawingEnabled && drawTool === 'text' ? iconBtnActive : iconBtnIdle}`}
+              className={`${pillIconBtn} ${drawingEnabled && drawTool === 'text' ? iconBtnActive : iconBtnIdle}`}
               title="Text annotation"
               aria-label="Text annotation settings"
               aria-pressed={drawingEnabled && drawTool === 'text'}
@@ -2301,19 +2609,19 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
               <Type className={pillIconSize} />
             </button>
             {activeDropdown === 'text' && pillPopup?.tool === 'text' && (
-              <div data-text-annotation-controls className={`absolute ${pillPopupPosFor('text')} bg-gray-800 border border-gray-700 rounded-lg p-3 shadow-xl z-50 flex flex-col gap-3 min-w-[240px]`} style={pillPopupStyleFor('text')}>
-                <div className="flex items-center justify-between gap-4">
+              <div data-text-annotation-controls className={`absolute ${pillPopupPosFor('text')} bg-gray-800 border border-gray-700 rounded-lg p-3 shadow-xl z-50 flex flex-col gap-2 min-w-[200px]`} style={pillPopupStyleFor('text')}>
+                <div className="flex items-center justify-between gap-3">
                   <label className="flex items-center gap-2 text-xs text-gray-400">
                     Color
                     {renderColorSwatches(textColor, handleTextColorChange)}
                   </label>
-                  <label className="flex items-center gap-2 text-xs text-gray-400">
-                    Size
-                    <input type="range" min={8} max={48} value={annotationTextSize} onChange={event => handleTextSizeChange(Number(event.target.value))} className="w-20" />
-                    <span className="w-4 tabular-nums text-gray-300">{annotationTextSize}</span>
-                  </label>
+                  {renderTextSizeControl()}
+                  {renderInfoTip(
+                    'text-help',
+                    'Click text to edit or a blank area to add. Drag the right edge to resize; height adjusts automatically. Ctrl+Enter adds a line.',
+                    'Text annotation help'
+                  )}
                 </div>
-                <p className="text-[11px] text-gray-500">Click text to edit or a blank area to add. Drag the right edge to resize; height adjusts automatically. Ctrl+Enter adds a line.</p>
               </div>
             )}
           </div>
@@ -2321,7 +2629,7 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
           <div className="relative tool-dropdown-container" data-pill-tool="eraser">
             <button
               onClick={() => { activateDrawTool('eraser'); setActiveDropdown(activeDropdown === 'eraser' ? null : 'eraser'); }}
-              className={`${iconBtn} ${drawingEnabled && drawTool === 'eraser' ? iconBtnActive : iconBtnIdle}`}
+              className={`${pillIconBtn} ${drawingEnabled && drawTool === 'eraser' ? iconBtnActive : iconBtnIdle}`}
               title="Eraser"
               aria-pressed={drawingEnabled && drawTool === 'eraser'}
             >
@@ -2331,26 +2639,55 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
               <div className={`absolute ${pillPopupPosFor('eraser')} bg-gray-800 border border-gray-700 rounded-lg p-3 shadow-xl z-50 flex flex-col gap-3 min-w-[180px]`} style={pillPopupStyleFor('eraser')}>
                 <label className="flex items-center gap-2 text-gray-400 text-xs flex-1">
                   <span>Size</span>
-                  <input type="range" min={1} max={100} value={eraserSize} onChange={e => setEraserSize(Number(e.target.value))} className="flex-1 min-w-[4rem]" />
+                  <input type="range" min={1} max={100} value={eraserSize} onChange={e => setEraserSize(Number(e.target.value))} className="lm-slider flex-1 min-w-[4rem]" style={sliderTrackStyle(eraserSize, 1, 100)} />
                   <span className="w-6 tabular-nums text-gray-300">{eraserSize}</span>
                 </label>
               </div>
             )}
           </div>
 
-          <button
-            onClick={() => { activateDrawTool('lasso'); setActiveDropdown(null); }}
-            className={`${iconBtn} ${drawingEnabled && drawTool === 'lasso' ? iconBtnActive : iconBtnIdle}`}
-            title="Lasso select"
-            aria-pressed={drawingEnabled && drawTool === 'lasso'}
-          >
-            <Lasso className={pillIconSize} />
-          </button>
+          <div className="relative tool-dropdown-container" data-pill-tool="lasso">
+            <button
+              onClick={() => { activateDrawTool('lasso'); setActiveDropdown(activeDropdown === 'lasso' ? null : 'lasso'); }}
+              className={`${pillIconBtn} ${drawingEnabled && drawTool === 'lasso' ? iconBtnActive : iconBtnIdle}`}
+              title="Lasso select"
+              aria-pressed={drawingEnabled && drawTool === 'lasso'}
+              aria-expanded={activeDropdown === 'lasso'}
+            >
+              <Lasso className={pillIconSize} />
+            </button>
+            {activeDropdown === 'lasso' && pillPopup?.tool === 'lasso' && (
+              <div className={`absolute ${pillPopupPosFor('lasso')} w-44 bg-gray-800 border border-gray-700 rounded-xl p-1.5 shadow-xl z-50 flex flex-col gap-1`} style={pillPopupStyleFor('lasso')}>
+                <div className={`flex items-center gap-1 rounded-lg pr-1 transition ${lassoMode === 'touch' ? 'bg-blue-600/20 text-blue-200' : 'text-gray-300 hover:bg-gray-700'}`}>
+                  <button
+                    type="button"
+                    onClick={() => { setLassoMode('touch'); activateDrawTool('lasso'); }}
+                    className="flex flex-1 items-center gap-2 p-1.5 text-left text-xs font-medium"
+                    aria-pressed={lassoMode === 'touch'}
+                  >
+                    Touch
+                  </button>
+                  {renderInfoTip('lasso-touch', 'Select objects you brush across or circle.', 'Touch lasso info')}
+                </div>
+                <div className={`flex items-center gap-1 rounded-lg pr-1 transition ${lassoMode === 'enclose' ? 'bg-blue-600/20 text-blue-200' : 'text-gray-300 hover:bg-gray-700'}`}>
+                  <button
+                    type="button"
+                    onClick={() => { setLassoMode('enclose'); activateDrawTool('lasso'); }}
+                    className="flex flex-1 items-center gap-2 p-1.5 text-left text-xs font-medium"
+                    aria-pressed={lassoMode === 'enclose'}
+                  >
+                    Circle around
+                  </button>
+                  {renderInfoTip('lasso-enclose', 'Circle around objects to select them — forgiving if you miss an edge.', 'Circle around lasso info')}
+                </div>
+              </div>
+            )}
+          </div>
 
           <div className="relative tool-dropdown-container" data-pill-tool="geometry">
             <button
               onClick={() => setActiveDropdown(activeDropdown === 'geometry' ? null : 'geometry')}
-              className={`${iconBtn} ${instruments.length > 0 ? iconBtnActive : iconBtnIdle}`}
+              className={`${pillIconBtn} ${instruments.length > 0 ? iconBtnActive : iconBtnIdle}`}
               title="Geometry tools"
               aria-label="Geometry tools"
               aria-pressed={instruments.length > 0}
@@ -2359,39 +2696,44 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
               <Ruler className={pillIconSize} />
             </button>
             {activeDropdown === 'geometry' && pillPopup?.tool === 'geometry' && (
-              <div className={`absolute ${pillPopupPosFor('geometry')} w-60 bg-gray-800 border border-gray-700 rounded-xl p-2 shadow-xl z-50 flex flex-col gap-1`} style={pillPopupStyleFor('geometry')}>
+              <div className={`absolute ${pillPopupPosFor('geometry')} w-44 bg-gray-800 border border-gray-700 rounded-xl p-2 shadow-xl z-50 flex flex-col gap-1`} style={pillPopupStyleFor('geometry')}>
                 {GEOMETRY_INSTRUMENTS.map(({ id, label, Icon }) => {
                   const active = instruments.some(entry => entry.instrument === id);
                   return (
                     <button
                       key={id}
                       onClick={() => addInstrument(id)}
-                      className={`flex items-center gap-3 w-full text-left rounded-lg p-2.5 transition ${active ? 'bg-blue-600/20 text-blue-200' : 'text-gray-300 hover:bg-gray-700'}`}
+                      className={`flex items-center gap-2.5 w-full text-left rounded-lg p-2 transition ${active ? 'bg-blue-600/20 text-blue-200' : 'text-gray-300 hover:bg-gray-700'}`}
                     >
                       <Icon className="h-4 w-4 shrink-0" />
                       <span className="text-sm font-medium">{label}</span>
                     </button>
                   );
                 })}
-                <p className="px-2.5 pb-1 pt-0.5 text-[11px] leading-snug text-gray-500">
-                  Tap to add — place as many as you need. Drag the body to move, the amber top handle to rotate, the green handle to extend, and trace with the pen / circle buttons.
-                </p>
+                <div className="flex items-center justify-between px-2 pt-0.5 text-[11px] text-gray-400">
+                  <span>Tap to add</span>
+                  {renderInfoTip(
+                    'geometry-help',
+                    'Place as many as you need. Drag the body to move, the amber top handle to rotate, the green handle to extend, and trace with the pen / circle buttons.',
+                    'Geometry tools help'
+                  )}
+                </div>
               </div>
             )}
           </div>
 
-          <div className={pillVertical ? 'h-px w-5 sm:w-6 bg-gray-700 my-0.5' : 'w-px h-5 sm:h-6 bg-gray-700 mx-0.5'} />
+          <div className={pillVertical ? 'h-px w-4 sm:w-5 bg-gray-700 my-0.5' : 'w-px h-4 sm:h-5 bg-gray-700 mx-0.5'} />
 
-          <button onClick={undo} disabled={!canUndo} className={`${iconBtn} ${iconBtnIdle}`} title="Undo" aria-label="Undo"><Undo2 className={pillIconSize} /></button>
-          <button onClick={redo} disabled={!canRedo} className={`${iconBtn} ${iconBtnIdle}`} title="Redo" aria-label="Redo"><Redo2 className={pillIconSize} /></button>
+          <button onClick={undo} disabled={!canUndo} className={`${pillIconBtn} ${iconBtnIdle}`} title="Undo" aria-label="Undo"><Undo2 className={pillIconSize} /></button>
+          <button onClick={redo} disabled={!canRedo} className={`${pillIconBtn} ${iconBtnIdle}`} title="Redo" aria-label="Redo"><Redo2 className={pillIconSize} /></button>
 
-          <div className={pillVertical ? 'h-px w-5 sm:w-6 bg-gray-700 my-0.5' : 'w-px h-5 sm:h-6 bg-gray-700 mx-0.5'} />
+          <div className={pillVertical ? 'h-px w-4 sm:w-5 bg-gray-700 my-0.5' : 'w-px h-4 sm:h-5 bg-gray-700 mx-0.5'} />
 
           {sharedPill?.timer && (
             <>
               <button
                 onClick={() => sharedPill.timer?.onToggle()}
-                className={`relative ${iconBtn} ${sharedPill.timer.open ? iconBtnActive : iconBtnIdle}`}
+                className={`relative ${pillIconBtn} ${sharedPill.timer.open ? iconBtnActive : iconBtnIdle}`}
                 title={sharedPill.timer.open ? 'Hide timer' : 'Show timer'}
                 aria-label={sharedPill.timer.open ? 'Hide timer panel' : 'Show timer panel'}
                 aria-pressed={sharedPill.timer.open}
@@ -2402,14 +2744,14 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
                 )}
               </button>
 
-              <div className={pillVertical ? 'h-px w-5 sm:w-6 bg-gray-700 my-0.5' : 'w-px h-5 sm:h-6 bg-gray-700 mx-0.5'} />
+              <div className={pillVertical ? 'h-px w-4 sm:w-5 bg-gray-700 my-0.5' : 'w-px h-4 sm:h-5 bg-gray-700 mx-0.5'} />
             </>
           )}
 
           <div className="relative tool-dropdown-container" data-pill-tool="more">
             <button
               onClick={() => setPillMenuOpen(open => !open)}
-              className={`${iconBtn} ${pillMenuOpen ? iconBtnActive : iconBtnIdle}`}
+              className={`${pillIconBtn} ${pillMenuOpen ? iconBtnActive : iconBtnIdle}`}
               title="More options"
               aria-label="More annotation options"
               aria-expanded={pillMenuOpen}
@@ -2417,11 +2759,11 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
               <MoreVertical className={pillIconSize} />
             </button>
             {pillMenuOpen && pillPopup?.tool === 'more' && (
-              <div className={`absolute ${pillPopupPosFor('more')} w-64 bg-gray-800 border border-gray-700 rounded-xl p-2 shadow-xl z-50 flex flex-col gap-1`} style={pillPopupStyleFor('more')}>
-                <div className="flex items-center justify-between gap-2 rounded-lg p-2.5 text-gray-300">
+              <div className={`absolute ${pillPopupPosFor('more')} w-52 bg-gray-800 border border-gray-700 rounded-xl p-2 shadow-xl z-50 flex flex-col gap-1`} style={pillPopupStyleFor('more')}>
+                <div className="flex items-center justify-between gap-2 rounded-lg p-2 text-gray-300">
                   <span className="text-sm font-medium">Zoom</span>
                   <div className="flex items-center gap-0.5">
-                    <button onClick={() => applyZoomAtCursor(zoom - 5)} className={`${iconBtn} ${iconBtnIdle} shrink-0`} title="Zoom out" aria-label="Zoom out">
+                    <button onClick={() => applyZoomAtCursor(zoom - 5)} className={`${pillIconBtn} ${iconBtnIdle} shrink-0`} title="Zoom out" aria-label="Zoom out">
                       <ZoomOut className="h-4 w-4" />
                     </button>
                     <div className="flex items-center gap-0.5 shrink-0">
@@ -2453,47 +2795,66 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
                             setZoomInputValue(String(Math.round(zoom)));
                           }
                         }}
-                        className="lm-number-input w-10 shrink-0 bg-gray-700 text-gray-100 text-xs text-center rounded outline-none focus:ring-1 focus:ring-blue-500 tabular-nums"
+                        className="lm-number-input lm-number-input--plain w-10 shrink-0 bg-gray-700 text-gray-100 text-xs text-center rounded outline-none focus:ring-1 focus:ring-blue-500 tabular-nums"
                         title="Zoom percentage (25-400%) - type or press Enter"
                         aria-label="Zoom percentage"
                       />
                       <span className="text-xs text-gray-500">%</span>
                     </div>
-                    <button onClick={() => applyZoomAtCursor(zoom + 5)} className={`${iconBtn} ${iconBtnIdle} shrink-0`} title="Zoom in" aria-label="Zoom in">
+                    <button onClick={() => applyZoomAtCursor(zoom + 5)} className={`${pillIconBtn} ${iconBtnIdle} shrink-0`} title="Zoom in" aria-label="Zoom in">
                       <ZoomIn className="h-4 w-4" />
                     </button>
                   </div>
                 </div>
-                <button
-                  onClick={toggleInvertColors}
-                  className={`flex items-start gap-3 w-full text-left rounded-lg p-2.5 transition ${invertColors ? 'bg-blue-600/20 text-blue-200' : 'text-gray-300 hover:bg-gray-700'}`}
-                  aria-pressed={invertColors}
+                <div
+                  className={`flex items-center gap-1 rounded-lg pr-1 transition ${invertColors ? 'bg-blue-600/20 text-blue-200' : 'text-gray-300 hover:bg-gray-700'}`}
+                  title="Invert page colours for dark reading."
                 >
-                  <Moon className="h-4 w-4 mt-0.5 shrink-0" />
-                  <span className="flex flex-col gap-0.5">
-                    <span className="text-sm font-medium">{invertColors ? 'Dark mode · on' : 'Dark mode'}</span>
-                    <span className="text-[11px] leading-snug text-gray-400">Invert page colours for dark reading.</span>
-                  </span>
-                </button>
-                <button
-                  onClick={toggleTouchScrollInDrawMode}
-                  className={`flex items-start gap-3 w-full text-left rounded-lg p-2.5 transition ${touchScrollInDrawMode ? 'bg-blue-600/20 text-blue-200' : 'text-gray-300 hover:bg-gray-700'}`}
-                  aria-pressed={touchScrollInDrawMode}
+                  <button
+                    onClick={toggleInvertColors}
+                    className="flex flex-1 items-center gap-2.5 p-2 text-left"
+                    aria-pressed={invertColors}
+                  >
+                    <Moon className="h-4 w-4 shrink-0" />
+                    <span className="text-sm font-medium whitespace-nowrap">{invertColors ? 'Dark mode · on' : 'Dark mode'}</span>
+                  </button>
+                  {renderInfoTip('dark-mode', 'Invert page colours for dark reading.', 'Dark mode info')}
+                </div>
+                <div
+                  className={`flex items-center gap-1 rounded-lg pr-1 transition ${touchScrollInDrawMode ? 'bg-blue-600/20 text-blue-200' : 'text-gray-300 hover:bg-gray-700'}`}
+                  title="Finger touch scrolls and pinch-zooms; use a pen/stylus to draw."
                 >
-                  <Hand className="h-4 w-4 mt-0.5 shrink-0" />
-                  <span className="flex flex-col gap-0.5">
-                    <span className="text-sm font-medium">Touch scroll{touchScrollInDrawMode ? ' · on' : ''}</span>
-                    <span className="text-[11px] leading-snug text-gray-400">
-                      Finger touch scrolls and pinch-zooms; use a pen/stylus to draw.
-                    </span>
-                  </span>
-                </button>
+                  <button
+                    onClick={toggleTouchScrollInDrawMode}
+                    className="flex flex-1 items-center gap-2.5 p-2 text-left"
+                    aria-pressed={touchScrollInDrawMode}
+                  >
+                    <Hand className="h-4 w-4 shrink-0" />
+                    <span className="text-sm font-medium whitespace-nowrap">Touch scroll{touchScrollInDrawMode ? ' · on' : ''}</span>
+                  </button>
+                  {renderInfoTip('touch-scroll', 'Finger touch scrolls and pinch-zooms; use a pen/stylus to draw.', 'Touch scroll info')}
+                </div>
+                <div
+                  className={`flex items-center gap-1 rounded-lg pr-1 transition ${pillLocked ? 'bg-amber-500/20 text-amber-200' : 'text-gray-300 hover:bg-gray-700'}`}
+                  title="Keep the toolbar fixed in its current position."
+                >
+                  <button
+                    type="button"
+                    onClick={() => setPillLocked(locked => !locked)}
+                    className="flex flex-1 items-center gap-2.5 p-2 text-left"
+                    aria-pressed={pillLocked}
+                  >
+                    {pillLocked ? <Lock className="h-4 w-4 shrink-0" /> : <Unlock className="h-4 w-4 shrink-0" />}
+                    <span className="text-sm font-medium whitespace-nowrap">Lock toolbar{pillLocked ? ' · on' : ''}</span>
+                  </button>
+                  {renderInfoTip('lock-toolbar', 'Keep the toolbar fixed in its current position.', 'Lock toolbar info')}
+                </div>
                 <button
                   onClick={clearAll}
-                  className="flex items-center gap-3 w-full text-left rounded-lg p-2.5 text-red-400 hover:bg-red-900/40 transition"
+                  className="flex items-center gap-2.5 w-full text-left rounded-lg p-2 text-red-400 hover:bg-red-900/40 transition"
                 >
                   <Trash2 className="h-4 w-4 shrink-0" />
-                  <span className="text-sm font-medium">Clear all annotations</span>
+                  <span className="text-sm font-medium whitespace-nowrap">Clear all annotations</span>
                 </button>
               </div>
             )}
@@ -2551,7 +2912,9 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
 
         <div
           ref={scrollContainerRef}
-          className={`lm-scrollbar flex-1 overflow-y-auto overflow-x-auto ${viewerBgClass} ${readOnly ? 'p-0' : 'p-4'}`}
+          className={`lm-scrollbar flex-1 overflow-y-auto overflow-x-auto ${viewerBgClass} ${
+            readOnly ? 'p-0' : mode === 'inline' && isPillGroupActive ? 'p-4 pt-14 sm:pt-16' : 'p-4'
+          }`}
           style={{ touchAction: 'pan-x pan-y pinch-zoom' } as React.CSSProperties}
           data-pdf-scroll-container="true"
         >
@@ -2561,9 +2924,44 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
             ) : (
               <PdfDocumentSkeleton pageCount={2} />
             )
-          ) : (
+          ) : (() => {
+            const pageNumbers = Array.from({ length: numPages }, (_, i) => i + 1);
+            const isSidePageAllowed = (page: number) => {
+              const aspect = pageAspectRatios[page] ?? pageAspectRatiosRef.current[page];
+              return (
+                pdfNumPages > 1 ||
+                (aspect !== undefined && Math.abs(aspect - A4_ASPECT) <= A4_ASPECT * 0.12)
+              );
+            };
+            const canShowSideControls = Boolean(
+              onSideBlankPageChange && !readOnly && pageNumbers.some(isSidePageAllowed)
+            );
+            const hasAnyLeftBlankPage = pageNumbers.some(
+              page => isSidePageAllowed(page) && Boolean(sideBlankPages[page]?.left)
+            );
+            const hasAnyRightBlankPage = pageNumbers.some(
+              page => isSidePageAllowed(page) && Boolean(sideBlankPages[page]?.right)
+            );
+            const leftGutter = hasAnyLeftBlankPage
+              ? `calc(${pageWidth}px * var(--pdf-zoom, 1))`
+              : canShowSideControls
+                ? '2rem'
+                : '0px';
+            const rightGutter = hasAnyRightBlankPage
+              ? `calc(${pageWidth}px * var(--pdf-zoom, 1))`
+              : canShowSideControls
+                ? '2rem'
+                : '0px';
 
-            <div style={{ width: `max(100%, calc(${pageWidth}px * var(--pdf-zoom, 1)))` }} className="flex flex-col items-center">
+            return (
+            <div
+              style={{
+                width: `max(100%, calc(${pageWidth}px * var(--pdf-zoom, 1) + ${leftGutter} + ${rightGutter}))`,
+                paddingLeft: leftGutter,
+                paddingRight: rightGutter,
+              }}
+              className="flex flex-col items-center"
+            >
               <div
                 ref={docLayerRef}
                 className="relative"
@@ -2601,77 +2999,177 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
                 className={`flex flex-col ${readOnly ? 'gap-0' : 'gap-[calc(12px*var(--pdf-zoom,1))]'} ${invertColors ? 'invert hue-rotate-180' : ''}`}
               >
                 {numPages > 0 &&
-                  Array.from({ length: numPages }, (_, i) => i + 1).map(pageNum => {
+                  pageNumbers.map(pageNum => {
                     const isBlankPage = pdfNumPages > 0 && pageNum > pdfNumPages;
                     const shouldRenderPage =
                       drawingPages.has(pageNum) || mountedPages.has(pageNum);
+                    const sidePages = sideBlankPages[pageNum] ?? { left: false, right: false };
+                    const leftSidePageNumber = -(pageNum * 2);
+                    const rightSidePageNumber = -(pageNum * 2 + 1);
+                    const measuredPageAspect =
+                      pageAspectRatios[pageNum] ?? pageAspectRatiosRef.current[pageNum];
+                    const pageAspectRatio =
+                      measuredPageAspect ?? A4_ASPECT;
+                    const canShowSidePages = isSidePageAllowed(pageNum);
+                    const visibleSidePages = canShowSidePages
+                      ? sidePages
+                      : { left: false, right: false };
+                    const renderSideBlankPage = (side: 'left' | 'right', sidePageNumber: number) => (
+                      <div
+                        key={side}
+                        className={`absolute top-0 shrink-0 ${side === 'left' ? 'right-full' : 'left-full'}`}
+                        style={{
+                          width: `calc(${pageWidth}px * var(--pdf-zoom, 1))`,
+                        }}
+                      >
+                        <MemoizedPdfDrawablePage
+                          mode={mode}
+                          pageNumber={sidePageNumber}
+                          pageWidth={pageWidth}
+                          pageBorder={pageBorder}
+                          zoom={zoom}
+                          renderZoom={PDF_RENDER_ZOOM}
+                          isBlankPage
+                          blankPageAspect={pageAspectRatio}
+                          pdfCacheKey={pdfUrl}
+                          drawingEnabled={drawingEnabled}
+                          drawTool={drawTool}
+                          penColor={penColor}
+                          textColor={textColor}
+                          penSize={effectivePenSize}
+                          eraserSize={eraserSize}
+                          lassoMode={lassoMode}
+                          annotationTextSize={annotationTextSize}
+                          onTextActionSelect={handleTextActionSelect}
+                          onTextActionUpdate={handleTextActionUpdate}
+                          onTextActionDelete={handleTextActionDelete}
+                          onReplacePageActions={handleReplacePageActions}
+                          onCanvasMount={handleCanvasMount}
+                          onActionComplete={handleActionComplete}
+                          onDrawingActiveChange={handleDrawingActiveChange}
+                          onPageAspectMeasured={handlePageAspectMeasured}
+                          allowTouchNavigation={touchScrollInDrawMode}
+                          restoredAnnotation={storedPages[sidePageNumber] ?? null}
+                          getRestoredAnnotation={getPageRestoreGetter(sidePageNumber)}
+                        />
+                        {onSideBlankPageChange && !readOnly && (
+                          <button
+                            type="button"
+                            onClick={event => {
+                              event.stopPropagation();
+                              replacePageActions(sidePageNumber, [], docPageWidthAtScale1 ?? 595);
+                              onSideBlankPageChange(pageNum, side, false);
+                            }}
+                            className="absolute right-2 top-2 z-30 inline-flex items-center gap-1 rounded-md bg-gray-900/75 px-2 py-1 text-[11px] font-medium text-white shadow transition-colors hover:bg-red-600"
+                            title={`Remove ${side} blank page`}
+                            aria-label={`Remove ${side} blank page for page ${pageNum}`}
+                          >
+                            <X className="h-3 w-3" />
+                            <span>Remove</span>
+                          </button>
+                        )}
+                      </div>
+                    );
+                    const renderSidePageControl = (side: 'left' | 'right') => (
+                      <button
+                        key={side}
+                        type="button"
+                        onClick={event => {
+                          event.stopPropagation();
+                          onSideBlankPageChange?.(pageNum, side, true);
+                        }}
+                        className={`group absolute top-1/2 inline-flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full border border-gray-300/50 text-gray-500/50 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 dark:border-gray-600/50 dark:text-gray-400/50 dark:hover:border-blue-700 dark:hover:bg-blue-950/50 dark:hover:text-blue-300 ${
+                          side === 'left' ? 'right-full' : 'left-full'
+                        }`}
+                        title={`Add blank page to the ${side} of page ${pageNum}`}
+                        aria-label={`Add blank page to the ${side} of page ${pageNum}`}
+                      >
+                        <Plus className="h-5 w-5" strokeWidth={1.75} />
+                      </button>
+                    );
 
                     return (
                       <div
                         key={pageNum}
-                        style={{ width: `calc(${pageWidth}px * var(--pdf-zoom, 1))` }}
+                        className="relative w-full"
                       >
                         <div
                           ref={setPageRef(pageNum)}
                           data-page={pageNum}
-                          className="relative"
+                          className="relative w-full"
                         >
-                          {isBlankPage && pageNum === numPages && onRemoveLastBlankPage && !readOnly && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                replacePageActions(pageNum, [], docPageWidthAtScale1 ?? 595);
-                                onRemoveLastBlankPage();
-                              }}
-                              className="absolute top-2 right-2 z-30 inline-flex items-center gap-1 rounded-md bg-gray-900/75 hover:bg-red-600 text-white px-2 py-1 text-[11px] font-medium shadow transition-colors"
-                              title="Remove this blank page"
-                            >
-                              <X className="w-3 h-3" />
-                              <span>Remove blank page</span>
-                            </button>
-                          )}
-                          {shouldRenderPage ? (
-                            <MemoizedPdfDrawablePage
-                              mode={mode}
-                              pageNumber={pageNum}
-                              pageWidth={pageWidth}
-                              zoom={zoom}
-                              renderZoom={PDF_RENDER_ZOOM}
-                              fillContainer={mode === 'inline' && pageNum === numPages && !onAddBlankPage}
-                              isBlankPage={isBlankPage}
-                              pdfCacheKey={pdfUrl}
-                              drawingEnabled={drawingEnabled}
-                              drawTool={drawTool}
-                              penColor={penColor}
-                              textColor={textColor}
-                              penSize={penSize}
-                              eraserSize={eraserSize}
-                              annotationTextSize={annotationTextSize}
-                              onTextActionSelect={handleTextActionSelect}
-                              onTextActionUpdate={handleTextActionUpdate}
-                              onTextActionDelete={handleTextActionDelete}
-                              onReplacePageActions={handleReplacePageActions}
-                              onCanvasMount={handleCanvasMount}
-                              onActionComplete={handleActionComplete}
-                              onDrawingActiveChange={handleDrawingActiveChange}
-                              onPageAspectMeasured={handlePageAspectMeasured}
-                              allowTouchNavigation={touchScrollInDrawMode}
-                              restoredAnnotation={storedPages[pageNum] ?? null}
-                              getRestoredAnnotation={getPageRestoreGetter(pageNum)}
-                            />
-                          ) : (
-                            <div
-                              className={`mx-auto scroll-mt-4 rounded ${
-                                mode === 'inline' ? 'bg-white' : 'bg-gray-200/40 dark:bg-gray-800/40'
-                              }`}
-                              style={{
-                                width: `calc(${pageWidth}px * var(--pdf-zoom, 1))`,
-                                height: `calc(${pageWidth * (pageAspectRatiosRef.current[pageNum] || A4_ASPECT)}px * var(--pdf-zoom, 1))`,
-                              }}
-                              aria-hidden="true"
-                            />
-                          )}
+                          {visibleSidePages.left
+                            ? renderSideBlankPage('left', leftSidePageNumber)
+                            : canShowSidePages && onSideBlankPageChange && !readOnly
+                              ? renderSidePageControl('left')
+                              : null}
+                          <div className="relative w-full">
+                            <div className="relative">
+                                {isBlankPage && pageNum === numPages && onRemoveLastBlankPage && !readOnly && (
+                                  <button
+                                    type="button"
+                                    onClick={event => {
+                                      event.stopPropagation();
+                                      replacePageActions(pageNum, [], docPageWidthAtScale1 ?? 595);
+                                      onRemoveLastBlankPage();
+                                    }}
+                                    className="absolute right-2 top-2 z-30 inline-flex items-center gap-1 rounded-md bg-gray-900/75 px-2 py-1 text-[11px] font-medium text-white shadow transition-colors hover:bg-red-600"
+                                    title="Remove this blank page"
+                                  >
+                                    <X className="h-3 w-3" />
+                                    <span>Remove blank page</span>
+                                  </button>
+                                )}
+                                {shouldRenderPage ? (
+                                  <MemoizedPdfDrawablePage
+                                    mode={mode}
+                                    pageNumber={pageNum}
+                                    pageWidth={pageWidth}
+                                    pageBorder={pageBorder}
+                                    zoom={zoom}
+                                    renderZoom={PDF_RENDER_ZOOM}
+                                    fillContainer={mode === 'inline' && pageNum === numPages && !onAddBlankPage}
+                                    isBlankPage={isBlankPage}
+                                    pdfCacheKey={pdfUrl}
+                                    drawingEnabled={drawingEnabled}
+                                    drawTool={drawTool}
+                                    penColor={penColor}
+                                    textColor={textColor}
+                                    penSize={effectivePenSize}
+                                    eraserSize={eraserSize}
+                          lassoMode={lassoMode}
+                                    annotationTextSize={annotationTextSize}
+                                    onTextActionSelect={handleTextActionSelect}
+                                    onTextActionUpdate={handleTextActionUpdate}
+                                    onTextActionDelete={handleTextActionDelete}
+                                    onReplacePageActions={handleReplacePageActions}
+                                    onCanvasMount={handleCanvasMount}
+                                    onActionComplete={handleActionComplete}
+                                    onDrawingActiveChange={handleDrawingActiveChange}
+                                    onPageAspectMeasured={handlePageAspectMeasured}
+                                    allowTouchNavigation={touchScrollInDrawMode}
+                                    restoredAnnotation={storedPages[pageNum] ?? null}
+                                    getRestoredAnnotation={getPageRestoreGetter(pageNum)}
+                                  />
+                                ) : (
+                                  <div
+                                    className={`mx-auto scroll-mt-4 rounded ${
+                                      mode === 'inline' ? 'bg-white' : 'bg-gray-200/40 dark:bg-gray-800/40'
+                                    }`}
+                                    style={{
+                                      width: `calc(${pageWidth}px * var(--pdf-zoom, 1))`,
+                                      height: `calc(${pageWidth * (pageAspectRatiosRef.current[pageNum] || A4_ASPECT)}px * var(--pdf-zoom, 1))`,
+                                    }}
+                                    aria-hidden="true"
+                                  />
+                                )}
+                              </div>
+                            </div>
+                            {visibleSidePages.right
+                              ? renderSideBlankPage('right', rightSidePageNumber)
+                              : canShowSidePages && onSideBlankPageChange && !readOnly
+                                ? renderSidePageControl('right')
+                                : null}
                         </div>
                       </div>
                     );
@@ -2694,7 +3192,8 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
               )}
               </div>
             </div>
-          )}
+            );
+          })()}
         </div>
       </div>
 

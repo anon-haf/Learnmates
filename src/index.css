@@ -331,3 +331,93 @@
   }
 }
 
+/* ------------------------------------------------------------------ */
+/* Plain number inputs (value + explicit +/- buttons)                  */
+/* The themed stepper above reserves ~1.15rem on the right, which      */
+/* pushes a centred value to the left in Chromium; Firefox hides its   */
+/* spinner and so already centres correctly. Drop the stepper on these */
+/* inputs entirely so the value stays centred in every browser — the   */
+/* adjacent +/- buttons already cover stepping.                        */
+/* ------------------------------------------------------------------ */
+.lm-number-input--plain {
+  -webkit-appearance: textfield;
+  appearance: textfield;
+}
+.lm-number-input--plain::-webkit-outer-spin-button,
+.lm-number-input--plain::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  appearance: none;
+  margin: 0;
+  width: 0;
+  background-image: none;
+}
+
+/* ------------------------------------------------------------------ */
+/* Simple LearnMates range slider                                      */
+/* ------------------------------------------------------------------ */
+.lm-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 9999px;
+  background: linear-gradient(
+    to right,
+    #3b82f6 0%,
+    #3b82f6 var(--lm-slider-pct, 0%),
+    rgba(148, 163, 184, 0.35) var(--lm-slider-pct, 0%),
+    rgba(148, 163, 184, 0.35) 100%
+  );
+  outline: none;
+  cursor: pointer;
+}
+.lm-slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 9999px;
+  background: transparent;
+}
+.lm-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  border-radius: 9999px;
+  border: 2px solid #f8fafc;
+  background: #3b82f6;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+  transition: transform 0.12s ease, background-color 0.12s ease, box-shadow 0.12s ease;
+}
+.lm-slider:hover::-webkit-slider-thumb {
+  background: #60a5fa;
+  transform: scale(1.08);
+}
+.lm-slider:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.35);
+}
+.lm-slider::-moz-range-track {
+  height: 4px;
+  border-radius: 9999px;
+  background: rgba(148, 163, 184, 0.35);
+}
+.lm-slider::-moz-range-progress {
+  height: 4px;
+  border-radius: 9999px;
+  background: #3b82f6;
+}
+.lm-slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  border: 2px solid #f8fafc;
+  background: #3b82f6;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+  transition: transform 0.12s ease, background-color 0.12s ease, box-shadow 0.12s ease;
+}
+.lm-slider:hover::-moz-range-thumb {
+  background: #60a5fa;
+  transform: scale(1.08);
+}
+.lm-slider:focus-visible::-moz-range-thumb {
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.35);
+}
+

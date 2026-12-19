@@ -11,9 +11,11 @@ import {
 import { topicalConfigs } from './topicalpagesdata';
 import { useRouteBase, withBase } from '../utils/routeBase';
 import { resolveFromR2, getAssetAuthHeaders } from '../utils/r2Utils';
-import { getYearFromFileName, getMonthFromFileName, getPaperNumberFromFileName, getVariantFromFileName, isCambridgeScienceMcqSubject, getPaperKeyFromFileName, formatLevelLabel } from '../utils/topicalHelpers';
+import { getYearFromFileName, getMonthFromFileName, getPaperNumberFromFileName, getVariantFromFileName, isCambridgeScienceMcqSubject, getPaperKeyFromFileName, formatLevelLabel, usesRawPaperName, getRawPaperBaseName } from '../utils/topicalHelpers';
 import { deriveMarkSchemeUrl } from '../utils/quizLoader';
 import { generateMergedPDF, MergeItem } from '../utils/pdfMerger';
+import { fetchFullPaperPdfBlob, getFullPaperBaseName } from '../utils/pastpaperFullPdf';
+import { usePreferGeneratedPastpapers } from '../utils/pastpaperPreferences';
 import { commitDownloadAward, logDownload, formatPaperOrTopicalUrl } from '../utils/awardDownloadXP';
 
 import Dropdown from '../components/topical/Dropdown';
@@ -124,27 +126,42 @@ async function downloadPaperQP(
   subject: string,
   level: string,
   board: string,
+  preferGenerated: boolean,
   onStart: () => void,
   onEnd: () => void
 ) {
   onStart();
   try {
-    const qItems: MergeItem[] = paper.entries.map(p => ({
-      id: `q${p.questionNumber}`,
-      url: p.pdfUrl,
-      type: 'pdf',
-    }));
-    const subtitle = `${level.toUpperCase()} ${board.charAt(0).toUpperCase() + board.slice(1)} ${subject} - ${paper.unit}`;
     const filename = `${paper.unit} ${paper.displayName} - Questions.pdf`;
-    const blob = await generateMergedPDF(qItems, 'Question', {
-      title: paper.displayName,
-      subtitle,
-      level,
-      board,
-      subject,
-      unit: paper.unit,
-      isFullPaper: true,
-    });
+    const paperBaseName = getFullPaperBaseName(paper.entries[0]?.fileName, paper.displayName);
+    let blob = preferGenerated
+      ? null
+      : await fetchFullPaperPdfBlob({
+          level,
+          board,
+          subject: paper.subject || subject,
+          unit: paper.unit,
+          paperBaseName,
+          kind: 'Q',
+        });
+
+    if (!blob) {
+      const qItems: MergeItem[] = paper.entries.map(p => ({
+        id: `q${p.questionNumber}`,
+        url: p.pdfUrl,
+        type: 'pdf',
+      }));
+      const subtitle = `${level.toUpperCase()} ${board.charAt(0).toUpperCase() + board.slice(1)} ${subject} - ${paper.unit}`;
+      blob = await generateMergedPDF(qItems, 'Question', {
+        title: paper.displayName,
+        subtitle,
+        level,
+        board,
+        subject,
+        unit: paper.unit,
+        isFullPaper: true,
+      });
+    }
     await commitDownloadAward({
       resourceId: `${paper.key}_questions`,
       resourceName: filename,
@@ -177,31 +194,46 @@ async function downloadPaperMS(
   subject: string,
   level: string,
   board: string,
+  preferGenerated: boolean,
   onStart: () => void,
   onEnd: () => void
 ) {
   onStart();
   try {
-    // Include both PDF mark schemes AND mcqAnswer entries (same logic as PaperViewer)
-    const msPapers = paper.entries.filter(p => p.msUrl || p.mcqAnswer);
-    if (msPapers.length === 0) return;
-    const msItems: MergeItem[] = msPapers.map(p => ({
-      id: `q${p.questionNumber}`,
-      url: p.msUrl || '',
-      type: p.mcqAnswer ? 'mcqAnswer' : 'pdf',
-      mcqAnswer: p.mcqAnswer,
-    }));
-    const subtitle = `${level.toUpperCase()} ${board.charAt(0).toUpperCase() + board.slice(1)} ${subject} - ${paper.unit} (Mark Scheme)`;
     const filename = `${paper.unit} ${paper.displayName} - Mark Scheme.pdf`;
-    const blob = await generateMergedPDF(msItems, 'Mark Scheme', {
-      title: paper.displayName,
-      subtitle,
-      level,
-      board,
-      subject,
-      unit: paper.unit,
-      isFullPaper: true,
-    });
+    const paperBaseName = getFullPaperBaseName(paper.entries[0]?.fileName, paper.displayName);
+    let blob = preferGenerated
+      ? null
+      : await fetchFullPaperPdfBlob({
+          level,
+          board,
+          subject: paper.subject || subject,
+          unit: paper.unit,
+          paperBaseName,
+          kind: 'MS',
+        });
+
+    if (!blob) {
+      // Include both PDF mark schemes AND mcqAnswer entries (same logic as PaperViewer)
+      const msPapers = paper.entries.filter(p => p.msUrl || p.mcqAnswer);
+      if (msPapers.length === 0) return;
+      const msItems: MergeItem[] = msPapers.map(p => ({
+        id: `q${p.questionNumber}`,
+        url: p.msUrl || '',
+        type: p.mcqAnswer ? 'mcqAnswer' : 'pdf',
+        mcqAnswer: p.mcqAnswer,
+      }));
+      const subtitle = `${level.toUpperCase()} ${board.charAt(0).toUpperCase() + board.slice(1)} ${subject} - ${paper.unit} (Mark Scheme)`;
+      blob = await generateMergedPDF(msItems, 'Mark Scheme', {
+        title: paper.displayName,
+        subtitle,
+        level,
+        board,
+        subject,
+        unit: paper.unit,
+        isFullPaper: true,
+      });
+    }
     await commitDownloadAward({
       resourceId: `${paper.key}_markschemes`,
       resourceName: filename,
@@ -235,6 +267,7 @@ async function downloadYearQPZip(
   subject: string,
   level: string,
   board: string,
+  preferGenerated: boolean,
   onStart: () => void,
   onEnd: () => void
 ) {
@@ -246,21 +279,34 @@ async function downloadYearQPZip(
     await Promise.all(
       yearPapers.map(async (paper) => {
         try {
-          const qItems: MergeItem[] = paper.entries.map(p => ({
-            id: `q${p.questionNumber}`,
-            url: p.pdfUrl,
-            type: 'pdf' as const,
-          }));
-          const subtitle = `${level.toUpperCase()} ${board.charAt(0).toUpperCase() + board.slice(1)} ${subject} - ${paper.unit}`;
-          const blob = await generateMergedPDF(qItems, 'Question', {
-            title: paper.displayName,
-            subtitle,
-            level,
-            board,
-            subject,
-            unit: paper.unit,
-            isFullPaper: true,
-          });
+          const paperBaseName = getFullPaperBaseName(paper.entries[0]?.fileName, paper.displayName);
+          let blob = preferGenerated
+            ? null
+            : await fetchFullPaperPdfBlob({
+                level,
+                board,
+                subject: paper.subject || subject,
+                unit: paper.unit,
+                paperBaseName,
+                kind: 'Q',
+              });
+          if (!blob) {
+            const qItems: MergeItem[] = paper.entries.map(p => ({
+              id: `q${p.questionNumber}`,
+              url: p.pdfUrl,
+              type: 'pdf' as const,
+            }));
+            const subtitle = `${level.toUpperCase()} ${board.charAt(0).toUpperCase() + board.slice(1)} ${subject} - ${paper.unit}`;
+            blob = await generateMergedPDF(qItems, 'Question', {
+              title: paper.displayName,
+              subtitle,
+              level,
+              board,
+              subject,
+              unit: paper.unit,
+              isFullPaper: true,
+            });
+          }
           const arrayBuffer = await blob.arrayBuffer();
           zip.file(`${paper.unit} ${paper.displayName} - Questions.pdf`, arrayBuffer);
         } catch (err) {
@@ -299,6 +345,7 @@ async function downloadYearMSZip(
   subject: string,
   level: string,
   board: string,
+  preferGenerated: boolean,
   onStart: () => void,
   onEnd: () => void
 ) {
@@ -310,25 +357,38 @@ async function downloadYearMSZip(
     await Promise.all(
       yearPapers.map(async (paper) => {
         try {
-          // Include MCQ answer entries the same way PaperViewer does
-          const msPapers = paper.entries.filter(p => p.msUrl || p.mcqAnswer);
-          if (msPapers.length === 0) return;
-          const msItems: MergeItem[] = msPapers.map(p => ({
-            id: `q${p.questionNumber}`,
-            url: p.msUrl || '',
-            type: (p.mcqAnswer ? 'mcqAnswer' : 'pdf') as 'mcqAnswer' | 'pdf',
-            mcqAnswer: p.mcqAnswer,
-          }));
-          const subtitle = `${level.toUpperCase()} ${board.charAt(0).toUpperCase() + board.slice(1)} ${subject} - ${paper.unit} (Mark Scheme)`;
-          const blob = await generateMergedPDF(msItems, 'Mark Scheme', {
-            title: paper.displayName,
-            subtitle,
-            level,
-            board,
-            subject,
-            unit: paper.unit,
-            isFullPaper: true,
-          });
+          const paperBaseName = getFullPaperBaseName(paper.entries[0]?.fileName, paper.displayName);
+          let blob = preferGenerated
+            ? null
+            : await fetchFullPaperPdfBlob({
+                level,
+                board,
+                subject: paper.subject || subject,
+                unit: paper.unit,
+                paperBaseName,
+                kind: 'MS',
+              });
+          if (!blob) {
+            // Include MCQ answer entries the same way PaperViewer does
+            const msPapers = paper.entries.filter(p => p.msUrl || p.mcqAnswer);
+            if (msPapers.length === 0) return;
+            const msItems: MergeItem[] = msPapers.map(p => ({
+              id: `q${p.questionNumber}`,
+              url: p.msUrl || '',
+              type: (p.mcqAnswer ? 'mcqAnswer' : 'pdf') as 'mcqAnswer' | 'pdf',
+              mcqAnswer: p.mcqAnswer,
+            }));
+            const subtitle = `${level.toUpperCase()} ${board.charAt(0).toUpperCase() + board.slice(1)} ${subject} - ${paper.unit} (Mark Scheme)`;
+            blob = await generateMergedPDF(msItems, 'Mark Scheme', {
+              title: paper.displayName,
+              subtitle,
+              level,
+              board,
+              subject,
+              unit: paper.unit,
+              isFullPaper: true,
+            });
+          }
           const arrayBuffer = await blob.arrayBuffer();
           zip.file(`${paper.unit} ${paper.displayName} - Mark Scheme.pdf`, arrayBuffer);
         } catch (err) {
@@ -361,6 +421,7 @@ async function downloadYearMSZip(
 // ── Main Page ─────────────────────────────────────────────────────────────────
 
 const PastpapersPage: React.FC = () => {
+  const { preferGeneratedPastpapers } = usePreferGeneratedPastpapers();
   const base = useRouteBase();
   const pastpapersPath = (...parts: string[]) => withBase(base, `/pastpapers/${parts.join('/')}`);
   const { level: urlLevel, board: urlBoard, subject: urlSubject } = useParams<{ level?: string; board?: string; subject?: string }>();
@@ -586,8 +647,11 @@ const PastpapersPage: React.FC = () => {
             if (year === null) continue;
 
             const paperStr = paperNumber ? `P${paperNumber}${variant !== null ? variant : ''}` : '';
-            const shortName = `${month} ${year} ${paperStr}`.trim().replace(/\s+/g, '_');
-            const displayName = `${month} ${year} ${paperStr}`.trim();
+            const useRawName = usesRawPaperName(cfg.level, cfg.board, cfg.subject);
+            const displayName = useRawName
+              ? getRawPaperBaseName(fileName)
+              : `${month} ${year} ${paperStr}`.trim();
+            const shortName = displayName.replace(/\s+/g, '_');
 
             const pdfUrl = `${basePath}/${fileName}.pdf`;
             let msUrl: string | null = deriveMarkSchemeUrl(pdfUrl);
@@ -755,6 +819,7 @@ const PastpapersPage: React.FC = () => {
       paper.subject,
       selectedLevel,
       selectedBoard,
+      preferGeneratedPastpapers,
       () => setDownloadingQP(prev => ({ ...prev, [paper.key]: true })),
       () => setDownloadingQP(prev => ({ ...prev, [paper.key]: false }))
     );
@@ -767,6 +832,7 @@ const PastpapersPage: React.FC = () => {
       paper.subject,
       selectedLevel,
       selectedBoard,
+      preferGeneratedPastpapers,
       () => setDownloadingMS(prev => ({ ...prev, [paper.key]: true })),
       () => setDownloadingMS(prev => ({ ...prev, [paper.key]: false }))
     );
@@ -782,6 +848,7 @@ const PastpapersPage: React.FC = () => {
       selectedSubject,
       selectedLevel,
       selectedBoard,
+      preferGeneratedPastpapers,
       () => setDownloadingYearQP(prev => ({ ...prev, [year]: true })),
       () => setDownloadingYearQP(prev => ({ ...prev, [year]: false }))
     );
@@ -795,6 +862,7 @@ const PastpapersPage: React.FC = () => {
       selectedSubject,
       selectedLevel,
       selectedBoard,
+      preferGeneratedPastpapers,
       () => setDownloadingYearMS(prev => ({ ...prev, [year]: true })),
       () => setDownloadingYearMS(prev => ({ ...prev, [year]: false }))
     );
@@ -804,9 +872,9 @@ const PastpapersPage: React.FC = () => {
     <motion.div variants={containerVariants} initial="hidden" animate="visible" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
       <Helmet>
         <title>Past Papers | Learnmates</title>
-        <meta name="description" content="Browse and practice full past papers for IGCSE and A-Level exams." />
+        <meta name="description" content="Browse and practice full past papers for IGCSE and A Level exams." />
         <meta property="og:title" content="Past Papers | Learnmates" />
-        <meta property="og:description" content="Browse and practice full past papers for IGCSE and A-Level exams." />
+        <meta property="og:description" content="Browse and practice full past papers for IGCSE and A Level exams." />
         <meta property="og:type" content="website" />
       </Helmet>
 
