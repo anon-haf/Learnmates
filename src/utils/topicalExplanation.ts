@@ -159,6 +159,7 @@ You may include interactive JSXGraph diagrams to help explain diagrams, graphs, 
 const board = JXG.JSXGraph.initBoard('jxgbox', {
   boundingbox: [-6, 6, 6, -6],
   axis: true,
+  keepaspectratio: true,
   showCopyright: false,
   showNavigation: true
 });
@@ -167,6 +168,8 @@ const board = JXG.JSXGraph.initBoard('jxgbox', {
 
 Rules for JSXGraph blocks:
 - Always initialize the board using the exact container id 'jxgbox' and set showCopyright: false.
+- Always set \`keepaspectratio: true\` for geometry, grids, circles, vectors, angles, and coordinate transformations (rotations, reflections, enlargements) so shapes and right angles are not distorted. Only omit it for function graphs where x and y have very different scales.
+- When using \`angle\` or \`nonreflexangle\`, remember that JSXGraph automatically renders exact 90° angles as a yellow filled square (\`orthoType: 'square'\`). Always pass \`orthoType: 'sector'\` (if you want a curved arc), or a small \`radius\` (e.g. 0.4–0.6) with explicit \`fillColor\` / \`fillOpacity\` (e.g. \`fillOpacity: 0.12\`) so you never produce an oversized default yellow box.
 - Write plain, self-contained JavaScript using only JXG and board (no HTML, <script> tags, imports, fetch, or external libraries).
 - Do not wrap the \`\`\`jsxgraph ... \`\`\` block in KaTeX delimiters (\\(...\\) or \\[...\\]).
 - Keep the brief written explanation outside the fenced block; label plotted objects clearly so labels do not overlap.
