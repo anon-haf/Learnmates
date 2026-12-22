@@ -38,7 +38,7 @@ import { PERIODIC_TABLE_URL, shouldAppendPeriodicTable, getMathFormulaSheetUrl, 
 import { shouldPrependCambridgeChemSectionB } from '../utils/cambridgeChemSectionB';
 import { getExamTiming, getSubjectQualificationCode } from '../data/examTimings';
 import { useAuth } from '../context/AuthContext';
-import { isUnifiedMathLabel, readBranchFromHash } from '../utils/unifiedMathSubject';
+import { getBranchFromMathUnit, isUnifiedMathLabel, readBranchFromHash } from '../utils/unifiedMathSubject';
 
 interface PaperEntry {
   fileName: string;
@@ -291,10 +291,11 @@ const PaperViewerPage: React.FC = () => {
   const [paperSettingsOpen, setPaperSettingsOpen] = useState(false);
   const paperSettingsRef = useRef<HTMLDivElement | null>(null);
 
-  // The URL shows the unified "Mathematics" subject; the real branch (Pure /
-  // Mechanics / Statistics) is carried in the hash and used for data lookups.
+  // The URL shows the unified "Mathematics" subject; resolve the real branch
+  // (Pure / Mechanics / Statistics / Decision) from the unit segment, falling
+  // back to the legacy URL hash if needed.
   const dataSubject = isUnifiedMathLabel(level, board, subject)
-    ? readBranchFromHash(location.hash)
+    ? (getBranchFromMathUnit(unit) ?? readBranchFromHash(location.hash))
     : subject;
 
   const [questionIndex, setQuestionIndex] = useState(0);

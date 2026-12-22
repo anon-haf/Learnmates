@@ -11,7 +11,7 @@ export type VectorStroke = {
 };
 
 export type VectorShape = {
-  type: 'line' | 'rectangle' | 'ellipse';
+  type: 'line' | 'rectangle' | 'ellipse' | 'check';
   start: Point;
   end: Point;
   color: string;
@@ -62,6 +62,18 @@ function actionPath(action: VectorAction, coordinateScale: number): Point[] {
       action.end,
       { x: action.start.x, y: action.end.y },
       action.start,
+    ];
+  }
+
+  if (action.type === 'check') {
+    const minX = Math.min(action.start.x, action.end.x);
+    const minY = Math.min(action.start.y, action.end.y);
+    const w = Math.abs(action.end.x - action.start.x);
+    const h = Math.abs(action.end.y - action.start.y);
+    return [
+      { x: minX + w * 0.1, y: minY + h * 0.55 },
+      { x: minX + w * 0.38, y: minY + h * 0.85 },
+      { x: minX + w * 0.9, y: minY + h * 0.15 },
     ];
   }
 
@@ -949,6 +961,14 @@ function applyShape(
     const radiusY = Math.abs(height / 2);
 
     ctx.ellipse(centerX, centerY, radiusX, radiusY, 0, 0, Math.PI * 2);
+  } else if (shape.type === 'check') {
+    const minX = Math.min(start.x, end.x);
+    const minY = Math.min(start.y, end.y);
+    const w = Math.abs(width);
+    const h = Math.abs(height);
+    ctx.moveTo(minX + w * 0.1, minY + h * 0.55);
+    ctx.lineTo(minX + w * 0.38, minY + h * 0.85);
+    ctx.lineTo(minX + w * 0.9, minY + h * 0.15);
   }
 
   ctx.stroke();

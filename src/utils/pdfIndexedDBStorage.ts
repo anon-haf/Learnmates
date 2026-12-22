@@ -271,6 +271,14 @@ function applyShape(ctx: CanvasRenderingContext2D, shape: VectorShape) {
     const radiusY = Math.abs(height / 2);
 
     ctx.ellipse(centerX, centerY, radiusX, radiusY, 0, 0, Math.PI * 2);
+  } else if (shape.type === 'check') {
+    const minX = Math.min(start.x, end.x);
+    const minY = Math.min(start.y, end.y);
+    const w = Math.abs(width);
+    const h = Math.abs(height);
+    ctx.moveTo(minX + w * 0.1, minY + h * 0.55);
+    ctx.lineTo(minX + w * 0.38, minY + h * 0.85);
+    ctx.lineTo(minX + w * 0.9, minY + h * 0.15);
   }
 
   ctx.stroke();

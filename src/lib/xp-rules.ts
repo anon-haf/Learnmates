@@ -27,7 +27,9 @@ export const XP_RULES = {
   },
   streak_visit: {
     baseAmount: 10, // streak * 10
-    dailyCap: 100
+    dailyCap: 50,
+    milestoneDays: [7, 14, 30, 90] as const,
+    milestoneBonus: 500,
   }
 };
 

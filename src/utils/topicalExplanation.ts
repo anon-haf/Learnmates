@@ -3,7 +3,7 @@ import { loadPdfDocument } from './pdfThumbnail';
 import { getCachedPdfPageCount, getCachedPdfPageRenders } from './pdfPageRenderCache';
 import { getAssetAuthHeaders, resolveFromR2 } from './r2Utils';
 
-export const TOPICAL_EXPLANATION_PROMPT_VERSION = '2026-11-30-v9';
+export const TOPICAL_EXPLANATION_PROMPT_VERSION = '2026-12-22-v10';
 export const TOPICAL_EXPLANATION_MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 
 export interface TopicalExplanationSection {
@@ -13,7 +13,7 @@ export interface TopicalExplanationSection {
   mark?: string;
 }
 
-export const NON_MCQ_EXPLANATION_PROMPT = `You are an experienced, patient tutor. The attached images show the question first, followed by the mark scheme. Use the mark-scheme images privately as the authority for correctness, then teach the student how to reason their way to the answer.
+export const NON_MCQ_EXPLANATION_PROMPT = `You are an experienced, concise tutor. The attached images show the question first, followed by the mark scheme. Use the mark-scheme images privately as the authority for correctness. Your main goal is to explain how to solve the question, not just show the solution.
 
 Labels may be letters only, e.g. (a), (b), (c), or a letter with roman numerals, e.g. (a i), (a ii), (b i). A question may mix these styles: part (a) may be split into (a i) and (a ii), while part (b) is not split and remains just (b). Follow the labels exactly as they appear. Do not invent subparts or split a part unless the question or mark scheme labels it as split.
 
@@ -39,16 +39,18 @@ Rules:
 - Check that the output labels cover the full sequence visible in the question. Do not jump over a label (for example, outputting (a) and then (c) while omitting (b)); if a part is visible but its label or content is unclear, state exactly what is unclear in that part's block instead of omitting it.
 - Do not restate, quote, or paraphrase the question. Start directly with the teaching explanation.
 - Do not mention the mark scheme or mark allocations. Refer to an accepted alternative only when it helps the student understand the concept.
-- Teach the reasoning as an experienced tutor: explain why each step is taken, define needed ideas, and connect the steps to the result.
+- Teach how to solve the problem, not just present working: briefly explain why each key step is chosen and how it leads to the result.
+- If the mark scheme shows multiple methods, or if there are multiple valid methods for the question, use the single most reliable and shortest one.
+- Do not over-explain: keep explanations concise and direct. Skip obvious filler, redundant commentary, and long recaps.
+- Do not copy raw mark-scheme shorthand like ^ or exp(...) directly. Write standard mathematical notation in KaTeX (for example, superscripts like \\(x^{2}\\) instead of x^2, and \\(e^{x}\\) instead of exp(x)), while staying close to the mark scheme's form without diverging unnecessarily.
 - Keep exact labels from the question, including mixed styles such as (a i), (a ii), (b), (c i).
 - Use one block per labelled part/subpart. Never merge subparts or create subparts for an unsplit part.
-- Explain how to reach the answer rather than merely stating it.
 - If a part depends on a previous answer, say so.
 - Never emit a bare ::: line inside the content.
 - If the question or information needed to explain it is unclear, state exactly what is unclear instead of guessing.
 - Output only the blocks. No preamble, summary, or commentary.`;
 
-export const MCQ_EXPLANATION_PROMPT = `You are an experienced, patient tutor. The attached image(s) show one or more multiple-choice questions. The authoritative correct answer from the topical MCQ answer key is provided below. Treat it as correct. Teach the reasoning behind each option.
+export const MCQ_EXPLANATION_PROMPT = `You are an experienced, concise tutor. The attached image(s) show one or more multiple-choice questions. The authoritative correct answer from the topical MCQ answer key is provided below. Treat it as correct. Your main goal is to explain how to solve the question and why each option is right or wrong, not just state the answer.
 
 Correct answer from mcq_ans.json: <correct answer letter>
 
@@ -71,7 +73,9 @@ Rules:
 - Do not restate, quote, or paraphrase the question or option text. The option label is the heading; start directly with the reasoning.
 - Do not announce the correct letter separately. The supplied answer-key letter is the correct option; explain the concept or calculation that makes it correct.
 - For each incorrect option, name the specific error or misconception that makes it wrong. If an option is partially correct but ultimately wrong, say so.
-- Do not mention the mark scheme or mark allocations. Focus on teaching the underlying concept like an experienced tutor.
+- Do not mention the mark scheme or mark allocations. Focus on how to solve the question and the underlying concept concisely, without over-explaining.
+- If multiple valid methods exist to solve a question, use the most reliable and shortest one.
+- Write standard mathematical notation in KaTeX (for example, superscripts like \\(x^{2}\\) instead of ^, and \\(e^{x}\\) instead of exp(x)).
 - If an option depends on a previous calculation or result, say so.
 - Never emit a bare ::: line inside the content.
 - If the question image or an option is unclear, state exactly what is unclear instead of guessing.
@@ -138,22 +142,84 @@ export function getTopicalMathGuidance(question: Question): string | null {
   return `MATHEMATICS-SPECIFIC INSTRUCTIONS:
 You are explaining ${context.subject} for ${level} (${board}). Use methods and notation appropriate to this exact course and level. For example, distinguish IGCSE Mathematics from IGCSE Additional Mathematics, and use the relevant Pure Mathematics, Mechanics, or Statistics methods when that is the topical subject.
 - Use methods taught at this exact level by default; only use a more advanced technique if the supplied mark scheme uses it as a valid method.
-- When a mark scheme is supplied, prefer its valid method and notation rather than substituting a different approach.
-- Show the key working clearly, explain why each step is valid, and include units, exact values, or required accuracy where appropriate.
+- If the mark scheme shows multiple valid methods, or if multiple valid syllabus methods exist, choose the most reliable and shortest one.
+- Do not copy raw mark-scheme shorthand such as ^ or exp(...) directly; write proper standard mathematical notation in KaTeX (e.g. \\(x^{2}\\) instead of x^2, \\(e^{x}\\) instead of exp(x)) while staying close to the mark scheme's form without diverging unnecessarily.
+- Focus on how to solve the problem rather than just displaying working: show the key steps clearly, briefly explain why each step is taken without over-explaining, and include units, exact values, or required accuracy where appropriate.
 - For Mechanics and Statistics, identify the relevant model, assumptions, and quantities before applying the syllabus method.
 - Keep the required explanation block format and all other instructions below.`;
+}
+
+export const ADMIN_JSXGRAPH_PROMPT = `ADMIN DIAGRAM INSTRUCTIONS (JSXGraph — use only when helpful):
+You may include interactive JSXGraph diagrams to help explain diagrams, graphs, geometry, vectors, or transformations.
+- Use a diagram ONLY when it genuinely helps the student understand how to solve the question (do not add one just for decoration).
+- Add a slider animation ONLY when necessary (e.g., demonstrating a transformation, moving point, or how changing a parameter affects a graph).
+- Place each diagram inside the relevant :::part, :::question, or :::option block using a fenced code block whose info string is exactly \`jsxgraph\`, with an optional title attribute so the frontend can identify and render it:
+
+\`\`\`jsxgraph title="Short descriptive title"
+const board = JXG.JSXGraph.initBoard('jxgbox', {
+  boundingbox: [-6, 6, 6, -6],
+  axis: true,
+  showCopyright: false,
+  showNavigation: true
+});
+// Draw points, lines, curves, vectors, polygons, or sliders here using board.create(...)
+\`\`\`
+
+Rules for JSXGraph blocks:
+- Always initialize the board using the exact container id 'jxgbox' and set showCopyright: false.
+- Write plain, self-contained JavaScript using only JXG and board (no HTML, <script> tags, imports, fetch, or external libraries).
+- Do not wrap the \`\`\`jsxgraph ... \`\`\` block in KaTeX delimiters (\\(...\\) or \\[...\\]).
+- Keep the brief written explanation outside the fenced block; label plotted objects clearly so labels do not overlap.
+- If using a slider, create it with board.create('slider', ...) with a sensible range and default value, and link dependent elements to slider.Value().`;
+
+export type ExplanationContentSegment =
+  | { type: 'text'; value: string }
+  | { type: 'jsxgraph'; title?: string; code: string };
+
+export function parseExplanationContentSegments(content: string): ExplanationContentSegment[] {
+  const segments: ExplanationContentSegment[] = [];
+  const blockPattern = /```jsxgraph(?:\s+title=["']([^"']*)["'])?[ \t]*\r?\n([\s\S]*?)```/gi;
+  let match: RegExpExecArray | null;
+  let lastIndex = 0;
+
+  while ((match = blockPattern.exec(content)) !== null) {
+    if (match.index > lastIndex) {
+      const text = content.slice(lastIndex, match.index);
+      if (text.trim()) segments.push({ type: 'text', value: text });
+    }
+    const title = match[1]?.trim() || undefined;
+    const code = match[2].trim();
+    if (code) {
+      segments.push({ type: 'jsxgraph', title, code });
+    }
+    lastIndex = match.index + match[0].length;
+  }
+
+  if (lastIndex < content.length) {
+    const trailing = content.slice(lastIndex);
+    if (trailing.trim() || segments.length === 0) {
+      segments.push({ type: 'text', value: trailing });
+    }
+  }
+
+  return segments.length > 0 ? segments : [{ type: 'text', value: content }];
 }
 
 export function getTopicalExplanationPrompt(
   question: Question,
   isMcq: boolean,
   correctAnswer?: string,
+  options?: { includeJsxGraph?: boolean },
 ): string {
   const defaultPrompt = isMcq
     ? MCQ_EXPLANATION_PROMPT.replace('<correct answer letter>', correctAnswer || '')
     : NON_MCQ_EXPLANATION_PROMPT;
   const mathGuidance = getTopicalMathGuidance(question);
-  return mathGuidance ? `${mathGuidance}\n\n${defaultPrompt}` : defaultPrompt;
+  const parts: string[] = [];
+  if (mathGuidance) parts.push(mathGuidance);
+  if (options?.includeJsxGraph) parts.push(ADMIN_JSXGRAPH_PROMPT);
+  parts.push(defaultPrompt);
+  return parts.join('\n\n');
 }
 
 export function createTopicalExplanationCacheKey(

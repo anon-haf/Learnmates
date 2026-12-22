@@ -56,7 +56,7 @@ const PROTRACTOR_ASPECT =
   PDF_INSTRUMENT_META.protractor.height / PDF_INSTRUMENT_META.protractor.width;
 
 const COMPASS_MIN_RADIUS = 28;
-const COMPASS_MAX_RADIUS = 150;
+const COMPASS_MAX_RADIUS = 450;
 const COMPASS_DEFAULT_RADIUS = 110;
 
 const STROKE = '#334155';
@@ -270,7 +270,7 @@ const renderCompass = (
   const fullTrace = activeArc && Math.abs(activeArc.sweep) >= 2 * Math.PI - 0.01;
 
   return (
-    <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} className="block">
+    <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} className="block" style={{ overflow: 'visible' }}>
       <circle
         cx={cx}
         cy={cy}
@@ -672,12 +672,11 @@ const PdfInstrumentOverlay: React.FC<PdfInstrumentOverlayProps> = ({
         );
       } else if (interaction.mode === 'radius') {
         const z = getZoomFactor();
-        const distance =
-          Math.hypot(
-            event.clientX - interaction.centerX,
-            event.clientY - interaction.centerY
-          ) / z;
+        const dx = event.clientX - interaction.centerX;
+        const dy = event.clientY - interaction.centerY;
+        const distance = Math.hypot(dx, dy) / z;
         setRadius(clamp(distance, COMPASS_MIN_RADIUS, COMPASS_MAX_RADIUS));
+        setRotation((Math.atan2(dy, dx) * 180) / Math.PI);
       } else if (interaction.mode === 'ruler-trace') {
         const x = localXAt(event.clientX, event.clientY);
         interaction.endX = x;
@@ -1044,9 +1043,9 @@ const PdfInstrumentOverlay: React.FC<PdfInstrumentOverlayProps> = ({
                   fill={ACCENT}
                   stroke="white"
                   strokeWidth={2}
-                  style={{ cursor: 'ew-resize', pointerEvents: 'all' }}
+                  style={{ cursor: 'grab', pointerEvents: 'all' }}
                   onPointerDown={handleRadiusPointerDown}
-                  aria-label="Drag to change the compass radius"
+                  aria-label="Drag to resize and rotate the compass"
                 />
               </svg>
             )}

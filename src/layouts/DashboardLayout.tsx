@@ -2,7 +2,6 @@ import { ReactNode, useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import {
-  Bell,
   BookOpen,
   Flame,
   Lock,
@@ -21,13 +20,16 @@ import {
   RotateCcw,
   FileText,
   Heart,
+  Mail,
 } from "lucide-react";
+import { InstagramLogo, DiscordLogo } from "phosphor-react";
 import { useAuth } from "../context/AuthContext";
 import { useDarkMode } from "../context/DarkModeContext";
 import { useUser } from "../context/UserContext";
 import { fetchProfile } from "../utils/profileSync";
 import NibrasIcon from "../assets/logos/nibras.svg?react";
 import { useLockInSession } from "../components/lock-in/LockInContext";
+import { NotificationButton } from "../notifications";
 
 interface DashboardLayoutProps {
   children: ReactNode;
@@ -47,6 +49,116 @@ const navItems: {
   { name: "Leaderboard", href: "/leaderboard", icon: Trophy },
   { name: "Nibras", href: "/nibras", icon: NibrasIcon },
 ];
+
+const socialLinks = [
+  {
+    name: "Instagram",
+    label: "Follow us on Instagram",
+    href: "https://www.instagram.com/learnmates_org/",
+    icon: InstagramLogo,
+    hoverClass:
+      "hover:text-pink-500 dark:hover:text-pink-400 hover:bg-pink-50 dark:hover:bg-pink-900/20",
+    external: true,
+  },
+  {
+    name: "Discord",
+    label: "Join our Discord server",
+    href: "https://discord.com/invite/qCQTxTQkRh",
+    icon: DiscordLogo,
+    hoverClass:
+      "hover:text-indigo-500 dark:hover:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-900/20",
+    external: true,
+  },
+  {
+    name: "Gmail",
+    label: "Email us",
+    href: "mailto:learnmates.share@gmail.com",
+    title: "learnmates.share@gmail.com",
+    icon: Mail,
+    hoverClass:
+      "hover:text-red-500 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20",
+    external: false,
+  },
+];
+
+function SidebarSocialLinks({
+  sidebarExpanded,
+  isMobile = false,
+}: {
+  sidebarExpanded: boolean;
+  isMobile?: boolean;
+}) {
+  const expanded = isMobile || sidebarExpanded;
+
+  return (
+    <div className={isMobile ? "px-4 pb-3" : "px-2 pb-3"}>
+      <div
+        className={`overflow-hidden transition-all duration-500 ease-in-out ${
+          expanded ? "max-h-6 opacity-100 mb-1.5" : "max-h-0 opacity-0 mb-0"
+        }`}
+      >
+        <p
+          className={`text-[11px] font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-500 whitespace-nowrap ${
+            isMobile ? "px-4" : "px-5"
+          }`}
+        >
+          Connect
+        </p>
+      </div>
+      <div className="flex flex-col gap-1">
+        {socialLinks.map((link) => {
+          const Icon = link.icon;
+
+          if (isMobile) {
+            return (
+              <a
+                key={link.name}
+                href={link.href}
+                target={link.external ? "_blank" : undefined}
+                rel={link.external ? "noopener noreferrer" : undefined}
+                aria-label={link.label}
+                title={link.title ?? link.label}
+                className={`flex items-center gap-3 rounded-xl px-4 py-2.5 text-sm font-medium text-gray-500 dark:text-gray-400 transition-colors duration-200 ${link.hoverClass}`}
+              >
+                <Icon className="h-5 w-5 flex-shrink-0" />
+                <span className="whitespace-nowrap text-xs font-medium">
+                  {link.label}
+                </span>
+              </a>
+            );
+          }
+
+          return (
+            <a
+              key={link.name}
+              href={link.href}
+              target={link.external ? "_blank" : undefined}
+              rel={link.external ? "noopener noreferrer" : undefined}
+              aria-label={link.label}
+              title={link.title ?? link.label}
+              className={`group flex items-center rounded-xl py-2.5 px-0 justify-start text-gray-500 dark:text-gray-400 transition-all duration-300 ease-in-out ${link.hoverClass}`}
+            >
+              <span className="flex h-6 w-16 min-w-[4rem] flex-shrink-0 items-center justify-center">
+                <Icon className="h-5 w-5" />
+              </span>
+              <span
+                className={`overflow-hidden transition-all duration-500 ease-in-out ${
+                  expanded
+                    ? "opacity-100 max-w-[200px] pr-3"
+                    : "opacity-0 max-w-0 pr-0"
+                }`}
+              >
+                <span className="whitespace-nowrap text-xs font-medium">
+                  {link.label}
+                </span>
+              </span>
+            </a>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
 
 interface ProfileSectionProps {
   displayName: string;
@@ -325,7 +437,9 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
           })}
         </nav>
 
-        <div className="mt-auto border-t border-gray-200/80 dark:border-gray-700/80 p-4">
+        <SidebarSocialLinks sidebarExpanded={sidebarExpanded} />
+
+        <div className="border-t border-gray-200/80 dark:border-gray-700/80 p-4">
           <ProfileSection
             displayName={displayName}
             username={username}
@@ -411,6 +525,7 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
                   );
                 })}
               </nav>
+              <SidebarSocialLinks sidebarExpanded={true} isMobile={true} />
               <div className="border-t border-gray-200 dark:border-gray-700 p-4">
                 <ProfileSection
                   displayName={displayName}
@@ -460,13 +575,7 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
                     <Moon className="h-6 w-6 text-gray-600" />
                   )}
                 </button>
-                <button
-                  type="button"
-                  className="rounded-lg p-2 bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors"
-                  aria-label="Notifications"
-                >
-                  <Bell className="h-6 w-6 text-gray-600 dark:text-gray-300" />
-                </button>
+                <NotificationButton />
               </div>
             </div>
           </header>
@@ -659,13 +768,7 @@ function LockInHeader({
               <Moon className="h-6 w-6 text-gray-600" />
             )}
           </button>
-          <button
-            type="button"
-            className="rounded-lg p-2 bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors"
-            aria-label="Notifications "
-          >
-            <Bell className="h-6 w-6 text-gray-600 dark:text-gray-300" />
-          </button>
+          <NotificationButton />
         </div>
       </div>
     </header>

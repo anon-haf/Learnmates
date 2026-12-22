@@ -17,6 +17,49 @@ export type UserProfile = {
   updates_at: string | null;
 };
 
+export function getProfileUpdateIssues(
+  profile: Pick<UserProfile, 'username' | 'name' | 'study_level' | 'boards'> | null | undefined,
+): string[] {
+  if (!profile) return [];
+
+  const issues: string[] = [];
+
+  if (!profile.username?.trim()) {
+    issues.push('username');
+  }
+  if ((profile.name?.trim().length ?? 0) <= 3) {
+    issues.push('display name (must be more than 3 characters)');
+  }
+  if (!profile.study_level?.trim()) {
+    issues.push('study level');
+  }
+  if (!Array.isArray(profile.boards) || profile.boards.length === 0) {
+    issues.push('exam board');
+  }
+
+  return issues;
+}
+
+export function getProfileUpdateMessage(
+  profile: Pick<UserProfile, 'username' | 'name' | 'study_level' | 'boards'> | null | undefined,
+): string | null {
+  const issues = getProfileUpdateIssues(profile);
+  if (issues.length === 0) return null;
+
+  if (issues.length === 1 && issues[0].startsWith('display name')) {
+    return 'Your display name must be more than 3 characters.';
+  }
+
+  const formatted =
+    issues.length === 1
+      ? issues[0]
+      : issues.length === 2
+        ? `${issues[0]} and ${issues[1]}`
+        : `${issues.slice(0, -1).join(', ')}, and ${issues[issues.length - 1]}`;
+
+  return `Please complete your profile before continuing. Missing or invalid: ${formatted}.`;
+}
+
 /** Max avatar file size: 2 MB */
 const MAX_AVATAR_SIZE = 2 * 1024 * 1024;
 const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];

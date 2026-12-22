@@ -162,7 +162,7 @@ const TopicPickerPanel: React.FC<TopicPickerPanelProps> = ({
                                             />
                                             <span
                                               className={`text-sm transition-colors ${
-                                                subChecked ? 'text-slate-700 dark:text-gray-400' : 'text-slate-500 dark:text-gray-400 group-hover:text-slate-700 dark:group-hover:text-gray-200'
+                                                subChecked ? 'font-medium text-slate-900 dark:text-gray-100' : 'text-slate-500 dark:text-gray-400 group-hover:text-slate-700 dark:group-hover:text-gray-200'
                                               }`}
                                             >
                                               {sub.subtopic}

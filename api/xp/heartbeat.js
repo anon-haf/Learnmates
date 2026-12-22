@@ -15,7 +15,9 @@ const XP_RULES = {
   },
   streak_visit: {
     baseAmount: 10,
-    dailyCap: 100
+    dailyCap: 50,
+    milestoneDays: new Set([7, 14, 30, 90]),
+    milestoneBonus: 500,
   }
 };
 
@@ -82,9 +84,15 @@ export default async function handler(req, res) {
     else if (action === 'streak_visit') {
       conditionsMet = Boolean(streak && streak > 0);
       if (conditionsMet) {
-        xpAmount = streak * XP_RULES.streak_visit.baseAmount;
+        const isMilestoneDay = XP_RULES.streak_visit.milestoneDays.has(streak);
+        if (isMilestoneDay) {
+          xpAmount = XP_RULES.streak_visit.milestoneBonus;
+          dailyCap = XP_RULES.streak_visit.milestoneBonus;
+        } else {
+          xpAmount = streak * XP_RULES.streak_visit.baseAmount;
+          dailyCap = XP_RULES.streak_visit.dailyCap;
+        }
       }
-      dailyCap = XP_RULES.streak_visit.dailyCap;
     }
     else {
       return res.status(400).json({ error: 'Invalid action type' });

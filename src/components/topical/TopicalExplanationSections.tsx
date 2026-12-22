@@ -1,7 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import katex from 'katex';
-import type { TopicalExplanationSection } from '../../utils/topicalExplanation';
+import {
+  parseExplanationContentSegments,
+  type TopicalExplanationSection,
+} from '../../utils/topicalExplanation';
+import TopicalJsxGraphBlock from './TopicalJsxGraphBlock';
 import 'katex/dist/katex.min.css';
 
 interface TopicalExplanationSectionsProps {
@@ -121,9 +125,17 @@ function renderRichText(text: string, key: string): React.ReactNode[] {
 }
 
 function ExplanationRichText({ content }: { content: string }) {
+  const segments = useMemo(
+    () => parseExplanationContentSegments(content.replace(/\r\n?/g, '\n')),
+    [content],
+  );
   return (
     <div className="text-sm leading-relaxed">
-      {renderRichText(content.replace(/\r\n?/g, '\n'), 'explanation')}
+      {segments.map((segment, index) => (
+        segment.type === 'jsxgraph'
+          ? <TopicalJsxGraphBlock key={`jsxgraph-${index}`} code={segment.code} title={segment.title} />
+          : <React.Fragment key={`text-${index}`}>{renderRichText(segment.value, `explanation-${index}`)}</React.Fragment>
+      ))}
     </div>
   );
 }

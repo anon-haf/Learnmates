@@ -154,7 +154,7 @@ const clampZoom = (value: number) =>
   Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, value));
 
 const isShapeTool = (tool: DrawTool) =>
-  tool === 'line' || tool === 'rectangle' || tool === 'ellipse';
+  tool === 'line' || tool === 'rectangle' || tool === 'ellipse' || tool === 'check';
 
 type PillPopupSide = 'top' | 'bottom' | 'left' | 'right';
 type PillPopupAlign = 'start' | 'center' | 'end';
@@ -2386,7 +2386,8 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
                   <div className="flex items-center gap-1 rounded-md overflow-hidden border border-gray-600 w-full mb-1">
                     <button onClick={() => setDrawTool('line')} className={`flex-1 p-2 transition flex justify-center ${drawTool === 'line' ? 'bg-blue-600 text-white' : 'text-gray-400 hover:bg-gray-700'}`} title="Line"><Minus className={toolbarIconSize} /></button>
                     <button onClick={() => setDrawTool('rectangle')} className={`flex-1 p-2 transition border-x border-gray-600 flex justify-center ${drawTool === 'rectangle' ? 'bg-blue-600 text-white' : 'text-gray-400 hover:bg-gray-700'}`} title="Rectangle"><Square className={toolbarIconSize} /></button>
-                    <button onClick={() => setDrawTool('ellipse')} className={`flex-1 p-2 transition flex justify-center ${drawTool === 'ellipse' ? 'bg-blue-600 text-white' : 'text-gray-400 hover:bg-gray-700'}`} title="Ellipse"><Circle className={toolbarIconSize} /></button>
+                    <button onClick={() => setDrawTool('ellipse')} className={`flex-1 p-2 transition border-r border-gray-600 flex justify-center ${drawTool === 'ellipse' ? 'bg-blue-600 text-white' : 'text-gray-400 hover:bg-gray-700'}`} title="Ellipse"><Circle className={toolbarIconSize} /></button>
+                    <button onClick={() => setDrawTool('check')} className={`flex-1 p-2 transition flex justify-center ${drawTool === 'check' ? 'bg-blue-600 text-white' : 'text-gray-400 hover:bg-gray-700'}`} title="Check mark (click or drag)"><Check className={toolbarIconSize} /></button>
                   </div>
                   <div className="flex items-center gap-2">
                     <input type="color" value={penColor} onChange={e => setPenColor(e.target.value)} className="w-8 h-8 rounded cursor-pointer border-0 bg-transparent" title="Stroke color" />
@@ -2509,7 +2510,7 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
           onPointerMove={handlePillPointerMove}
           onPointerUp={handlePillPointerUp}
           onPointerCancel={handlePillPointerUp}
-          className={`absolute z-[60] flex select-none gap-0.5 rounded-full border border-gray-600 sm:border-2 bg-gray-900/95 shadow-xl sm:shadow-2xl backdrop-blur-sm ${pillVertical ? 'flex-col items-center px-0.5 sm:px-1 py-1 sm:py-1.5' : 'flex-row items-center px-1 sm:px-1.5 py-0.5 sm:py-1'} ${pillLocked ? 'cursor-default' : pillDragging ? 'cursor-grabbing' : 'cursor-grab'}`}
+          className={`absolute z-20 flex select-none gap-0.5 rounded-full border border-gray-600 sm:border-2 bg-gray-900/95 shadow-xl sm:shadow-2xl backdrop-blur-sm ${pillVertical ? 'flex-col items-center px-0.5 sm:px-1 py-1 sm:py-1.5' : 'flex-row items-center px-1 sm:px-1.5 py-0.5 sm:py-1'} ${pillLocked ? 'cursor-default' : pillDragging ? 'cursor-grabbing' : 'cursor-grab'}`}
           style={{
             touchAction: 'none',
             ...(pillPos
@@ -2582,7 +2583,8 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
                 <div className="flex items-center gap-1 rounded-md overflow-hidden border border-gray-600 w-full mb-1">
                   <button onClick={() => activateDrawTool('line')} className={`flex-1 p-2 transition flex justify-center ${drawingEnabled && drawTool === 'line' ? 'bg-blue-600 text-white' : 'text-gray-400 hover:bg-gray-700'}`} title="Line"><Minus className="h-4 w-4" /></button>
                   <button onClick={() => activateDrawTool('rectangle')} className={`flex-1 p-2 transition border-x border-gray-600 flex justify-center ${drawingEnabled && drawTool === 'rectangle' ? 'bg-blue-600 text-white' : 'text-gray-400 hover:bg-gray-700'}`} title="Rectangle"><Square className="h-4 w-4" /></button>
-                  <button onClick={() => activateDrawTool('ellipse')} className={`flex-1 p-2 transition flex justify-center ${drawingEnabled && drawTool === 'ellipse' ? 'bg-blue-600 text-white' : 'text-gray-400 hover:bg-gray-700'}`} title="Ellipse"><Circle className="h-4 w-4" /></button>
+                  <button onClick={() => activateDrawTool('ellipse')} className={`flex-1 p-2 transition border-r border-gray-600 flex justify-center ${drawingEnabled && drawTool === 'ellipse' ? 'bg-blue-600 text-white' : 'text-gray-400 hover:bg-gray-700'}`} title="Ellipse"><Circle className="h-4 w-4" /></button>
+                  <button onClick={() => activateDrawTool('check')} className={`flex-1 p-2 transition flex justify-center ${drawingEnabled && drawTool === 'check' ? 'bg-blue-600 text-white' : 'text-gray-400 hover:bg-gray-700'}`} title="Check mark (click or drag)"><Check className="h-4 w-4" /></button>
                 </div>
                 <div className="flex items-center gap-2">
                   <span className="text-gray-400 text-xs">Color</span>
@@ -2862,7 +2864,7 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
         </div>
       )}
 
-      <div className="flex flex-1 overflow-hidden relative">
+      <div className="flex flex-1 overflow-hidden relative z-0">
         <div
           ref={setSidebarEl}
           className={`lm-scrollbar-dark absolute left-0 top-0 bottom-0 bg-gray-800 border-r border-gray-700 overflow-y-auto p-2 sm:p-3 md:p-4 transition-all duration-300 ease-out z-40 w-36 sm:w-44 md:w-52 lg:w-56 ${mode === 'modal' && sidebarOpen ? 'translate-x-0 visible' : '-translate-x-full invisible hidden'

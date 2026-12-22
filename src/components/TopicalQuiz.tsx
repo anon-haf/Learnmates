@@ -38,6 +38,7 @@ import {
 import { shouldPrependCambridgeChemSectionB } from '../utils/cambridgeChemSectionB';
 import { useAuth } from '../context/AuthContext';
 import { useNibrasUsage } from '../hooks/useNibrasUsage';
+import { useUserRole } from '../hooks/useUserRole';
 import NibrasIcon from '../assets/logos/nibras.svg?react';
 import { supabase } from '../lib/supabaseClient';
 import { PDFDocument, rgb, StandardFonts } from 'pdf-lib';
@@ -46,6 +47,7 @@ import { generateMergedPDF, MergeItem } from '../utils/pdfMerger';
 import { commitDownloadAward, downloadFileWithXP, logDownload, normalizePaperOrTopicalUrl } from '../utils/awardDownloadXP';
 import { formatCompactQuestionTitle, formatDifficultyLabel, getDifficultyBadgeClass, getDifficultyDotClass } from '../utils/topicalHelpers';
 import {
+  ADMIN_JSXGRAPH_PROMPT,
   buildTopicalExplanationImages,
   createTopicalExplanationCacheKey,
   getTopicalExplanationPrompt,
@@ -222,6 +224,34 @@ const formatTimerDuration = (milliseconds: number): string => {
   return `${hours}:${minutes}:${seconds}`;
 };
 
+// Isolated readout so timer ticks only re-render this span instead of all of TopicalQuiz.
+const TopicalTimerReadout: React.FC<{ elapsedMs: number; startedAt: number | null }> = ({
+  elapsedMs,
+  startedAt,
+}) => {
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (startedAt === null) return;
+    setNow(Date.now());
+    const intervalId = window.setInterval(() => setNow(Date.now()), 500);
+    return () => window.clearInterval(intervalId);
+  }, [startedAt]);
+
+  const displayedTimerMs = elapsedMs + (
+    startedAt === null ? 0 : Math.max(0, now - startedAt)
+  );
+
+  return (
+    <span
+      className="min-w-[3.75rem] text-center font-mono text-xs sm:text-sm font-bold tabular-nums"
+      aria-label={`Elapsed time ${formatTimerDuration(displayedTimerMs)}`}
+    >
+      {formatTimerDuration(displayedTimerMs)}
+    </span>
+  );
+};
+
 const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
   const shortcutPreferences = useShortcutPreferences();
   const isQuizMenu = 'quizzes' in props;
@@ -250,7 +280,6 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
   const [topicTagsExpanded, setTopicTagsExpanded] = useState(false);
   const [timerState, setTimerState] = useState<TopicalTimerState>(() => readTopicalTimer(timerStorageKey));
   const timerStorageKeyRef = useRef(timerStorageKey);
-  const [timerNow, setTimerNow] = useState(() => Date.now());
   // Floating timer panel: kept in TopicalQuiz state so it (and the running
   // timer) survive switching between the inline and large views as well as
   // moving between questions.
@@ -356,16 +385,11 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
   );
   const preparedExplanationImagesRef = useRef<Map<string, Promise<File[]>>>(new Map());
   const { user: authUser } = useAuth();
+  const { role: userRole } = useUserRole(authUser?.id);
+  const isAdmin = userRole === 'admin';
   const canBookmark = Boolean(authUser);
   const canExplainTopical = Boolean(authUser);
   const nibrasUsage = useNibrasUsage(canExplainTopical);
-
-  useEffect(() => {
-    if (timerState.startedAt === null) return;
-
-    const intervalId = window.setInterval(() => setTimerNow(Date.now()), 100);
-    return () => window.clearInterval(intervalId);
-  }, [timerState.startedAt]);
 
   useEffect(() => {
     if (
@@ -393,12 +417,10 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
 
     timerStorageKeyRef.current = timerStorageKey;
     setTimerState(readTopicalTimer(timerStorageKey));
-    setTimerNow(Date.now());
   }, [timerStorageKey]);
 
   const toggleTopicalTimer = () => {
     const now = Date.now();
-    setTimerNow(now);
     setTimerState(previous => previous.startedAt === null
       ? { ...previous, startedAt: now }
       : {
@@ -409,13 +431,8 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
   };
 
   const resetTopicalTimer = () => {
-    setTimerNow(Date.now());
     setTimerState(previous => ({ ...previous, elapsedMs: 0, startedAt: null }));
   };
-
-  const displayedTimerMs = timerState.elapsedMs + (
-    timerState.startedAt === null ? 0 : Math.max(0, timerNow - timerState.startedAt)
-  );
 
   // Drag the floating timer panel around the viewport.
   const handleTimerPanelPointerDown = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
@@ -488,12 +505,7 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
           <GripVertical className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
         </span>
         <Timer className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0 text-gray-500 dark:text-gray-300" aria-hidden="true" />
-        <span
-          className="min-w-[3.75rem] text-center font-mono text-xs sm:text-sm font-bold tabular-nums"
-          aria-label={`Elapsed time ${formatTimerDuration(displayedTimerMs)}`}
-        >
-          {formatTimerDuration(displayedTimerMs)}
-        </span>
+        <TopicalTimerReadout elapsedMs={timerState.elapsedMs} startedAt={timerState.startedAt} />
 
         {timerState.error && (
           <span
@@ -1196,20 +1208,22 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
     }
     try {
       const cacheKey = await createTopicalExplanationCacheKey(questionUrl, markSchemeUrl, isMcq, correctAnswer);
-      const { data: sharedExplanation, error: sharedCacheError } = await supabase
-        .from('topical_explanations')
-        .select('answer')
-        .eq('cache_key', cacheKey)
-        .maybeSingle();
-      if (sharedCacheError) {
-        throw new Error(`Could not check pre-explained answers: ${sharedCacheError.message}`);
-      }
-      if (sharedExplanation?.answer) {
-        setExplanation({ questionId: question.id, answer: sharedExplanation.answer });
-        return;
+      if (!isAdmin) {
+        const { data: sharedExplanation, error: sharedCacheError } = await supabase
+          .from('topical_explanations')
+          .select('answer')
+          .eq('cache_key', cacheKey)
+          .maybeSingle();
+        if (sharedCacheError) {
+          throw new Error(`Could not check pre-explained answers: ${sharedCacheError.message}`);
+        }
+        if (sharedExplanation?.answer) {
+          setExplanation({ questionId: question.id, answer: sharedExplanation.answer });
+          return;
+        }
       }
 
-      const prompt = getTopicalExplanationPrompt(question, isMcq, correctAnswer);
+      const prompt = getTopicalExplanationPrompt(question, isMcq, correctAnswer, { includeJsxGraph: isAdmin });
       const answer = await submitTopicalPrompt(question, markSchemeUrl, prompt, 'generate', cacheKey);
       setExplanation({ questionId: question.id, answer });
     } catch (error: unknown) {
@@ -1234,11 +1248,14 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
     setFollowUpAnswer(null);
     try {
       const mathGuidance = getTopicalMathGuidance(question);
-      const followUpPrompt = `You are the same experienced tutor who wrote the prior topical explanation. Answer the student's follow-up directly and clearly. Use the previous explanation as context, and the attached question and mark-scheme images for accuracy. Do not repeat the whole explanation unless needed. Preserve LaTeX and wrap math in \\(...\\) or \\[...\\].\n\nPREVIOUS EXPLANATION:\n${previousExplanation}\n\nSTUDENT FOLLOW-UP:\n${followUp}`;
+      const followUpSections: string[] = [];
+      if (mathGuidance) followUpSections.push(mathGuidance);
+      if (isAdmin) followUpSections.push(ADMIN_JSXGRAPH_PROMPT);
+      followUpSections.push(`You are the same experienced tutor who wrote the prior topical explanation. Answer the student's follow-up directly and clearly. Use the previous explanation as context, and the attached question and mark-scheme images for accuracy. Do not repeat the whole explanation unless needed. Preserve LaTeX and wrap math in \\(...\\) or \\[...\\].\n\nPREVIOUS EXPLANATION:\n${previousExplanation}\n\nSTUDENT FOLLOW-UP:\n${followUp}`);
       const answer = await submitTopicalPrompt(
         question,
         markSchemeUrl,
-        mathGuidance ? `${mathGuidance}\n\n${followUpPrompt}` : followUpPrompt,
+        followUpSections.join('\n\n'),
         'followup',
       );
       setFollowUpAnswer(answer);
@@ -1961,7 +1978,7 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
                   onClick={() => setCurrentQuestion(idx)}
                   title={[q.title || `Paper ${idx + 1}`, 'showUnitTags' in props && props.showUnitTags && q.unit ? `Unit: ${q.unit}` : '', q.difficulty ? `Difficulty: ${formatDifficultyLabel(q.difficulty)}` : ''].filter(Boolean).join(' · ')}
                   className={`px-3 py-2 text-xs sm:text-sm whitespace-nowrap transition-colors flex items-center gap-2 rounded-md ${currentQuestion === idx
-                    ? 'bg-blue-900 dark:bg-blue-950 border-1 border-blue-400 text-white font-semibold shadow-sm'
+                    ? 'bg-blue-900 dark:bg-blue-950 border border-blue-400 text-white font-semibold shadow-sm'
                     : 'text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-800 border-2 border-transparent'
                     }`}
                 >
@@ -2029,7 +2046,7 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
                   title={topicTagsExpanded ? 'Hide topics' : 'Show topics'}
                   className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold transition-colors ${topicTagsExpanded
                     ? 'bg-gray-700 text-white'
-                    : 'bg-gray-800/60 text-gray-200 hover:bg-gray-700'
+                    : 'bg-gray-200/80 text-gray-800 hover:bg-gray-300/80 dark:bg-gray-800/60 dark:text-gray-200 dark:hover:bg-gray-700'
                     }`}
                 >
                   <Tag className="w-3.5 h-3.5" aria-hidden="true" />
@@ -2049,11 +2066,11 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
 
           {/* Topic tags (collapsible) */}
           {currentQ.topicMatches && currentQ.topicMatches.length > 0 && topicTagsExpanded && (
-            <div className="bg-[#0a1628]/80 dark:bg-[#0a1628]/90 px-3 py-2 rounded-lg mb-2 flex flex-wrap gap-2 border border-[#1a2d47]">
+            <div className="bg-gray-100/90 dark:bg-[#0a1628]/90 px-3 py-2 rounded-lg mb-2 flex flex-wrap gap-2 border border-gray-200 dark:border-[#1a2d47]">
               {currentQ.topicMatches.map((topic, idx) => (
                 <span
                   key={idx}
-                  className="inline-flex items-center whitespace-nowrap rounded bg-gray-700/50 px-2 py-1 text-[10px] font-medium text-gray-200"
+                  className="inline-flex items-center whitespace-nowrap rounded bg-white border border-gray-200 dark:border-transparent dark:bg-gray-700/50 px-2 py-1 text-[10px] font-medium text-gray-700 dark:text-gray-200"
                 >
                   {topic}
                 </span>
@@ -2062,13 +2079,13 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
           )}
           {/* External Question / Mark Scheme toggle + Annotate */}
           <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 mb-2">
-            <div className="inline-flex rounded-lg bg-gray-800/60 p-1">
+            <div className="inline-flex rounded-lg bg-gray-200/80 dark:bg-gray-800/60 p-1">
               <button
                 type="button"
                 onClick={() => setShowMarkScheme(false)}
                 className={`px-3 py-1.5 text-xs sm:text-sm font-semibold rounded-md transition-colors ${!showMarkScheme
-                  ? 'bg-orange-500 text-white'
-                  : 'text-gray-200 hover:bg-gray-700'
+                  ? 'bg-blue-600 text-white'
+                  : 'text-gray-700 hover:bg-gray-300/70 dark:text-gray-200 dark:hover:bg-gray-700'
                   }`}
               >
                 <span className="hidden sm:inline">Question</span>
@@ -2084,8 +2101,8 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
                   aria-keyshortcuts={getAriaShortcut(shortcutPreferences.toggleMarkScheme)}
                   title={`Show or hide the mark scheme (${formatShortcut(shortcutPreferences.toggleMarkScheme)})`}
                   className={`px-3 py-1.5 text-xs sm:text-sm font-semibold rounded-md transition-colors ${showMarkScheme
-                    ? 'bg-orange-500 text-white'
-                    : 'text-gray-200 hover:bg-gray-700'
+                    ? 'bg-blue-600 text-white'
+                    : 'text-gray-700 hover:bg-gray-300/70 dark:text-gray-200 dark:hover:bg-gray-700'
                     }`}
                 >
                     <span className="hidden sm:inline">Mark Scheme</span>
@@ -2384,8 +2401,8 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
                   aria-keyshortcuts={getAriaShortcut(shortcutPreferences.toggleMarkScheme)}
                   title={`${showMarkScheme ? 'Hide' : 'Show'} Mark Scheme (${formatShortcut(shortcutPreferences.toggleMarkScheme)})`}
                   className={`px-3 py-1.5 text-xs sm:text-sm font-semibold rounded-md transition-colors border ${showMarkScheme
-                    ? 'bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800'
-                    : 'bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700'
+                    ? 'bg-blue-500/20 text-blue-300 border-blue-500/30'
+                    : 'bg-gray-800 text-gray-200 border-gray-700 hover:bg-gray-700'
                     }`}
                 >
                   <span className="hidden sm:inline">{showMarkScheme ? 'Hide Mark Scheme' : 'Show Mark Scheme'}</span>

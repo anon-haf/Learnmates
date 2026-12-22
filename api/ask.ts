@@ -214,7 +214,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         return res.status(502).json({ detail: 'The tutor returned an unexpected response. Please try again.' });
       }
       if (upstream.ok) reservationConsumed = true;
-      if (upstream.ok && topicalAction === 'generate' && topicalCacheKey && topicalQuestionUrl && responseAnswer && auth.supabase && auth.user) {
+      if (
+        upstream.ok
+        && topicalAction === 'generate'
+        && topicalCacheKey
+        && topicalQuestionUrl
+        && responseAnswer
+        && auth.supabase
+        && auth.user
+        && auth.role !== 'admin'
+      ) {
         try {
           const { error: cacheError } = await auth.supabase
             .from('topical_explanations')

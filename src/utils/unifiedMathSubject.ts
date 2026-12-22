@@ -49,6 +49,19 @@ export const toDisplaySubject = (
 export const resolveMathBranch = (branch: string | null | undefined): EdexcelMathBranch =>
   isEdexcelMathBranch(branch) ? branch : 'Pure Mathematics';
 
+// Infer the Edexcel IAL Mathematics branch directly from a unit name
+// (e.g. "Pure 1" -> "Pure Mathematics", "Mechanics 1" -> "Mechanics",
+// "Statistics 1" -> "Statistics", "Decision 1" -> "Decision").
+export const getBranchFromMathUnit = (unit: string | null | undefined): EdexcelMathBranch | null => {
+  const normalized = (unit ?? '').trim().toLowerCase();
+  if (!normalized) return null;
+  if (/^pure(?:\s|\d|$)/.test(normalized)) return 'Pure Mathematics';
+  if (/^mechanics(?:\s|\d|$)/.test(normalized)) return 'Mechanics';
+  if (/^statistics(?:\s|\d|$)/.test(normalized)) return 'Statistics';
+  if (/^decision(?:\s|\d|$)/.test(normalized)) return 'Decision';
+  return null;
+};
+
 // Branches are carried in the URL hash (e.g. /topicals/a-level/edexcel/Mathematics#Pure%20Mathematics)
 // so the visible URL keeps the single "Mathematics" subject while the branch
 // still drives the real data directory.

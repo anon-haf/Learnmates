@@ -791,8 +791,9 @@ const PastpapersPage: React.FC = () => {
   };
 
   const navigateToPaper = (paper: PaperGroup) => {
-    // The list is shown under the unified "Mathematics" subject; the real branch
-    // travels in the hash so the viewer can resolve the correct data directory.
+    // The list is shown under the unified "Mathematics" subject; the unit
+    // segment (e.g. Pure 1, Mechanics 1, Statistics 1, Decision 1) identifies
+    // the branch for the viewer without needing a URL hash.
     const display = toDisplaySubject(selectedLevel, selectedBoard, paper.subject);
     const paperPath = pastpapersPath(
       selectedLevel,
@@ -802,8 +803,7 @@ const PastpapersPage: React.FC = () => {
       paper.shortName,
       paper.unit
     );
-    const hash = isUnifiedMathBranch(selectedLevel, selectedBoard, paper.subject) ? `#${encodeURIComponent(paper.subject)}` : '';
-    navigate(`${paperPath}${hash}`, { state: { focusPaperKey: paper.key } });
+    navigate(paperPath, { state: { focusPaperKey: paper.key } });
   };
 
   const getUnitBadgeColor = (_unit: string) => {

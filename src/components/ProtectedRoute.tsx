@@ -2,7 +2,7 @@ import { ReactNode, useEffect, useState, useRef } from 'react';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { supabase } from '../lib/supabaseClient';
-import { fetchProfile } from '../utils/profileSync';
+import { fetchProfile, getProfileUpdateIssues } from '../utils/profileSync';
 import { useReducedMotion } from '../context/ReducedMotionContext';
 
 interface ProtectedRouteProps {
@@ -16,7 +16,7 @@ export function ProtectedRoute({ children, requireCompleteProfile = false }: Pro
   const [isLoading, setIsLoading] = useState(true);
   const [user, setUser] = useState<{ id: string } | null>(null);
   const [profileComplete, setProfileComplete] = useState(false);
-  const [profileNeedsDisplayNameUpdate, setProfileNeedsDisplayNameUpdate] = useState(false);
+  const [profileNeedsUpdate, setProfileNeedsUpdate] = useState(false);
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -36,7 +36,7 @@ export function ProtectedRoute({ children, requireCompleteProfile = false }: Pro
       if (!session?.user) {
         setUser(null);
         setProfileComplete(false);
-        setProfileNeedsDisplayNameUpdate(false);
+        setProfileNeedsUpdate(false);
         setIsLoading(false);
         return;
       }
@@ -47,20 +47,20 @@ export function ProtectedRoute({ children, requireCompleteProfile = false }: Pro
         try {
           const profile = await fetchProfile(session.user.id);
           if (mountedRef.current) {
-            const needsDisplayNameUpdate = Boolean(
-              profile?.username && (profile.name?.trim().length ?? 0) <= 3,
+            const needsUpdate = Boolean(
+              profile && getProfileUpdateIssues(profile).length > 0,
             );
-            setProfileNeedsDisplayNameUpdate(needsDisplayNameUpdate);
+            setProfileNeedsUpdate(needsUpdate);
             setProfileComplete(Boolean(
-              profile?.username &&
-              (profile.profile_complete ||
-                (needsDisplayNameUpdate && location.pathname === '/dashboard/profile')),
+              profile &&
+              ((profile.profile_complete && !needsUpdate) ||
+                (needsUpdate && location.pathname === '/dashboard/profile')),
             ));
           }
         } catch {
           if (mountedRef.current) {
             setProfileComplete(false);
-            setProfileNeedsDisplayNameUpdate(false);
+            setProfileNeedsUpdate(false);
           }
         }
       } else {
@@ -83,7 +83,7 @@ export function ProtectedRoute({ children, requireCompleteProfile = false }: Pro
       if (event === 'SIGNED_OUT' || !session?.user) {
         setUser(null);
         setProfileComplete(false);
-        setProfileNeedsDisplayNameUpdate(false);
+        setProfileNeedsUpdate(false);
         setIsLoading(false);
       } else if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') {
         // Re-validate on any auth change
@@ -182,7 +182,7 @@ export function ProtectedRoute({ children, requireCompleteProfile = false }: Pro
 
   if (
     requireCompleteProfile &&
-    profileNeedsDisplayNameUpdate &&
+    profileNeedsUpdate &&
     location.pathname !== '/dashboard/profile'
   ) {
     return <Navigate to="/dashboard/profile" replace />;

@@ -1,10 +1,20 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Helmet } from 'react-helmet-async';
-import { Trophy, Medal, Crown, RefreshCw, Users, TrendingUp, EyeOff } from 'lucide-react';
+import { Trophy, Medal, Crown, RefreshCw, TrendingUp, EyeOff } from 'lucide-react';
 import { supabase } from '../lib/supabaseClient';
 import { getMateLevel } from '../lib/mate-levels';
 import { Card, Badge, Button } from '@/components/ui';
+
+type LeaderboardPeriod = 'all' | 'today' | 'yesterday' | 'last_week' | 'last_month';
+
+const PERIOD_OPTIONS: { id: LeaderboardPeriod; label: string }[] = [
+  { id: 'all', label: 'All-time' },
+  { id: 'today', label: 'Today' },
+  { id: 'yesterday', label: 'Yesterday' },
+  { id: 'last_week', label: 'Last week' },
+  { id: 'last_month', label: 'Last month' },
+];
 
 interface LeaderboardEntry {
   rank: number;
@@ -15,11 +25,13 @@ interface LeaderboardEntry {
   isCurrentUser: boolean;
 }
 
+const PAGE_SIZE = 50;
+
 interface LeaderboardResponse {
-  period: 'all';
+  period: LeaderboardPeriod;
   leaderboard: LeaderboardEntry[];
   currentUser: {
-    rank: number;
+    rank: number | null;
     total_xp: number;
     inTop: boolean;
     isPrivate?: boolean;
@@ -27,6 +39,7 @@ interface LeaderboardResponse {
     name?: string | null;
   } | null;
   totalUsers: number;
+  hasMore?: boolean;
 }
 
 function RankBadge({ rank }: { rank: number }) {
@@ -193,35 +206,74 @@ const itemVariants = {
 };
 
 const Leaderboard: React.FC = () => {
+  const [period, setPeriod] = useState<LeaderboardPeriod>('all');
+  const [limit, setLimit] = useState<number>(PAGE_SIZE);
   const [data, setData] = useState<LeaderboardResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const requestIdRef = useRef(0);
 
-  const fetchBoard = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      const res = await fetch(`/api/xp/leaderboard?period=all&limit=50`, {
-        cache: 'no-store',
-        headers: session ? { Authorization: `Bearer ${session.access_token}` } : {},
-      });
-      if (!res.ok) throw new Error(`Request failed (${res.status})`);
-      const json = (await res.json()) as LeaderboardResponse;
-      setData(json);
-    } catch (e) {
-      console.error(e);
-      setError('Could not load the leaderboard. Please try again.');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const fetchBoard = useCallback(
+    async (
+      selectedPeriod: LeaderboardPeriod = period,
+      selectedLimit: number = limit,
+      isLoadMore = false
+    ) => {
+      const reqId = ++requestIdRef.current;
+      if (isLoadMore) {
+        setLoadingMore(true);
+      } else {
+        setLoading(true);
+      }
+      setError(null);
+      try {
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
+        const res = await fetch(
+          `/api/xp/leaderboard?period=${selectedPeriod}&limit=${selectedLimit}`,
+          {
+            cache: 'no-store',
+            headers: session ? { Authorization: `Bearer ${session.access_token}` } : {},
+          }
+        );
+        if (!res.ok) throw new Error(`Request failed (${res.status})`);
+        const json = (await res.json()) as LeaderboardResponse;
+        if (reqId !== requestIdRef.current) return;
+        setData(json);
+      } catch (e) {
+        if (reqId !== requestIdRef.current) return;
+        console.error(e);
+        setError('Could not load the leaderboard. Please try again.');
+      } finally {
+        if (reqId === requestIdRef.current) {
+          setLoading(false);
+          setLoadingMore(false);
+        }
+      }
+    },
+    [period, limit]
+  );
 
   useEffect(() => {
-    void fetchBoard();
-  }, [fetchBoard]);
+    void fetchBoard(period, PAGE_SIZE, false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [period]);
+
+  const handlePeriodChange = (nextPeriod: LeaderboardPeriod) => {
+    if (nextPeriod === period) return;
+    setLimit(PAGE_SIZE);
+    setPeriod(nextPeriod);
+  };
+
+  const handleShowMore = () => {
+    const nextLimit = limit + PAGE_SIZE;
+    setLimit(nextLimit);
+    void fetchBoard(period, nextLimit, true);
+  };
+
+  const activePeriodLabel = PERIOD_OPTIONS.find((opt) => opt.id === period)?.label ?? 'All-time';
 
   const top3 = data?.leaderboard.slice(0, 3) ?? [];
   const rest = data?.leaderboard.slice(3) ?? [];
@@ -248,35 +300,36 @@ const Leaderboard: React.FC = () => {
             </h1>
             <p className="mt-3 flex flex-wrap items-center gap-2 text-sm text-neutral-600 dark:text-neutral-400">
               <span className="inline-flex items-center gap-1.5">
-
                 Ranked by Mate Points (XP)
               </span>
-              {data && (
-                <>
-                  <span className="h-1 w-1 rounded-full bg-slate-300 dark:bg-slate-600" />
-                  <span className="inline-flex items-center gap-1">
-                    <Users className="h-3.5 w-3.5" />
-                    {data.totalUsers.toLocaleString()} learners
-                  </span>
-                </>
-              )}
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
-            <div className="flex items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-1 shadow-sm">
-              <button
-                type="button"
-                onClick={() => fetchBoard()}
-                className={`rounded-lg px-4 py-1.5 text-sm font-semibold transition-all bg-blue-400 dark:bg-blue-900 text-white shadow-sm`}
-              >
-                All-time
-              </button>
+          <div className="flex items-center gap-2 max-w-full">
+            <div className="flex items-center gap-1 overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-1 shadow-sm">
+              {PERIOD_OPTIONS.map((option) => {
+                const isActive = period === option.id;
+                return (
+                  <button
+                    key={option.id}
+                    type="button"
+                    onClick={() => handlePeriodChange(option.id)}
+                    aria-pressed={isActive}
+                    className={`whitespace-nowrap rounded-lg px-3 sm:px-4 py-1.5 text-xs sm:text-sm font-semibold transition-all ${
+                      isActive
+                        ? 'bg-blue-400 dark:bg-blue-900 text-white shadow-sm'
+                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700/60 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                );
+              })}
             </div>
             <Button
               variant="secondary"
               size="icon"
-              onClick={() => fetchBoard()}
+              onClick={() => void fetchBoard(period)}
               aria-label="Refresh leaderboard"
               className="shrink-0 border-slate-200 dark:border-slate-700"
             >
@@ -310,14 +363,18 @@ const Leaderboard: React.FC = () => {
               <div className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between">
                 <div className="flex items-center gap-4">
                   <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-sm text-slate-900 dark:text-white">
-                    <span className="text-xl font-bold">#{data.currentUser.rank}</span>
+                    <span className="text-xl font-bold">
+                      {data.currentUser.rank !== null ? `#${data.currentUser.rank}` : '—'}
+                    </span>
                   </div>
                   <div>
                     <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                      Your rank
+                      Your rank{period !== 'all' ? ` · ${activePeriodLabel}` : ''}
                     </p>
                     <p className="mt-1 flex flex-wrap items-baseline gap-2">
-                      <span className="text-2xl font-bold text-slate-900 dark:text-white">#{data.currentUser.rank}</span>
+                      <span className="text-2xl font-bold text-slate-900 dark:text-white">
+                        {data.currentUser.rank !== null ? `#${data.currentUser.rank}` : 'Unranked'}
+                      </span>
                       <span className="text-sm font-medium text-slate-500 dark:text-slate-400">
                         · {data.currentUser.total_xp.toLocaleString()} XP
                       </span>
@@ -389,7 +446,9 @@ const Leaderboard: React.FC = () => {
               </div>
               <p className="text-sm font-medium text-slate-900 dark:text-white">No rankings yet</p>
               <p className="mt-1 text-sm text-slate-500">
-                No rankings yet. Earn XP by studying to appear here.
+                {period === 'all'
+                  ? 'No rankings yet. Earn XP by studying to appear here.'
+                  : `No rankings for ${activePeriodLabel.toLowerCase()} yet. Earn XP by studying to appear here.`}
               </p>
             </Card>
           </motion.div>
@@ -412,7 +471,6 @@ const Leaderboard: React.FC = () => {
                     <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                       Rank 4 — {data.leaderboard.length}
                     </p>
-                    <span className="text-xs text-slate-400 dark:text-slate-500">{rest.length} learners</span>
                   </div>
                   <div className="divide-y divide-slate-100 dark:divide-slate-800">
                     {rest.map((entry) => (
@@ -464,10 +522,30 @@ const Leaderboard: React.FC = () => {
                     ))}
                   </div>
                 </Card>
+
+                {data.hasMore && (
+                  <div className="mt-4 flex justify-center">
+                    <Button
+                      variant="secondary"
+                      onClick={handleShowMore}
+                      disabled={loadingMore}
+                      className="min-w-[160px] border-slate-200 dark:border-slate-700"
+                    >
+                      {loadingMore ? (
+                        <span className="inline-flex items-center gap-2">
+                          <RefreshCw className="h-4 w-4 animate-spin" />
+                          Loading...
+                        </span>
+                      ) : (
+                        'Show more'
+                      )}
+                    </Button>
+                  </div>
+                )}
               </motion.div>
             )}
 
-            {data.currentUser && !data.currentUser.inTop && data.currentUser.username && (
+            {data.currentUser && data.currentUser.rank !== null && !data.currentUser.inTop && data.currentUser.username && (
               <motion.div variants={itemVariants} className="mt-4">
                 <Card
                   variant="outlined"

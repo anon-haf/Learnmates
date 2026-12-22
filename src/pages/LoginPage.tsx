@@ -16,7 +16,7 @@ import {
   isUsernameAvailable,
 } from '../utils/authHelpers';
 import { saveFavoriteSubjects } from '../utils/favoriteSubjects';
-import { fetchProfile, saveFavoriteSubjectsForUser } from '../utils/profileSync';
+import { fetchProfile, getProfileUpdateIssues, saveFavoriteSubjectsForUser } from '../utils/profileSync';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent, Input, Button } from '@/components/ui';
 
 const SUBJECT_ICONS: Record<string, React.ReactNode> = {
@@ -169,7 +169,13 @@ export function LoginPage() {
       const profile = await fetchProfile(authUser.id);
       checkedAuthUserId.current = authUser.id;
 
-      if (profile?.username && (profile.name?.trim().length ?? 0) <= 3) {
+      const needsProfileUpdate = Boolean(
+        profile &&
+          (profile.profile_complete || profile.username) &&
+          getProfileUpdateIssues(profile).length > 0,
+      );
+
+      if (needsProfileUpdate) {
         navigate('/dashboard/profile', { replace: true });
         return;
       }

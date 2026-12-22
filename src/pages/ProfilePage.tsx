@@ -34,6 +34,7 @@ import { usePreferGeneratedPastpapers } from "../utils/pastpaperPreferences";
 import { useUserRole } from "../hooks/useUserRole";
 import {
   fetchProfile,
+  getProfileUpdateMessage,
   loadFavoriteSubjectsForUser,
   type UserProfile,
   updateProfile,
@@ -188,11 +189,16 @@ const ProfilePage = () => {
         setSelectedBoards((profileData?.boards ?? []) as BoardKey[]);
         setSelectedSession(profileData?.exam_session ?? null);
         setAvatarUrl(profileData?.avatar_url ?? null);
-        if (profileData?.username && (profileData.name?.trim().length ?? 0) <= 3) {
+        const profileUpdateMessage = getProfileUpdateMessage(profileData);
+        if (profileData && profileUpdateMessage) {
           setDraftName(profileData.name ?? "");
-          setDraftUsername(profileData.username);
+          setDraftUsername(profileData.username ?? "");
+          setDraftLevel(normalizeProfileLevel(profileData.study_level ?? null) ?? "");
+          setDraftBoards((profileData.boards ?? []) as BoardKey[]);
+          setDraftSession(profileData.exam_session ?? "");
+          setDraftPrivate(profileData.is_private ?? false);
           setIsEditing(true);
-          setProfileError("Your display name must be more than 3 characters.");
+          setProfileError(profileUpdateMessage);
         }
       } finally {
         setIsLoadingProfile(false);
@@ -337,6 +343,10 @@ const ProfilePage = () => {
     const usernameUpdatedAt = usernameChanged
       ? new Date().toISOString()
       : profile?.updates_at ?? null;
+    if (!usernameValue) {
+      setProfileError("Please choose a username.");
+      return;
+    }
     if (usernameChanged) {
       if (!USERNAME_PATTERN.test(usernameValue) || INAPPROPRIATE_USERNAME_PATTERN.test(usernameValue)) {
         setProfileError("Usernames must be 3-30 characters and may include letters, numbers, dots, dashes, and underscores.");
@@ -361,6 +371,16 @@ const ProfilePage = () => {
         setProfileError("Unable to check username availability right now. Please try again.");
         return;
       }
+    }
+
+    if (!draftLevel) {
+      setProfileError("Please select your study level.");
+      return;
+    }
+
+    if (draftBoards.length === 0) {
+      setProfileError("Please select at least one exam board.");
+      return;
     }
 
     setIsSaving(true);
@@ -392,6 +412,9 @@ const ProfilePage = () => {
             ...profile,
             name: draftName.trim(),
             username: usernameValue,
+            study_level: draftLevel || null,
+            boards: draftBoards,
+            exam_session: draftSession || null,
             updates_at: usernameUpdatedAt,
             is_private: draftPrivate,
           });

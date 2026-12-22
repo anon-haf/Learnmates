@@ -321,9 +321,9 @@ const TopicalPages: React.FC = () => {
     newVariantFilter?: Set<number>,
     newDifficultyFilter?: Set<number>
   ) => {
-    const monthsToWrite = newMonthFilter ?? getMonthFilterFromQuery();
-    const variantsToWrite = newVariantFilter ?? getVariantFilterFromQuery();
-    const difficultiesToWrite = newDifficultyFilter ?? getDifficultyFilterFromQuery();
+    const monthsToWrite = newMonthFilter ?? monthFilter;
+    const variantsToWrite = newVariantFilter ?? variantFilter;
+    const difficultiesToWrite = newDifficultyFilter ?? difficultyFilter;
     const params = new URLSearchParams();
     if (newChecked.size > 0) {
       const simplifiedTopics = Array.from(newChecked)
@@ -582,9 +582,9 @@ const TopicalPages: React.FC = () => {
               .filter(d => difficultyFilter.has(d))
               .map(formatDifficultyLabel)
               .join(', ');
-  const visibleTopicalQuiz = completedQuestionSnapshot.enabled
-    ? topicalQuiz.filter(question => !completedQuestionSnapshot.paths.has(question.questionContent || question.id))
-    : topicalQuiz;
+  // Completed-question exclusion is now applied inside computeMatches *before*
+  // limitFilter slices the result, so the max question count always applies last.
+  const visibleTopicalQuiz = topicalQuiz;
 
   const setMcqFilter = (filter: 'all' | 'mcq' | 'theory') => {
     setLoadFeedback(null);
@@ -984,7 +984,22 @@ const TopicalPages: React.FC = () => {
     const runLoad = async () => {
       const parsedLimit = parseInt(limitFilter, 10);
       const limitVal = !isNaN(parsedLimit) ? parsedLimit : null;
-      const results = await computeMatches({ configs, checked, matches, mcqFilter, paperFilter, yearFilter, isPaperMode, strict: strictFilter, orderFilter, limitFilter: limitVal, monthFilter, variantFilter, difficultyFilter });
+      const results = await computeMatches({
+        configs,
+        checked,
+        matches,
+        mcqFilter,
+        paperFilter,
+        yearFilter,
+        isPaperMode,
+        strict: strictFilter,
+        orderFilter,
+        limitFilter: limitVal,
+        monthFilter,
+        variantFilter,
+        difficultyFilter,
+        excludeCompletedPaths: completedQuestionSnapshot.enabled ? completedQuestionSnapshot.paths : undefined,
+      });
       setNeedLoad(false);
 
       if (results.length === 0) {

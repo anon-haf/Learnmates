@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useReducedMotion } from '../context/ReducedMotionContext';
-import { fetchProfile } from '../utils/profileSync';
+import { fetchProfile, getProfileUpdateIssues } from '../utils/profileSync';
 import { Button } from '@/components/ui';
 import HomeScrollFeature from '../components/HomeScrollFeature';
 import HomeReferenceShelf from '../components/HomeReferenceShelf';
@@ -313,8 +313,12 @@ const Home: React.FC = () => {
 
     const redirectIfComplete = async () => {
       const profile = await fetchProfile(authUser.id);
-      if (profile?.username && profile?.profile_complete) {
-        navigate('/dashboard', { replace: true });
+      if (profile?.profile_complete) {
+        if (getProfileUpdateIssues(profile).length > 0) {
+          navigate('/dashboard/profile', { replace: true });
+        } else {
+          navigate('/dashboard', { replace: true });
+        }
       } else {
         navigate('/login', { replace: true });
       }

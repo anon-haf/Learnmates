@@ -32,7 +32,7 @@ import LockIn from './pages/LockIn';
 import Leaderboard from './pages/Leaderboard';
 import { DashboardShell } from './layouts/DashboardShell';
 import { useXP } from './hooks/useXP';
-import { XPRewardNotification } from './components/XPRewardNotification';
+import { NotificationToast, NotificationWatcher } from './notifications';
 import { LockInProvider } from './components/lock-in/LockInContext';
 import { GlobalLockInManager } from './components/lock-in/GlobalLockInManager';
 import AiChat from './pages/AiChat';
@@ -43,7 +43,8 @@ function AppContent() {
   useXP();
   return (
     <>
-      <XPRewardNotification />
+      <NotificationWatcher />
+      <NotificationToast />
       <Routes>
 
         <Route element={<AuthLayout />}> 

@@ -10,6 +10,30 @@ function applyCors(req, res) {
   );
 }
 
+const ALLOWED_PERIODS = new Set(['all', 'today', 'yesterday', 'last_week', 'last_month', 'weekly']);
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function getPeriodRange(period) {
+  const now = new Date();
+  const startOfTodayMs = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+
+  switch (period) {
+    case 'today':
+      return { start: new Date(startOfTodayMs).toISOString(), end: null };
+    case 'yesterday':
+      return {
+        start: new Date(startOfTodayMs - DAY_MS).toISOString(),
+        end: new Date(startOfTodayMs).toISOString(),
+      };
+    case 'last_week':
+      return { start: new Date(now.getTime() - 7 * DAY_MS).toISOString(), end: null };
+    case 'last_month':
+      return { start: new Date(now.getTime() - 30 * DAY_MS).toISOString(), end: null };
+    default:
+      return null;
+  }
+}
+
 export default async function handler(req, res) {
   applyCors(req, res);
 
@@ -42,11 +66,17 @@ export default async function handler(req, res) {
 
     const supabase = createServerClient();
 
-    const period = req.query.period === 'weekly' ? 'weekly' : 'all';
-    const limit = Math.min(parseInt(req.query.limit, 10) || 50, 100);
+    const rawPeriod = typeof req.query.period === 'string' ? req.query.period : 'all';
+    const period = rawPeriod === 'weekly'
+      ? 'last_week'
+      : ALLOWED_PERIODS.has(rawPeriod)
+        ? rawPeriod
+        : 'all';
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 50, 1), 500);
 
     let leaderboard = [];
     let totalUsers = 0;
+    let periodSums = null;
 
     if (period === 'all') {
       // All-time: order user_xp by total_xp desc
@@ -91,19 +121,24 @@ export default async function handler(req, res) {
           });
       }
     } else {
-      // Weekly: aggregate xp_events from last 7 days (service_role bypasses RLS)
-      const weekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+      // Period-based: aggregate xp_events within the requested UTC window (service_role bypasses RLS)
+      const range = getPeriodRange(period);
 
       // Fetch in pages to avoid 1000-row PostgREST default cap
       const pageSize = 1000;
       let from = 0;
       let allEvents = [];
       for (;;) {
-        const { data: page, error: evError } = await supabase
+        let query = supabase
           .from('xp_events')
           .select('user_id, xp_awarded')
-          .gte('created_at', weekAgo)
-          .range(from, from + pageSize - 1);
+          .gte('created_at', range.start);
+
+        if (range.end) {
+          query = query.lt('created_at', range.end);
+        }
+
+        const { data: page, error: evError } = await query.range(from, from + pageSize - 1);
 
         if (evError) throw evError;
         if (!page || page.length === 0) break;
@@ -118,6 +153,7 @@ export default async function handler(req, res) {
       for (const e of allEvents) {
         sums.set(e.user_id, (sums.get(e.user_id) || 0) + (e.xp_awarded || 0));
       }
+      periodSums = sums;
 
       const sorted = [...sums.entries()]
         .sort((a, b) => b[1] - a[1])
@@ -155,23 +191,37 @@ export default async function handler(req, res) {
       }
     }
 
-    // Current user rank + xp (all-time basis) — only when authenticated
+    // Current user rank + xp for the selected period — only when authenticated
     let currentUser = null;
     if (userId) {
-      const { data: meXp } = await supabase
-        .from('user_xp')
-        .select('total_xp')
-        .eq('user_id', userId)
-        .single();
+      let myXp = 0;
+      let myRank = null;
 
-      const myXp = meXp?.total_xp || 0;
+      if (period === 'all') {
+        const { data: meXp } = await supabase
+          .from('user_xp')
+          .select('total_xp')
+          .eq('user_id', userId)
+          .single();
 
-      const { count: aboveCount } = await supabase
-        .from('user_xp')
-        .select('user_id', { count: 'exact', head: true })
-        .gt('total_xp', myXp);
+        myXp = meXp?.total_xp || 0;
 
-      const myRank = (aboveCount ?? 0) + 1;
+        const { count: aboveCount } = await supabase
+          .from('user_xp')
+          .select('user_id', { count: 'exact', head: true })
+          .gt('total_xp', myXp);
+
+        myRank = (aboveCount ?? 0) + 1;
+      } else if (periodSums) {
+        myXp = periodSums.get(userId) || 0;
+        if (myXp > 0) {
+          let aboveCount = 0;
+          for (const total of periodSums.values()) {
+            if (total > myXp) aboveCount += 1;
+          }
+          myRank = aboveCount + 1;
+        }
+      }
 
       // Check if current user is private
       const { data: myProfileData } = await supabase
@@ -200,6 +250,7 @@ export default async function handler(req, res) {
       leaderboard,
       currentUser,
       totalUsers,
+      hasMore: totalUsers > limit && limit < 500,
     });
   } catch (error) {
     console.error('Leaderboard error:', error);

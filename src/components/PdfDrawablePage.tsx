@@ -45,7 +45,7 @@ const encodedPreviewKeys = new Set<string>();
 
 import type { PdfLassoMode } from '../utils/pdfDrawingPreferences';
 
-export type DrawTool = 'pen' | 'eraser' | 'line' | 'rectangle' | 'ellipse' | 'text' | 'lasso';
+export type DrawTool = 'pen' | 'eraser' | 'line' | 'rectangle' | 'ellipse' | 'check' | 'text' | 'lasso';
 
 interface PdfDrawablePageProps {
   mode?: 'inline' | 'modal';
@@ -305,8 +305,8 @@ function drawDot(
 
 function isShapeTool(
   tool: DrawTool
-): tool is 'line' | 'rectangle' | 'ellipse' {
-  return tool === 'line' || tool === 'rectangle' || tool === 'ellipse';
+): tool is 'line' | 'rectangle' | 'ellipse' | 'check' {
+  return tool === 'line' || tool === 'rectangle' || tool === 'ellipse' || tool === 'check';
 }
 
 function isFreehandTool(tool: DrawTool): tool is 'pen' | 'eraser' {
@@ -344,6 +344,19 @@ function drawShape(
 
   if (tool === 'rectangle') {
     ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
+    return;
+  }
+
+  if (tool === 'check') {
+    const minX = Math.min(x0, x1);
+    const minY = Math.min(y0, y1);
+    const w = Math.abs(x1 - x0);
+    const h = Math.abs(y1 - y0);
+    ctx.beginPath();
+    ctx.moveTo(minX + w * 0.1, minY + h * 0.55);
+    ctx.lineTo(minX + w * 0.38, minY + h * 0.85);
+    ctx.lineTo(minX + w * 0.9, minY + h * 0.15);
+    ctx.stroke();
     return;
   }
 
@@ -1184,13 +1197,22 @@ const PdfDrawablePageInner: React.FC<PdfDrawablePageProps> = ({
     const tool = drawToolRef.current;
 
     if (canvas && ctx && isShapeTool(tool) && shapeStart.current && lastPoint.current) {
+      let startPt = shapeStart.current;
+      let endPt = lastPoint.current;
+      if (tool === 'check' && Math.hypot(endPt.x - startPt.x, endPt.y - startPt.y) < 4) {
+        const half = Math.max(8, canvas.width * 0.012);
+        startPt = { x: startPt.x - half, y: startPt.y - half };
+        endPt = { x: startPt.x + half * 2, y: startPt.y + half * 2 };
+        shapeStart.current = startPt;
+        lastPoint.current = endPt;
+      }
       drawShape(
         ctx,
         tool,
-        shapeStart.current.x,
-        shapeStart.current.y,
-        lastPoint.current.x,
-        lastPoint.current.y,
+        startPt.x,
+        startPt.y,
+        endPt.x,
+        endPt.y,
         penColorRef.current,
         penSizeRef.current,
         canvas,

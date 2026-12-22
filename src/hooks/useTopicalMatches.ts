@@ -36,6 +36,7 @@ interface ComputeParams {
   monthFilter?: Set<string>;
   variantFilter?: Set<number>;
   difficultyFilter?: Set<number>;
+  excludeCompletedPaths?: Set<string>;
 }
 
 const normalizeTopicMatchTerm = (value: string) => value.trim().toLowerCase();
@@ -242,12 +243,29 @@ export function useTopicalMatches() {
     setAvailableDifficulties(difficultiesFound);
   };
 
-  const computeMatches = async ({ configs, checked, matches, mcqFilter, paperFilter, yearFilter, isPaperMode, strict = false, orderFilter = 'newest', limitFilter = null, monthFilter = new Set(), variantFilter = new Set(), difficultyFilter = new Set() }: ComputeParams) => {
+  const computeMatches = async ({
+    configs,
+    checked,
+    matches,
+    mcqFilter,
+    paperFilter,
+    yearFilter,
+    isPaperMode,
+    strict = false,
+    orderFilter = 'newest',
+    limitFilter = null,
+    monthFilter = new Set(),
+    variantFilter = new Set(),
+    difficultyFilter = new Set(),
+    excludeCompletedPaths,
+  }: ComputeParams) => {
     const selectedTopicsByUnit = buildSelectedTopicsByUnit(checked, configs);
     const baseUrlPrefix = ((import.meta as any).env?.BASE_URL as string) || '/';
 
-    // First pass: count total potential questions for progress tracking
+    // First pass: fetch unit metadata, compute available difficulties directly from it
+    // (avoiding stale React state on initial URL loads), and count total potential questions.
     let totalQuestions = 0;
+    const difficultiesInSelection = new Set<number>();
     for (const cfg of matches) {
       for (const { unitName, selectedTopics: selectedTopicsForUnit } of getUnitQueriesForConfig(cfg, selectedTopicsByUnit)) {
         const basePath = `${baseUrlPrefix}topicals/${cfg.level}/${cfg.board}/${cfg.subject}/${unitName}`;
@@ -257,11 +275,21 @@ export function useTopicalMatches() {
           info.forEach((entry: any) => {
             const matchesList = Array.isArray(entry.topic_matches) ? entry.topic_matches : [];
             const doesMatch = doesEntryMatchSelectedTopics(matchesList, selectedTopicsForUnit, strict);
-            if (doesMatch) totalQuestions++;
+            if (doesMatch) {
+              totalQuestions++;
+              const difficulty = parseDifficulty(entry.difficulty);
+              if (difficulty !== null) difficultiesInSelection.add(difficulty);
+            }
           });
         }
       }
     }
+
+    // Apply difficulty filter whenever the user has selected a subset of the
+    // difficulties present in the current topic selection.
+    const shouldFilterByDifficulty =
+      difficultyFilter.size > 0 &&
+      (difficultiesInSelection.size === 0 || difficultyFilter.size < difficultiesInSelection.size);
 
     setLoadingProgress({ current: 0, total: totalQuestions, isLoading: true });
     setTopicalQuiz([]);
@@ -287,7 +315,7 @@ export function useTopicalMatches() {
         result = sortQuestionsByRecency(result);
       }
 
-      if (limitFilter !== null && limitFilter > 0) {
+      if (isFinal && limitFilter !== null && limitFilter > 0) {
         result = result.slice(0, limitFilter);
       }
       return result;
@@ -358,14 +386,14 @@ export function useTopicalMatches() {
               const variant = getVariantFromFileName(entry.file_name);
               passFilter = variant !== null && variantFilter.has(variant);
             }
-            if (
-              passFilter &&
-              availableDifficulties.size > 0 &&
-              difficultyFilter.size > 0 &&
-              difficultyFilter.size < availableDifficulties.size
-            ) {
+            if (passFilter && shouldFilterByDifficulty) {
               const difficulty = parseDifficulty(entry.difficulty);
               passFilter = difficulty !== null && difficultyFilter.has(difficulty);
+            }
+            if (passFilter && excludeCompletedPaths && excludeCompletedPaths.size > 0) {
+              const questionPath = `${basePath}/${entry.file_name}.pdf`;
+              const questionId = `${cfg.level}-${cfg.board}-${cfg.subject}-${unitName}-${entry.file_name}`;
+              passFilter = !excludeCompletedPaths.has(questionPath) && !excludeCompletedPaths.has(questionId);
             }
 
             if (passFilter) {

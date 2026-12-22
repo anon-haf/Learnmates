@@ -52,8 +52,18 @@ const awardStreakXP = async (streak: number): Promise<boolean> => {
 
     const data = await res.json();
     if (data.awarded > 0) {
-      const { triggerXPNotification } = await import('../components/XPRewardNotification');
-      triggerXPNotification(data.awarded, 'streak_visit');
+      const {
+        triggerXPNotification,
+        notifyStreakMilestone,
+        STREAK_BONUS_DAYS,
+      } = await import('../notifications');
+
+      if ((STREAK_BONUS_DAYS as readonly number[]).includes(streak)) {
+        notifyStreakMilestone(streak);
+      } else {
+        triggerXPNotification(data.awarded, 'streak_visit');
+        notifyStreakMilestone(streak);
+      }
     }
     return true;
   } catch (error) {
