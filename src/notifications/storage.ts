@@ -34,15 +34,35 @@ function rowToNotification(row: NotificationRow): AppNotification {
   };
 }
 
+function isMissingHideColumnError(error: { code?: string; message?: string } | null): boolean {
+  if (!error) return false;
+  return (
+    error.code === '42703' ||
+    Boolean(error.message && /column .*hide.* does not exist/i.test(error.message))
+  );
+}
+
 export async function fetchUserNotifications(userId: string): Promise<AppNotification[] | null> {
   try {
-    const { data, error } = await supabase
+    let { data, error } = await supabase
       .from('user_notifications')
       .select('id, user_id, category, title, message, xp_amount, action, tone, href, dedupe_key, read, created_at')
       .eq('user_id', userId)
-      .eq('dismissed', false)
+      .eq('hide', false)
       .order('created_at', { ascending: false })
       .limit(MAX_FETCHED_NOTIFICATIONS);
+
+    if (error && isMissingHideColumnError(error)) {
+      console.warn(
+        '[notifications] `hide` column not found yet; loading notifications without hide filter. Run migration 20261223000000_add_hide_to_user_notifications.sql.'
+      );
+      ({ data, error } = await supabase
+        .from('user_notifications')
+        .select('id, user_id, category, title, message, xp_amount, action, tone, href, dedupe_key, read, created_at')
+        .eq('user_id', userId)
+        .order('created_at', { ascending: false })
+        .limit(MAX_FETCHED_NOTIFICATIONS));
+    }
 
     if (error) {
       console.warn('[notifications] failed to load from Supabase:', error.message);
@@ -110,12 +130,20 @@ export async function markNotificationReadInDb(userId: string, id: string): Prom
 
 export async function markAllNotificationsReadInDb(userId: string): Promise<void> {
   try {
-    const { error } = await supabase
+    let { error } = await supabase
       .from('user_notifications')
       .update({ read: true })
       .eq('user_id', userId)
-      .eq('dismissed', false)
+      .eq('hide', false)
       .eq('read', false);
+
+    if (error && isMissingHideColumnError(error)) {
+      ({ error } = await supabase
+        .from('user_notifications')
+        .update({ read: true })
+        .eq('user_id', userId)
+        .eq('read', false));
+    }
 
     if (error) {
       console.warn('[notifications] failed to mark all read:', error.message);
@@ -127,34 +155,34 @@ export async function markAllNotificationsReadInDb(userId: string): Promise<void
 
 export async function deleteNotificationInDb(userId: string, id: string): Promise<void> {
   try {
-    // Soft-delete so dedupe_key remains in place and dismissed milestones never re-fire
+    // Soft-delete by setting `hide = true` so the row and dedupe_key remain in place
     const { error } = await supabase
       .from('user_notifications')
-      .update({ dismissed: true, read: true })
+      .update({ hide: true })
       .eq('user_id', userId)
       .eq('id', id);
 
     if (error) {
-      console.warn('[notifications] failed to dismiss notification:', error.message);
+      console.warn('[notifications] failed to hide notification:', error.message);
     }
   } catch (err) {
-    console.warn('[notifications] failed to dismiss notification:', err);
+    console.warn('[notifications] failed to hide notification:', err);
   }
 }
 
 export async function clearNotificationsInDb(userId: string): Promise<void> {
   try {
-    // Soft-delete all visible notifications while preserving dedupe history
+    // Soft-delete all visible notifications by setting `hide = true`
     const { error } = await supabase
       .from('user_notifications')
-      .update({ dismissed: true, read: true })
+      .update({ hide: true })
       .eq('user_id', userId)
-      .eq('dismissed', false);
+      .eq('hide', false);
 
     if (error) {
-      console.warn('[notifications] failed to clear notifications:', error.message);
+      console.warn('[notifications] failed to hide notifications:', error.message);
     }
   } catch (err) {
-    console.warn('[notifications] failed to clear notifications:', err);
+    console.warn('[notifications] failed to hide notifications:', err);
   }
 }

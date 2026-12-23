@@ -95,6 +95,10 @@ export function buildDailyLimitNotification(
   utcDay: string
 ): CreateNotificationInput {
   const meta = getXPActionMeta(action);
+  const dedupeKey =
+    action === 'streak_visit'
+      ? 'xp_limit:streak_visit'
+      : `xp_limit:${action}:${utcDay}`;
   return {
     category: 'xp_limit',
     title: `${meta.limitLabel} Reached`,
@@ -102,7 +106,7 @@ export function buildDailyLimitNotification(
     action,
     tone: 'purple',
     href: '/dashboard',
-    dedupeKey: `xp_limit:${action}:${utcDay}`,
+    dedupeKey,
     showToast: true,
     persist: true,
     durationMs: 5500,
@@ -233,5 +237,19 @@ export function buildLevelUpNotification(
     showToast: true,
     persist: true,
     durationMs: 5500,
+  };
+}
+
+export function buildRateUsNotification(): CreateNotificationInput {
+  return {
+    category: 'rate_us',
+    title: 'How are we doing?',
+    message: 'Tap to rate LearnMates and share any feedback with us.',
+    action: 'rate_us',
+    tone: 'amber',
+    dedupeKey: 'rate_us_prompt_v1',
+    showToast: true,
+    persist: true,
+    durationMs: 6500,
   };
 }

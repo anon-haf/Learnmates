@@ -5,11 +5,12 @@ import {
   buildDailyLimitNotification,
   buildLeaderboardRankNotification,
   buildLevelUpNotification,
+  buildRateUsNotification,
   buildStreakMilestoneNotification,
 } from './messages';
 import { runInitialMilestoneChecks } from './milestoneChecks';
 
-type TestNotificationKind = 'xp' | 'limit' | 'streak' | 'top10' | 'top3' | 'top1' | 'level';
+type TestNotificationKind = 'xp' | 'limit' | 'streak' | 'top10' | 'top3' | 'top1' | 'level' | 'rate_us';
 
 declare global {
   interface Window {
@@ -49,6 +50,11 @@ function fireTestNotification(kind: TestNotificationKind = 'xp') {
     }
     case 'level': {
       const notif = buildLevelUpNotification('Scholar', 650);
+      pushNotification({ ...notif, dedupeKey: undefined });
+      return;
+    }
+    case 'rate_us': {
+      const notif = buildRateUsNotification();
       pushNotification({ ...notif, dedupeKey: undefined });
       return;
     }

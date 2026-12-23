@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Bell, CheckCheck, Trash2, X } from 'lucide-react';
+import { Bell, CheckCheck, Star, Trash2, X } from 'lucide-react';
 import { useNotifications } from './useNotifications';
 import { CATEGORY_LABELS, formatRelativeTime } from './appearance';
+import { RateUsModal } from './RateUsModal';
 import type { AppNotification } from './types';
 
 export function NotificationButton() {
@@ -18,6 +19,7 @@ export function NotificationButton() {
   } = useNotifications();
   const [open, setOpen] = useState(false);
   const [isRinging, setIsRinging] = useState(false);
+  const [rateUsTarget, setRateUsTarget] = useState<{ notifId: string; initialRating: number } | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
 
@@ -55,10 +57,21 @@ export function NotificationButton() {
 
   const handleItemClick = (notif: AppNotification) => {
     markAsRead(notif.id);
+    if (notif.category === 'rate_us') {
+      setOpen(false);
+      setRateUsTarget({ notifId: notif.id, initialRating: 0 });
+      return;
+    }
     if (notif.href) {
       setOpen(false);
       navigate(notif.href);
     }
+  };
+
+  const handleRateStarClick = (notif: AppNotification, star: number) => {
+    markAsRead(notif.id);
+    setOpen(false);
+    setRateUsTarget({ notifId: notif.id, initialRating: star });
   };
 
   return (
@@ -219,6 +232,28 @@ export function NotificationButton() {
                       {notif.message}
                     </p>
 
+                    {notif.category === 'rate_us' && (
+                      <div className="mt-2.5 flex items-center gap-1" role="group" aria-label="Quick star rating">
+                        {[1, 2, 3, 4, 5].map((star) => (
+                          <button
+                            key={star}
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleRateStarClick(notif, star);
+                            }}
+                            className="rounded p-0.5 text-amber-400 hover:scale-110 transition-transform"
+                            aria-label={`Rate ${star} out of 5 stars`}
+                          >
+                            <Star className="h-4 w-4 hover:fill-amber-400" />
+                          </button>
+                        ))}
+                        <span className="ml-1.5 text-[11px] font-medium text-gray-500 dark:text-gray-400">
+                          Tap to rate
+                        </span>
+                      </div>
+                    )}
+
                     <button
                       type="button"
                       onClick={(e) => {
@@ -237,6 +272,17 @@ export function NotificationButton() {
           </motion.div>
         )}
       </AnimatePresence>
+
+      <RateUsModal
+        isOpen={rateUsTarget !== null}
+        initialRating={rateUsTarget?.initialRating ?? 0}
+        onClose={() => setRateUsTarget(null)}
+        onSubmitted={() => {
+          if (rateUsTarget) {
+            removeNotification(rateUsTarget.notifId);
+          }
+        }}
+      />
     </div>
   );
 }

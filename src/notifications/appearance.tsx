@@ -7,6 +7,7 @@ import {
   FileText,
   Flame,
   Layers,
+  Star,
   Target,
   Trophy,
   Zap,
@@ -93,6 +94,7 @@ export const CATEGORY_LABELS: Record<NotificationCategory, string> = {
   streak: 'Streak',
   leaderboard: 'Leaderboard',
   level_up: 'Level Up',
+  rate_us: 'Rate Us',
 };
 
 export function getNotificationIcon(notif: Pick<AppNotification, 'category' | 'action'>) {
@@ -100,6 +102,7 @@ export function getNotificationIcon(notif: Pick<AppNotification, 'category' | 'a
   if (notif.category === 'streak' || notif.action === 'streak_visit') return Flame;
   if (notif.category === 'xp_limit') return Target;
   if (notif.category === 'level_up') return Award;
+  if (notif.category === 'rate_us') return Star;
 
   switch (notif.action) {
     case 'active_time':

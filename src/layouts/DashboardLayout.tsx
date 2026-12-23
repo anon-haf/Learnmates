@@ -21,6 +21,7 @@ import {
   FileText,
   Heart,
   Mail,
+  Star,
 } from "lucide-react";
 import { InstagramLogo, DiscordLogo } from "phosphor-react";
 import { useAuth } from "../context/AuthContext";
@@ -29,7 +30,7 @@ import { useUser } from "../context/UserContext";
 import { fetchProfile } from "../utils/profileSync";
 import NibrasIcon from "../assets/logos/nibras.svg?react";
 import { useLockInSession } from "../components/lock-in/LockInContext";
-import { NotificationButton } from "../notifications";
+import { NotificationButton, RateUsModal } from "../notifications";
 
 interface DashboardLayoutProps {
   children: ReactNode;
@@ -84,9 +85,11 @@ const socialLinks = [
 function SidebarSocialLinks({
   sidebarExpanded,
   isMobile = false,
+  onRateUs,
 }: {
   sidebarExpanded: boolean;
   isMobile?: boolean;
+  onRateUs: () => void;
 }) {
   const expanded = isMobile || sidebarExpanded;
 
@@ -98,7 +101,7 @@ function SidebarSocialLinks({
         }`}
       >
         <p
-          className={`text-[11px] font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-500 whitespace-nowrap ${
+          className={`text-[11px] font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-300 whitespace-nowrap ${
             isMobile ? "px-4" : "px-5"
           }`}
         >
@@ -118,7 +121,7 @@ function SidebarSocialLinks({
                 rel={link.external ? "noopener noreferrer" : undefined}
                 aria-label={link.label}
                 title={link.title ?? link.label}
-                className={`flex items-center gap-3 rounded-xl px-4 py-2.5 text-sm font-medium text-gray-500 dark:text-gray-400 transition-colors duration-200 ${link.hoverClass}`}
+                className={`flex items-center gap-3 rounded-xl px-4 py-2.5 text-sm font-medium text-gray-700 dark:text-gray-200 transition-colors duration-200 ${link.hoverClass}`}
               >
                 <Icon className="h-5 w-5 flex-shrink-0" />
                 <span className="whitespace-nowrap text-xs font-medium">
@@ -136,7 +139,7 @@ function SidebarSocialLinks({
               rel={link.external ? "noopener noreferrer" : undefined}
               aria-label={link.label}
               title={link.title ?? link.label}
-              className={`group flex items-center rounded-xl py-2.5 px-0 justify-start text-gray-500 dark:text-gray-400 transition-all duration-300 ease-in-out ${link.hoverClass}`}
+              className={`group flex items-center rounded-xl py-2.5 px-0 justify-start text-gray-700 dark:text-gray-200 transition-all duration-300 ease-in-out ${link.hoverClass}`}
             >
               <span className="flex h-6 w-16 min-w-[4rem] flex-shrink-0 items-center justify-center">
                 <Icon className="h-5 w-5" />
@@ -155,6 +158,44 @@ function SidebarSocialLinks({
             </a>
           );
         })}
+
+        {isMobile ? (
+          <button
+            type="button"
+            onClick={onRateUs}
+            aria-label="Rate us"
+            title="Rate LearnMates"
+            className="flex w-full items-center gap-3 rounded-xl px-4 py-2.5 text-left text-sm font-medium text-gray-700 dark:text-gray-200 transition-colors duration-200 hover:text-amber-500 dark:hover:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-900/20"
+          >
+            <Star className="h-5 w-5 flex-shrink-0" />
+            <span className="whitespace-nowrap text-xs font-medium">
+              Rate us
+            </span>
+          </button>
+        ) : (
+          <div
+            className={`overflow-hidden transition-all duration-500 ease-in-out ${
+              expanded ? "max-h-12 opacity-100" : "max-h-0 opacity-0 pointer-events-none"
+            }`}
+          >
+            <button
+              type="button"
+              onClick={onRateUs}
+              tabIndex={expanded ? 0 : -1}
+              aria-hidden={!expanded}
+              aria-label="Rate us"
+              title="Rate LearnMates"
+              className="group flex w-full items-center rounded-xl py-2.5 px-0 justify-start text-gray-700 dark:text-gray-200 transition-all duration-300 ease-in-out hover:text-amber-500 dark:hover:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-900/20"
+            >
+              <span className="flex h-6 w-16 min-w-[4rem] flex-shrink-0 items-center justify-center">
+                <Star className="h-5 w-5" />
+              </span>
+              <span className="whitespace-nowrap pr-3 text-xs font-medium">
+                Rate us
+              </span>
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -269,6 +310,7 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarExpanded, setSidebarExpanded] = useState(false);
+  const [rateUsOpen, setRateUsOpen] = useState(false);
   const [displayName, setDisplayName] = useState("Student");
   const [username, setUsername] = useState<string | null>(null);
 
@@ -437,7 +479,10 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
           })}
         </nav>
 
-        <SidebarSocialLinks sidebarExpanded={sidebarExpanded} />
+        <SidebarSocialLinks
+          sidebarExpanded={sidebarExpanded}
+          onRateUs={() => setRateUsOpen(true)}
+        />
 
         <div className="border-t border-gray-200/80 dark:border-gray-700/80 p-4">
           <ProfileSection
@@ -525,7 +570,14 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
                   );
                 })}
               </nav>
-              <SidebarSocialLinks sidebarExpanded={true} isMobile={true} />
+              <SidebarSocialLinks
+                sidebarExpanded={true}
+                isMobile={true}
+                onRateUs={() => {
+                  setSidebarOpen(false);
+                  setRateUsOpen(true);
+                }}
+              />
               <div className="border-t border-gray-200 dark:border-gray-700 p-4">
                 <ProfileSection
                   displayName={displayName}
@@ -584,6 +636,8 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
           {children}
         </main>
       </div>
+
+      <RateUsModal isOpen={rateUsOpen} onClose={() => setRateUsOpen(false)} />
     </div>
   );
 }

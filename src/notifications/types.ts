@@ -3,7 +3,8 @@ export type NotificationCategory =
   | 'xp_limit'
   | 'streak'
   | 'leaderboard'
-  | 'level_up';
+  | 'level_up'
+  | 'rate_us';
 
 export type NotificationTone =
   | 'amber'

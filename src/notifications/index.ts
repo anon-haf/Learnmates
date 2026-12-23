@@ -7,3 +7,4 @@ export * from './useNotifications';
 export { NotificationToast } from './NotificationToast';
 export { NotificationButton } from './NotificationButton';
 export { NotificationWatcher } from './NotificationWatcher';
+export { RateUsModal } from './RateUsModal';
