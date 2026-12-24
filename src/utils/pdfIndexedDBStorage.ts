@@ -1,8 +1,9 @@
-import type {
-  VectorStroke,
-  VectorShape,
-  StoredVectorPage,
-  StoredVectorAnnotations,
+import {
+  getCheckMarkPoints,
+  type VectorStroke,
+  type VectorShape,
+  type StoredVectorPage,
+  type StoredVectorAnnotations,
 } from './pdfVectorAnnotationStorage';
 import { pdfStrokeWidthInCanvasPixels } from './pdfAnnotationMetrics';
 
@@ -272,13 +273,10 @@ function applyShape(ctx: CanvasRenderingContext2D, shape: VectorShape) {
 
     ctx.ellipse(centerX, centerY, radiusX, radiusY, 0, 0, Math.PI * 2);
   } else if (shape.type === 'check') {
-    const minX = Math.min(start.x, end.x);
-    const minY = Math.min(start.y, end.y);
-    const w = Math.abs(width);
-    const h = Math.abs(height);
-    ctx.moveTo(minX + w * 0.1, minY + h * 0.55);
-    ctx.lineTo(minX + w * 0.38, minY + h * 0.85);
-    ctx.lineTo(minX + w * 0.9, minY + h * 0.15);
+    const [p1, p2, p3] = getCheckMarkPoints(start, end);
+    ctx.moveTo(p1.x, p1.y);
+    ctx.lineTo(p2.x, p2.y);
+    ctx.lineTo(p3.x, p3.y);
   }
 
   ctx.stroke();

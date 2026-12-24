@@ -2,6 +2,12 @@ import type { Question } from '../components/TopicalQuiz';
 import { loadPdfDocument } from './pdfThumbnail';
 import { getCachedPdfPageCount, getCachedPdfPageRenders } from './pdfPageRenderCache';
 import { getAssetAuthHeaders, resolveFromR2 } from './r2Utils';
+import { loadAnnotations } from './pdfIndexedDBStorage';
+import {
+  applyStoredAnnotation,
+  type StoredVectorAnnotations,
+  type StoredVectorPage,
+} from './pdfVectorAnnotationStorage';
 
 export const TOPICAL_EXPLANATION_PROMPT_VERSION = '2026-12-22-v10';
 export const TOPICAL_EXPLANATION_MAX_IMAGE_BYTES = 4 * 1024 * 1024;
@@ -79,6 +85,40 @@ Rules:
 - If an option depends on a previous calculation or result, say so.
 - Never emit a bare ::: line inside the content.
 - If the question image or an option is unclear, state exactly what is unclear instead of guessing.
+- Output only the blocks. No preamble, summary, or commentary.`;
+
+export const NON_MCQ_CHECK_PROMPT = `You are an experienced, fair, and thorough examiner marking a student's annotated work. The attached images show the question paper with the student's handwritten or typed annotations overlaid first, followed by the official mark scheme. Use the mark-scheme images as the strict authority for correctness and mark allocation.
+
+Your task is to mark and check the student's annotated attempt on the question paper against the mark scheme, part by part, in order.
+
+Labels may be letters only, e.g. (a), (b), (c), or a letter with roman numerals, e.g. (a i), (a ii), (b i). Follow the labels exactly as they appear. Do not invent subparts or split a part unless the question or mark scheme labels it as split.
+
+Format each part as a block using EXACTLY this structure, one block per part and in order. Preserve all LaTeX exactly as written; do not escape backslashes or convert it to plain text. Wrap every mathematical expression in KaTeX delimiters: use \\(...\\) inline and \\[...\\] for standalone equations. Put only the marking and feedback inside each block; the label is the heading.
+
+:::part <label>
+**Marks: X / Y**
+
+<concise marking breakdown: what is correct, any errors/missing steps/unit or rounding issues, and the exact correction needed to earn full marks>
+:::
+
+If a question has no labelled parts, use one block labelled question:
+:::question
+**Marks: X / Y**
+
+<concise marking breakdown: what is correct, any errors/missing steps/unit or rounding issues, and the exact correction needed to earn full marks>
+:::
+
+Rules:
+- Carefully read the student's overlaid annotations (handwriting, drawings, ticks, text, calculations, diagrams) on every question image before marking.
+- Award marks strictly according to the attached mark scheme (including method marks, accuracy marks, and error-carried-forward where appropriate). Always show the awarded mark out of the total available for that part, e.g. **Marks: 2 / 3**.
+- Clearly distinguish between what the student got right and what is wrong, incomplete, or missing.
+- For any incorrect or incomplete working, pinpoint the exact line or mistake and briefly show the correct step or final answer to gain the remaining marks.
+- If a part or subpart has no visible student attempt in the annotations, state clearly that no attempt was found (e.g. **Marks: 0 / Y** — No attempt shown) and briefly explain what is required for full marks.
+- If the student's handwriting or annotation is partially unclear or illegible, note exactly what is unclear instead of guessing.
+- Process all attached question parts in order. Do not skip any part or subpart.
+- Keep feedback concise, direct, and constructive. Skip filler and redundant commentary.
+- Write standard mathematical notation in KaTeX (for example, \\(x^{2}\\) instead of x^2, \\(e^{x}\\) instead of exp(x)).
+- Never emit a bare ::: line inside the content.
 - Output only the blocks. No preamble, summary, or commentary.`;
 
 interface TopicalAiContext {
@@ -170,6 +210,8 @@ Rules for JSXGraph blocks:
 - Always initialize the board using the exact container id 'jxgbox' and set showCopyright: false.
 - Always set \`keepaspectratio: true\` for geometry, grids, circles, vectors, angles, and coordinate transformations (rotations, reflections, enlargements) so shapes and right angles are not distorted. Only omit it for function graphs where x and y have very different scales.
 - When using \`angle\` or \`nonreflexangle\`, remember that JSXGraph automatically renders exact 90° angles as a yellow filled square (\`orthoType: 'square'\`). Always pass \`orthoType: 'sector'\` (if you want a curved arc), or a small \`radius\` (e.g. 0.4–0.6) with explicit \`fillColor\` / \`fillOpacity\` (e.g. \`fillOpacity: 0.12\`) so you never produce an oversized default yellow box.
+- JSXGraph ALWAYS draws \`board.create('angle', [A, B, C])\` anti-clockwise (counter-clockwise) from ray BA to ray BC around vertex B, so point order matters. Reversing A and C draws the reflex (outside, >180°) angle instead of the interior angle between the segments. Always verify which direction sweeps anti-clockwise across the intended angle (for example, if R is to the right of P and G is below-right of P, \`[R, P, G]\` sweeps anti-clockwise around the outside, whereas \`[G, P, R]\` draws the acute angle between PG and PR). If you always want the smaller angle (≤180°), use \`nonreflexangle\` instead.
+- Always pass an explicit \`name\` or \`withLabel: false\` on \`angle\` / \`nonreflexangle\`—otherwise JSXGraph auto-assigns Greek letters (\`α\`, \`β\`, \`γ\`, …) that duplicate or conflict with manual \`text\` labels. When placing manual \`text\`, remember it defaults to \`anchorX: 'left'\`: use \`anchorX: 'right'\` (positioned just left of a line/point) for left-side annotations so long strings do not cross lines or arcs, and keep angle labels near their arc radius (or use the angle's \`label: { offset: [dx, dy] }\`).
 - Write plain, self-contained JavaScript using only JXG and board (no HTML, <script> tags, imports, fetch, or external libraries).
 - Do not wrap the \`\`\`jsxgraph ... \`\`\` block in KaTeX delimiters (\\(...\\) or \\[...\\]).
 - Keep the brief written explanation outside the fenced block; label plotted objects clearly so labels do not overlap.
@@ -223,6 +265,35 @@ export function getTopicalExplanationPrompt(
   if (options?.includeJsxGraph) parts.push(ADMIN_JSXGRAPH_PROMPT);
   parts.push(defaultPrompt);
   return parts.join('\n\n');
+}
+
+export function getTopicalCheckPrompt(
+  question: Question,
+  options?: { includeJsxGraph?: boolean },
+): string {
+  const mathGuidance = getTopicalMathGuidance(question);
+  const parts: string[] = [];
+  if (mathGuidance) parts.push(mathGuidance);
+  if (options?.includeJsxGraph) parts.push(ADMIN_JSXGRAPH_PROMPT);
+  parts.push(NON_MCQ_CHECK_PROMPT);
+  return parts.join('\n\n');
+}
+
+export function hasStoredAnnotations(stored: StoredVectorAnnotations | null): boolean {
+  if (!stored || !stored.pages) return false;
+  return Object.values(stored.pages).some(
+    page => Boolean(page && (page.actions.length > 0 || page.rasterFallback)),
+  );
+}
+
+export async function loadStoredQuestionAnnotations(
+  questionUrl: string,
+): Promise<StoredVectorAnnotations | null> {
+  const temporary = await loadAnnotations(questionUrl, 'temporary');
+  if (hasStoredAnnotations(temporary)) return temporary;
+  const permanent = await loadAnnotations(questionUrl, 'permanent');
+  if (hasStoredAnnotations(permanent)) return permanent;
+  return null;
 }
 
 export function createTopicalExplanationCacheKey(
@@ -328,26 +399,127 @@ async function imageToJpegFile(
   return blobToFile(blob, filename);
 }
 
+async function compositeAnnotationOntoCanvas(
+  baseCanvas: HTMLCanvasElement,
+  storedPage: StoredVectorPage | undefined,
+  quality: number,
+): Promise<Blob> {
+  if (!storedPage || (storedPage.actions.length === 0 && !storedPage.rasterFallback)) {
+    return canvasToJpeg(baseCanvas, quality);
+  }
+
+  const baseW = baseCanvas.width;
+  const baseH = baseCanvas.height;
+  const hasExtendedSpace = Boolean(
+    storedPage.pageBufferWidth
+    && storedPage.pageBufferHeight
+    && storedPage.width > 0
+    && storedPage.height > storedPage.pageBufferHeight,
+  );
+
+  let targetCanvas = baseCanvas;
+  let pageBufferWidth = baseW;
+  let pageBufferHeight = baseH;
+  let createdTarget = false;
+
+  if (hasExtendedSpace) {
+    const scaleX = baseW / storedPage.pageBufferWidth!;
+    const targetH = Math.max(baseH, Math.round(storedPage.height * scaleX));
+    targetCanvas = document.createElement('canvas');
+    targetCanvas.width = baseW;
+    targetCanvas.height = targetH;
+    const targetCtx = targetCanvas.getContext('2d');
+    if (!targetCtx) throw new Error('Your browser could not prepare annotated page images.');
+    targetCtx.fillStyle = '#fff';
+    targetCtx.fillRect(0, 0, baseW, targetH);
+    targetCtx.drawImage(baseCanvas, 0, 0, baseW, baseH);
+    pageBufferWidth = baseW;
+    pageBufferHeight = baseH;
+    createdTarget = true;
+  }
+
+  const targetCtx = targetCanvas.getContext('2d');
+  if (!targetCtx) {
+    if (createdTarget) {
+      targetCanvas.width = 0;
+      targetCanvas.height = 0;
+    }
+    throw new Error('Your browser could not prepare annotated page images.');
+  }
+
+  const overlayCanvas = document.createElement('canvas');
+  overlayCanvas.width = targetCanvas.width;
+  overlayCanvas.height = targetCanvas.height;
+  const overlayCtx = overlayCanvas.getContext('2d');
+  if (overlayCtx) {
+    await applyStoredAnnotation(
+      overlayCtx,
+      overlayCanvas,
+      storedPage,
+      storedPage.pdfPageWidthAtScale1,
+      pageBufferWidth,
+      pageBufferHeight,
+    );
+    targetCtx.drawImage(overlayCanvas, 0, 0, targetCanvas.width, targetCanvas.height);
+  }
+  overlayCanvas.width = 0;
+  overlayCanvas.height = 0;
+
+  const blob = await canvasToJpeg(targetCanvas, quality);
+  if (createdTarget) {
+    targetCanvas.width = 0;
+    targetCanvas.height = 0;
+  }
+  return blob;
+}
+
+async function imageSourceToCanvas(
+  imageSource: Blob | string,
+  maxWidth: number,
+): Promise<HTMLCanvasElement> {
+  const image = typeof imageSource === 'string'
+    ? await createImageBitmap(await fetch(imageSource).then(response => response.blob()))
+    : await createImageBitmap(imageSource);
+  const scale = Math.min(1, maxWidth / image.width);
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.floor(image.width * scale));
+  canvas.height = Math.max(1, Math.floor(image.height * scale));
+  const context = canvas.getContext('2d');
+  if (!context) {
+    image.close();
+    throw new Error('Your browser could not prepare document images.');
+  }
+  context.fillStyle = '#fff';
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.drawImage(image, 0, 0, canvas.width, canvas.height);
+  image.close();
+  return canvas;
+}
+
 async function renderPdfPages(
   question: Question,
   markSchemeUrl: string | null,
+  questionAnnotations?: StoredVectorAnnotations | null,
 ): Promise<File[]> {
   const sourceInputs = [
     {
       url: question.questionContent!,
       type: question.questionContentType || 'pdf',
       name: 'question',
+      isQuestion: true,
     },
     ...(markSchemeUrl ? [{
       url: markSchemeUrl,
       type: question.markSchemeType || (/\.(?:png|jpe?g|webp|gif)(?:$|[?#])/i.test(markSchemeUrl) ? 'image' : 'pdf'),
       name: 'mark-scheme',
+      isQuestion: false,
     }] : []),
   ];
   const sources: Array<{
     url: string;
     type: 'pdf' | 'image';
     name: string;
+    isQuestion: boolean;
     pdf: Awaited<ReturnType<typeof loadPdfDocument>> | null;
     cachedPages: Map<number, string>;
     pageCount: number;
@@ -385,14 +557,28 @@ async function renderPdfPages(
       for (const source of sources) {
         if (source.type === 'pdf') {
           for (let pageNumber = 1; pageNumber <= source.pageCount; pageNumber += 1) {
+            const storedPage = source.isQuestion
+              ? questionAnnotations?.pages[String(pageNumber)]
+              : undefined;
             const cachedPage = source.cachedPages.get(pageNumber);
             if (cachedPage) {
-              files.push(await imageToJpegFile(
-                cachedPage,
-                `${source.name}-page-${String(pageNumber).padStart(3, '0')}.jpg`,
-                maxWidth,
-                quality,
-              ));
+              if (storedPage) {
+                const canvas = await imageSourceToCanvas(cachedPage, maxWidth);
+                const blob = await compositeAnnotationOntoCanvas(canvas, storedPage, quality);
+                canvas.width = 0;
+                canvas.height = 0;
+                files.push(blobToFile(
+                  blob,
+                  `${source.name}-page-${String(pageNumber).padStart(3, '0')}.jpg`,
+                ));
+              } else {
+                files.push(await imageToJpegFile(
+                  cachedPage,
+                  `${source.name}-page-${String(pageNumber).padStart(3, '0')}.jpg`,
+                  maxWidth,
+                  quality,
+                ));
+              }
               continue;
             }
             const pdf = source.pdf;
@@ -411,7 +597,9 @@ async function renderPdfPages(
             context.fillStyle = '#fff';
             context.fillRect(0, 0, canvas.width, canvas.height);
             await page.render({ canvas, canvasContext: context, viewport }).promise;
-            const blob = await canvasToJpeg(canvas, quality);
+            const blob = storedPage
+              ? await compositeAnnotationOntoCanvas(canvas, storedPage, quality)
+              : await canvasToJpeg(canvas, quality);
             canvas.width = 0;
             canvas.height = 0;
             page.cleanup();
@@ -420,6 +608,32 @@ async function renderPdfPages(
               `${source.name}-page-${String(pageNumber).padStart(3, '0')}.jpg`,
             ));
           }
+          // Include any extra blank pages that have annotations after the PDF pages.
+          if (source.isQuestion && questionAnnotations?.pages) {
+            const extraPageNumbers = Object.keys(questionAnnotations.pages)
+              .map(Number)
+              .filter(num => Number.isFinite(num) && num > source.pageCount)
+              .sort((a, b) => a - b);
+            for (const pageNumber of extraPageNumbers) {
+              const storedPage = questionAnnotations.pages[String(pageNumber)];
+              if (!storedPage || (storedPage.actions.length === 0 && !storedPage.rasterFallback)) continue;
+              const canvas = document.createElement('canvas');
+              const ratio = storedPage.width > 0 ? storedPage.height / storedPage.width : 1.414;
+              canvas.width = Math.max(1, Math.floor(maxWidth));
+              canvas.height = Math.max(1, Math.floor(maxWidth * ratio));
+              const context = canvas.getContext('2d');
+              if (!context) throw new Error('Your browser could not prepare annotated page images.');
+              context.fillStyle = '#fff';
+              context.fillRect(0, 0, canvas.width, canvas.height);
+              const blob = await compositeAnnotationOntoCanvas(canvas, storedPage, quality);
+              canvas.width = 0;
+              canvas.height = 0;
+              files.push(blobToFile(
+                blob,
+                `${source.name}-page-${String(pageNumber).padStart(3, '0')}.jpg`,
+              ));
+            }
+          }
         } else {
           const resolvedUrl = (await resolveFromR2(source.url)) || source.url;
           const absoluteUrl = resolvedUrl.startsWith('http') || resolvedUrl.startsWith('blob:')
@@ -427,12 +641,24 @@ async function renderPdfPages(
             : new URL(resolvedUrl, window.location.origin).href;
           const response = await fetch(absoluteUrl, { headers: getAssetAuthHeaders() });
           if (!response.ok) throw new Error(`Could not load the ${source.name} image (${response.status}).`);
-          files.push(await imageToJpegFile(
-            await response.blob(),
-            `${source.name}-page-001.jpg`,
-            maxWidth,
-            quality,
-          ));
+          const responseBlob = await response.blob();
+          const storedPage = source.isQuestion
+            ? questionAnnotations?.pages['1']
+            : undefined;
+          if (storedPage) {
+            const canvas = await imageSourceToCanvas(responseBlob, maxWidth);
+            const blob = await compositeAnnotationOntoCanvas(canvas, storedPage, quality);
+            canvas.width = 0;
+            canvas.height = 0;
+            files.push(blobToFile(blob, `${source.name}-page-001.jpg`));
+          } else {
+            files.push(await imageToJpegFile(
+              responseBlob,
+              `${source.name}-page-001.jpg`,
+              maxWidth,
+              quality,
+            ));
+          }
         }
       }
 
@@ -451,4 +677,13 @@ async function renderPdfPages(
 export function buildTopicalExplanationImages(question: Question, markSchemeUrl: string | null): Promise<File[]> {
   if (!question.questionContent) throw new Error('The question document is missing.');
   return renderPdfPages(question, markSchemeUrl);
+}
+
+export function buildTopicalCheckImages(
+  question: Question,
+  markSchemeUrl: string,
+  annotations: StoredVectorAnnotations,
+): Promise<File[]> {
+  if (!question.questionContent) throw new Error('The question document is missing.');
+  return renderPdfPages(question, markSchemeUrl, annotations);
 }

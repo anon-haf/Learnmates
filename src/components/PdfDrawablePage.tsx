@@ -7,6 +7,7 @@ import {
   drawVectorText,
   eraseIntersectingVectorActions,
   getCanvasPageBuffer,
+  getCheckMarkPoints,
   getVectorActionsBounds,
   getVectorTextBounds,
   isPointOnVectorText,
@@ -348,14 +349,11 @@ function drawShape(
   }
 
   if (tool === 'check') {
-    const minX = Math.min(x0, x1);
-    const minY = Math.min(y0, y1);
-    const w = Math.abs(x1 - x0);
-    const h = Math.abs(y1 - y0);
+    const [p1, p2, p3] = getCheckMarkPoints({ x: x0, y: y0 }, { x: x1, y: y1 });
     ctx.beginPath();
-    ctx.moveTo(minX + w * 0.1, minY + h * 0.55);
-    ctx.lineTo(minX + w * 0.38, minY + h * 0.85);
-    ctx.lineTo(minX + w * 0.9, minY + h * 0.15);
+    ctx.moveTo(p1.x, p1.y);
+    ctx.lineTo(p2.x, p2.y);
+    ctx.lineTo(p3.x, p3.y);
     ctx.stroke();
     return;
   }

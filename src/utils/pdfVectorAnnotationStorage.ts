@@ -29,6 +29,19 @@ export type VectorText = {
 
 export type VectorAction = VectorStroke | VectorShape | VectorText;
 
+export function getCheckMarkPoints(start: Point, end: Point): [Point, Point, Point] {
+  const cx = (start.x + end.x) / 2;
+  const cy = (start.y + end.y) / 2;
+  const size = Math.max(Math.abs(end.x - start.x), Math.abs(end.y - start.y));
+  const left = cx - size / 2;
+  const top = cy - size / 2;
+  return [
+    { x: left + size * 0.1, y: top + size * 0.55 },
+    { x: left + size * 0.38, y: top + size * 0.85 },
+    { x: left + size * 0.9, y: top + size * 0.15 },
+  ];
+}
+
 function actionPath(action: VectorAction, coordinateScale: number): Point[] {
   if (action.type === 'freehand') return action.points;
   if (action.type === 'text') {
@@ -66,15 +79,7 @@ function actionPath(action: VectorAction, coordinateScale: number): Point[] {
   }
 
   if (action.type === 'check') {
-    const minX = Math.min(action.start.x, action.end.x);
-    const minY = Math.min(action.start.y, action.end.y);
-    const w = Math.abs(action.end.x - action.start.x);
-    const h = Math.abs(action.end.y - action.start.y);
-    return [
-      { x: minX + w * 0.1, y: minY + h * 0.55 },
-      { x: minX + w * 0.38, y: minY + h * 0.85 },
-      { x: minX + w * 0.9, y: minY + h * 0.15 },
-    ];
+    return getCheckMarkPoints(action.start, action.end);
   }
 
   const centerX = (action.start.x + action.end.x) / 2;
@@ -962,13 +967,10 @@ function applyShape(
 
     ctx.ellipse(centerX, centerY, radiusX, radiusY, 0, 0, Math.PI * 2);
   } else if (shape.type === 'check') {
-    const minX = Math.min(start.x, end.x);
-    const minY = Math.min(start.y, end.y);
-    const w = Math.abs(width);
-    const h = Math.abs(height);
-    ctx.moveTo(minX + w * 0.1, minY + h * 0.55);
-    ctx.lineTo(minX + w * 0.38, minY + h * 0.85);
-    ctx.lineTo(minX + w * 0.9, minY + h * 0.15);
+    const [p1, p2, p3] = getCheckMarkPoints(start, end);
+    ctx.moveTo(p1.x, p1.y);
+    ctx.lineTo(p2.x, p2.y);
+    ctx.lineTo(p3.x, p3.y);
   }
 
   ctx.stroke();

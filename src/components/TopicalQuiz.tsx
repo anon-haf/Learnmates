@@ -48,11 +48,14 @@ import { commitDownloadAward, downloadFileWithXP, logDownload, normalizePaperOrT
 import { formatCompactQuestionTitle, formatDifficultyLabel, getDifficultyBadgeClass, getDifficultyDotClass } from '../utils/topicalHelpers';
 import {
   ADMIN_JSXGRAPH_PROMPT,
+  buildTopicalCheckImages,
   buildTopicalExplanationImages,
   createTopicalExplanationCacheKey,
+  getTopicalCheckPrompt,
   getTopicalExplanationPrompt,
   getTopicalMathGuidance,
   getTopicalAiSubject,
+  loadStoredQuestionAnnotations,
   parseTopicalExplanation,
   TOPICAL_EXPLANATION_MAX_IMAGE_BYTES,
 } from '../utils/topicalExplanation';
@@ -371,9 +374,11 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
     questionId: string;
     answer: string;
     warning?: string;
+    mode?: 'explain' | 'check';
   } | null>(null);
   const [explanationError, setExplanationError] = useState<{ questionId: string; message: string } | null>(null);
   const [explainingQuestionId, setExplainingQuestionId] = useState<string | null>(null);
+  const [checkingQuestionId, setCheckingQuestionId] = useState<string | null>(null);
   const [followUpInput, setFollowUpInput] = useState('');
   const [followUpAnswer, setFollowUpAnswer] = useState<string | null>(null);
   const [followUpError, setFollowUpError] = useState<string | null>(null);
@@ -387,6 +392,7 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
   const { user: authUser } = useAuth();
   const { role: userRole } = useUserRole(authUser?.id);
   const isAdmin = userRole === 'admin';
+  const isAdminOrStaff = userRole === 'admin' || userRole === 'staff';
   const canBookmark = Boolean(authUser);
   const canExplainTopical = Boolean(authUser);
   const nibrasUsage = useNibrasUsage(canExplainTopical);
@@ -1070,12 +1076,13 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
     prompt: string,
     action: 'generate' | 'followup',
     cacheKey?: string,
+    filesOverride?: File[],
   ): Promise<string> => {
     const { data: { session }, error: sessionError } = await supabase.auth.getSession();
     if (sessionError) throw new Error(`Could not check your sign-in status: ${sessionError.message}`);
     if (!session?.access_token) throw new Error('Sign in to use topical explanation tools.');
 
-    const files = await getPreparedExplanationImages(question, markSchemeUrl);
+    const files = filesOverride ?? await getPreparedExplanationImages(question, markSchemeUrl);
     const imageBytes = files.reduce((total, file) => total + file.size, 0);
     if (imageBytes > TOPICAL_EXPLANATION_MAX_IMAGE_BYTES) {
       throw new Error('The question and mark-scheme images are too large to send. Please use shorter PDFs.');
@@ -1169,7 +1176,7 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
   }, []);
 
   const handleExplain = async (question: Question) => {
-    if (explainingQuestionId) return;
+    if (explainingQuestionId || checkingQuestionId) return;
     setExplanationError(null);
 
     const questionUrl = question.questionContent;
@@ -1225,12 +1232,79 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
 
       const prompt = getTopicalExplanationPrompt(question, isMcq, correctAnswer, { includeJsxGraph: isAdmin });
       const answer = await submitTopicalPrompt(question, markSchemeUrl, prompt, 'generate', cacheKey);
-      setExplanation({ questionId: question.id, answer });
+      setExplanation({ questionId: question.id, answer, mode: 'explain' });
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : 'Could not generate an explanation. Please try again.';
       setExplanationError({ questionId: question.id, message });
     } finally {
       setExplainingQuestionId(null);
+    }
+  };
+
+  const handleCheck = async (question: Question) => {
+    if (!isAdminOrStaff || explainingQuestionId || checkingQuestionId) return;
+    setExplanationError(null);
+
+    const questionUrl = question.questionContent;
+    const isMcq = question.isMcq ?? Boolean(question.mcqAnswer);
+    if (isMcq) {
+      setExplanationError({
+        questionId: question.id,
+        message: 'Checking annotations is not available for multiple-choice questions.',
+      });
+      return;
+    }
+
+    const markSchemeUrl = question.markScheme || deriveMarkSchemeUrl(question.questionContent);
+    if (!questionUrl || !markSchemeUrl) {
+      setExplanationError({
+        questionId: question.id,
+        message: 'This question is missing its question paper or mark scheme.',
+      });
+      return;
+    }
+
+    const subject = getTopicalAiSubject(question);
+    if (!subject) {
+      setExplanationError({
+        questionId: question.id,
+        message: "AI checking is unavailable because this topical question's subject could not be identified.",
+      });
+      return;
+    }
+
+    setCheckingQuestionId(question.id);
+    setExplanationError(null);
+    setExplanation(null);
+    setFollowUpAnswer(null);
+    setFollowUpError(null);
+    setFollowUpInput('');
+    setActiveExplanationTool(null);
+    if (!isLargeViewActive) {
+      window.requestAnimationFrame(() => {
+        explanationPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    }
+
+    try {
+      const annotations = await loadStoredQuestionAnnotations(questionUrl);
+      if (!annotations) {
+        setExplanationError({
+          questionId: question.id,
+          message: 'No annotations found on this question. Please write your working on the question paper before checking.',
+        });
+        return;
+      }
+
+      const files = await buildTopicalCheckImages(question, markSchemeUrl, annotations);
+      const prompt = getTopicalCheckPrompt(question, { includeJsxGraph: isAdmin });
+      const answer = await submitTopicalPrompt(question, markSchemeUrl, prompt, 'followup', undefined, files);
+      setExplanation({ questionId: question.id, answer, mode: 'check' });
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : 'Could not check your annotated work. Please try again.';
+      setExplanationError({ questionId: question.id, message });
+    } finally {
+      setCheckingQuestionId(null);
     }
   };
 
@@ -1348,13 +1422,15 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
           compact
         />
       )}
-      {(explainingQuestionId === currentQ.id || isAskingFollowUp) && (
+      {(explainingQuestionId === currentQ.id || checkingQuestionId === currentQ.id || isAskingFollowUp) && (
         <div role="status" className="mt-3 flex items-center gap-3 rounded-xl border border-blue-200 bg-blue-50 px-4 py-4 text-sm text-blue-800 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-200">
           <NibrasAnimatedMark className="h-7 w-7 text-blue-600 dark:text-blue-400" />
           <span>
             {isAskingFollowUp
               ? 'Nibras is answering your follow-up…'
-              : 'Preparing your explanation…'}
+              : checkingQuestionId === currentQ.id
+                ? 'Checking your annotated work…'
+                : 'Preparing your explanation…'}
           </span>
         </div>
       )}
@@ -1410,7 +1486,7 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
               {followUpError && <p role="alert" className="mt-2 text-sm text-red-600 dark:text-red-300">{followUpError}</p>}
               <button
                 type="button"
-                disabled={!followUpInput.trim() || isAskingFollowUp || explainingQuestionId !== null}
+                disabled={!followUpInput.trim() || isAskingFollowUp || explainingQuestionId !== null || checkingQuestionId !== null}
                 onClick={() => void handleAskFollowUp(currentQ, currentExplanation.answer)}
                 className="mt-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
@@ -1436,29 +1512,61 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
   const explainButtonTarget = !isQuizMenu && 'explainButtonTarget' in props
     ? props.explainButtonTarget
     : null;
-  const renderExplainButton = (openExplanationSheet = false) => (
-    <button
-      type="button"
-      onClick={() => {
-        if (openExplanationSheet) {
-          setExplanationSheetOpen(true);
-          setExplanationSheetMinimized(false);
-          if (currentQ && !currentExplanation && explainingQuestionId !== currentQ.id) {
+  const renderExplainButton = (openExplanationSheet = false) => {
+    const isBusy = explainingQuestionId !== null || checkingQuestionId !== null;
+    const canCheckThisQuestion = isAdminOrStaff && !currentQuestionIsMcq && Boolean(currentQuestionMarkSchemeUrl);
+    const explainButton = (
+      <button
+        type="button"
+        onClick={() => {
+          if (openExplanationSheet) {
+            setExplanationSheetOpen(true);
+            setExplanationSheetMinimized(false);
+            if (currentQ && (!currentExplanation || currentExplanation.mode === 'check') && !isBusy) {
+              void handleExplain(currentQ);
+            }
+          } else if (currentQ) {
             void handleExplain(currentQ);
           }
-        } else if (currentQ) {
-          void handleExplain(currentQ);
-        }
-      }}
-      disabled={!openExplanationSheet && explainingQuestionId !== null}
-      className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60 sm:text-sm"
-      title={openExplanationSheet ? 'Open the question explanation' : 'Explain this question with Nibras'}
-      aria-expanded={openExplanationSheet ? explanationSheetOpen : undefined}
-    >
-      <NibrasIcon className="h-4 w-4 text-white" />
-      <span>{openExplanationSheet ? 'Explanation' : 'Explain'}</span>
-    </button>
-  );
+        }}
+        disabled={!openExplanationSheet && isBusy}
+        className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60 sm:text-sm"
+        title={openExplanationSheet ? 'Open the question explanation' : 'Explain this question with Nibras'}
+        aria-expanded={openExplanationSheet ? explanationSheetOpen : undefined}
+      >
+        <NibrasIcon className="h-4 w-4 text-white" />
+        <span>{openExplanationSheet ? 'Explanation' : 'Explain'}</span>
+      </button>
+    );
+
+    if (!isAdminOrStaff) return explainButton;
+
+    return (
+      <div className="inline-flex items-center gap-1 rounded-lg border border-blue-500/80 bg-blue-500/10 p-0.5">
+        {explainButton}
+        {canCheckThisQuestion && (
+          <button
+            type="button"
+            onClick={() => {
+              if (openExplanationSheet) {
+                setExplanationSheetOpen(true);
+                setExplanationSheetMinimized(false);
+              }
+              if (currentQ) {
+                void handleCheck(currentQ);
+              }
+            }}
+            disabled={isBusy}
+            className="inline-flex items-center gap-1 rounded-md border border-blue-400/50 bg-white px-2.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-60 dark:border-blue-400/40 dark:bg-blue-950/60 dark:text-blue-200 dark:hover:bg-blue-900/60 sm:text-sm"
+            title="Check your annotated work against the mark scheme"
+          >
+            <Check className="h-3.5 w-3.5" />
+            <span>{checkingQuestionId === currentQ?.id ? 'Checking…' : 'Check'}</span>
+          </button>
+        )}
+      </div>
+    );
+  };
   const handleSheetResizePointerDown = (event: React.PointerEvent<HTMLElement>) => {
     if ((event.target as HTMLElement).closest('button')) return;
     event.preventDefault();
@@ -1537,7 +1645,9 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
         onPointerCancel={handleSheetResizePointerEnd}
         className="flex shrink-0 touch-none cursor-row-resize items-center justify-between border-b border-[#1a2d47] px-4 pb-2.5 pt-1"
       >
-        <h2 className="text-sm font-semibold text-gray-100">Explanation</h2>
+        <h2 className="text-sm font-semibold text-gray-100">
+          {checkingQuestionId === currentQ.id || currentExplanation?.mode === 'check' ? 'Check Result' : 'Explanation'}
+        </h2>
         <div className="flex items-center gap-2">
           <button
             type="button"
@@ -1564,7 +1674,7 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
       {!explanationSheetMinimized && (
         <div className="lm-scrollbar-dark flex-1 overflow-y-auto p-4">
           {renderExplanationContent('zoomed')}
-          {!explainingQuestionId && !isAskingFollowUp && !currentExplanation && !currentExplanationError && (
+          {!explainingQuestionId && !checkingQuestionId && !isAskingFollowUp && !currentExplanation && !currentExplanationError && (
             <p className="text-sm text-gray-400">Use Explanation in the side panel to get a step-by-step answer.</p>
           )}
         </div>
