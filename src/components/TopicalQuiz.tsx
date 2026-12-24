@@ -56,6 +56,7 @@ import {
   getTopicalMathGuidance,
   getTopicalAiSubject,
   loadStoredQuestionAnnotations,
+  parseTopicalCheck,
   parseTopicalExplanation,
   TOPICAL_EXPLANATION_MAX_IMAGE_BYTES,
 } from '../utils/topicalExplanation';
@@ -374,10 +375,14 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
     questionId: string;
     answer: string;
     warning?: string;
-    mode?: 'explain' | 'check';
   } | null>(null);
   const [explanationError, setExplanationError] = useState<{ questionId: string; message: string } | null>(null);
   const [explainingQuestionId, setExplainingQuestionId] = useState<string | null>(null);
+  const [checkResult, setCheckResult] = useState<{
+    questionId: string;
+    answer: string;
+  } | null>(null);
+  const [checkError, setCheckError] = useState<{ questionId: string; message: string } | null>(null);
   const [checkingQuestionId, setCheckingQuestionId] = useState<string | null>(null);
   const [followUpInput, setFollowUpInput] = useState('');
   const [followUpAnswer, setFollowUpAnswer] = useState<string | null>(null);
@@ -1176,7 +1181,7 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
   }, []);
 
   const handleExplain = async (question: Question) => {
-    if (explainingQuestionId || checkingQuestionId) return;
+    if (explainingQuestionId) return;
     setExplanationError(null);
 
     const questionUrl = question.questionContent;
@@ -1232,7 +1237,7 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
 
       const prompt = getTopicalExplanationPrompt(question, isMcq, correctAnswer, { includeJsxGraph: isAdmin });
       const answer = await submitTopicalPrompt(question, markSchemeUrl, prompt, 'generate', cacheKey);
-      setExplanation({ questionId: question.id, answer, mode: 'explain' });
+      setExplanation({ questionId: question.id, answer });
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : 'Could not generate an explanation. Please try again.';
       setExplanationError({ questionId: question.id, message });
@@ -1242,13 +1247,13 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
   };
 
   const handleCheck = async (question: Question) => {
-    if (!isAdminOrStaff || explainingQuestionId || checkingQuestionId) return;
-    setExplanationError(null);
+    if (!isAdminOrStaff || checkingQuestionId) return;
+    setCheckError(null);
 
     const questionUrl = question.questionContent;
     const isMcq = question.isMcq ?? Boolean(question.mcqAnswer);
     if (isMcq) {
-      setExplanationError({
+      setCheckError({
         questionId: question.id,
         message: 'Checking annotations is not available for multiple-choice questions.',
       });
@@ -1257,7 +1262,7 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
 
     const markSchemeUrl = question.markScheme || deriveMarkSchemeUrl(question.questionContent);
     if (!questionUrl || !markSchemeUrl) {
-      setExplanationError({
+      setCheckError({
         questionId: question.id,
         message: 'This question is missing its question paper or mark scheme.',
       });
@@ -1266,7 +1271,7 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
 
     const subject = getTopicalAiSubject(question);
     if (!subject) {
-      setExplanationError({
+      setCheckError({
         questionId: question.id,
         message: "AI checking is unavailable because this topical question's subject could not be identified.",
       });
@@ -1274,12 +1279,8 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
     }
 
     setCheckingQuestionId(question.id);
-    setExplanationError(null);
-    setExplanation(null);
-    setFollowUpAnswer(null);
-    setFollowUpError(null);
-    setFollowUpInput('');
-    setActiveExplanationTool(null);
+    setCheckError(null);
+    setCheckResult(null);
     if (!isLargeViewActive) {
       window.requestAnimationFrame(() => {
         explanationPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -1289,7 +1290,7 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
     try {
       const annotations = await loadStoredQuestionAnnotations(questionUrl);
       if (!annotations) {
-        setExplanationError({
+        setCheckError({
           questionId: question.id,
           message: 'No annotations found on this question. Please write your working on the question paper before checking.',
         });
@@ -1299,10 +1300,10 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
       const files = await buildTopicalCheckImages(question, markSchemeUrl, annotations);
       const prompt = getTopicalCheckPrompt(question, { includeJsxGraph: isAdmin });
       const answer = await submitTopicalPrompt(question, markSchemeUrl, prompt, 'followup', undefined, files);
-      setExplanation({ questionId: question.id, answer, mode: 'check' });
+      setCheckResult({ questionId: question.id, answer });
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : 'Could not check your annotated work. Please try again.';
-      setExplanationError({ questionId: question.id, message });
+      setCheckError({ questionId: question.id, message });
     } finally {
       setCheckingQuestionId(null);
     }
@@ -1396,6 +1397,10 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
   const currentExplanationError = currentQ && explanationError?.questionId === currentQ.id
     ? explanationError.message
     : null;
+  const currentCheckResult = currentQ && checkResult?.questionId === currentQ.id ? checkResult : null;
+  const currentCheckError = currentQ && checkError?.questionId === currentQ.id
+    ? checkError.message
+    : null;
   const explanationSections = useMemo(
     () => currentQ && explanation?.questionId === currentQ.id
       ? parseTopicalExplanation(
@@ -1404,6 +1409,12 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
       )
       : null,
     [explanation, currentQ?.id, currentQ?.isMcq, currentQ?.mcqAnswer]
+  );
+  const checkSections = useMemo(
+    () => currentCheckResult
+      ? parseTopicalCheck(currentCheckResult.answer)
+      : null,
+    [currentCheckResult]
   );
   const canExplainCurrentQuestion = Boolean(
     currentQ &&
@@ -1422,15 +1433,40 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
           compact
         />
       )}
-      {(explainingQuestionId === currentQ.id || checkingQuestionId === currentQ.id || isAskingFollowUp) && (
+      {checkingQuestionId === currentQ.id && (
+        <div role="status" className="mt-3 flex items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-4 text-sm text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200">
+          <NibrasAnimatedMark className="h-7 w-7 text-emerald-600 dark:text-emerald-400" />
+          <span>Checking your annotated work…</span>
+        </div>
+      )}
+      {currentCheckError && (
+        <p role="alert" className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">
+          {currentCheckError}
+        </p>
+      )}
+      {currentCheckResult && checkSections && (
+        <div>
+          {!checkSections.isStructured && (
+            <p role="status" className="mt-3 text-xs text-amber-700 dark:text-amber-300">
+              The checker response did not use the requested section format, so it is shown as one expandable section.
+            </p>
+          )}
+          <TopicalExplanationSections
+            key={`${currentQ.id}-check-${currentCheckResult.answer}-${idSuffix}`}
+            sections={checkSections.sections}
+            isMcq={false}
+            variant="check"
+            title="Check Result"
+          />
+        </div>
+      )}
+      {(explainingQuestionId === currentQ.id || isAskingFollowUp) && (
         <div role="status" className="mt-3 flex items-center gap-3 rounded-xl border border-blue-200 bg-blue-50 px-4 py-4 text-sm text-blue-800 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-200">
           <NibrasAnimatedMark className="h-7 w-7 text-blue-600 dark:text-blue-400" />
           <span>
             {isAskingFollowUp
               ? 'Nibras is answering your follow-up…'
-              : checkingQuestionId === currentQ.id
-                ? 'Checking your annotated work…'
-                : 'Preparing your explanation…'}
+              : 'Preparing your explanation…'}
           </span>
         </div>
       )}
@@ -1486,7 +1522,7 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
               {followUpError && <p role="alert" className="mt-2 text-sm text-red-600 dark:text-red-300">{followUpError}</p>}
               <button
                 type="button"
-                disabled={!followUpInput.trim() || isAskingFollowUp || explainingQuestionId !== null || checkingQuestionId !== null}
+                disabled={!followUpInput.trim() || isAskingFollowUp || explainingQuestionId !== null}
                 onClick={() => void handleAskFollowUp(currentQ, currentExplanation.answer)}
                 className="mt-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
@@ -1513,7 +1549,8 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
     ? props.explainButtonTarget
     : null;
   const renderExplainButton = (openExplanationSheet = false) => {
-    const isBusy = explainingQuestionId !== null || checkingQuestionId !== null;
+    const isExplaining = explainingQuestionId !== null;
+    const isChecking = checkingQuestionId !== null;
     const canCheckThisQuestion = isAdminOrStaff && !currentQuestionIsMcq && Boolean(currentQuestionMarkSchemeUrl);
     const explainButton = (
       <button
@@ -1522,14 +1559,14 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
           if (openExplanationSheet) {
             setExplanationSheetOpen(true);
             setExplanationSheetMinimized(false);
-            if (currentQ && (!currentExplanation || currentExplanation.mode === 'check') && !isBusy) {
+            if (currentQ && !currentExplanation && explainingQuestionId !== currentQ.id) {
               void handleExplain(currentQ);
             }
           } else if (currentQ) {
             void handleExplain(currentQ);
           }
         }}
-        disabled={!openExplanationSheet && isBusy}
+        disabled={!openExplanationSheet && isExplaining}
         className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60 sm:text-sm"
         title={openExplanationSheet ? 'Open the question explanation' : 'Explain this question with Nibras'}
         aria-expanded={openExplanationSheet ? explanationSheetOpen : undefined}
@@ -1556,7 +1593,7 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
                 void handleCheck(currentQ);
               }
             }}
-            disabled={isBusy}
+            disabled={isChecking}
             className="inline-flex items-center gap-1 rounded-md border border-blue-400/50 bg-white px-2.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-60 dark:border-blue-400/40 dark:bg-blue-950/60 dark:text-blue-200 dark:hover:bg-blue-900/60 sm:text-sm"
             title="Check your annotated work against the mark scheme"
           >
@@ -1646,7 +1683,12 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
         className="flex shrink-0 touch-none cursor-row-resize items-center justify-between border-b border-[#1a2d47] px-4 pb-2.5 pt-1"
       >
         <h2 className="text-sm font-semibold text-gray-100">
-          {checkingQuestionId === currentQ.id || currentExplanation?.mode === 'check' ? 'Check Result' : 'Explanation'}
+          {(currentCheckResult || currentCheckError || checkingQuestionId === currentQ.id) &&
+            (currentExplanation || currentExplanationError || explainingQuestionId === currentQ.id)
+            ? 'Explanation & Check'
+            : (currentCheckResult || currentCheckError || checkingQuestionId === currentQ.id)
+              ? 'Check Result'
+              : 'Explanation'}
         </h2>
         <div className="flex items-center gap-2">
           <button
@@ -1674,7 +1716,7 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
       {!explanationSheetMinimized && (
         <div className="lm-scrollbar-dark flex-1 overflow-y-auto p-4">
           {renderExplanationContent('zoomed')}
-          {!explainingQuestionId && !checkingQuestionId && !isAskingFollowUp && !currentExplanation && !currentExplanationError && (
+          {!explainingQuestionId && !checkingQuestionId && !isAskingFollowUp && !currentExplanation && !currentExplanationError && !currentCheckResult && !currentCheckError && (
             <p className="text-sm text-gray-400">Use Explanation in the side panel to get a step-by-step answer.</p>
           )}
         </div>

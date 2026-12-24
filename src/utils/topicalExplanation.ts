@@ -87,33 +87,40 @@ Rules:
 - If the question image or an option is unclear, state exactly what is unclear instead of guessing.
 - Output only the blocks. No preamble, summary, or commentary.`;
 
-export const NON_MCQ_CHECK_PROMPT = `You are an experienced, fair, and thorough examiner marking a student's annotated work. The attached images show the question paper with the student's handwritten or typed annotations overlaid first, followed by the official mark scheme. Use the mark-scheme images as the strict authority for correctness and mark allocation.
+export const NON_MCQ_CHECK_PROMPT = `You are an experienced, encouraging examiner marking a student's annotated work. The attached images show the question paper (with the student's handwritten or typed annotations overlaid, plus any annotated side or extra blank working pages attached right alongside or after the question pages) first, followed by the official mark scheme. Use the mark-scheme images as the strict authority for correctness and mark allocation.
 
-Your task is to mark and check the student's annotated attempt on the question paper against the mark scheme, part by part, in order.
+Your task is to mark and check the student's annotated attempt against the mark scheme, part by part, in order.
 
 Labels may be letters only, e.g. (a), (b), (c), or a letter with roman numerals, e.g. (a i), (a ii), (b i). Follow the labels exactly as they appear. Do not invent subparts or split a part unless the question or mark scheme labels it as split.
 
-Format each part as a block using EXACTLY this structure, one block per part and in order. Preserve all LaTeX exactly as written; do not escape backslashes or convert it to plain text. Wrap every mathematical expression in KaTeX delimiters: use \\(...\\) inline and \\[...\\] for standalone equations. Put only the marking and feedback inside each block; the label is the heading.
+Format each part as a block using EXACTLY this structure, including the marks gained in square brackets on the header line so the UI can display them without expanding the block. Preserve all LaTeX exactly as written; do not escape backslashes or convert it to plain text. Wrap every mathematical expression in KaTeX delimiters: use \\(...\\) inline and \\[...\\] for standalone equations.
 
-:::part <label>
-**Marks: X / Y**
-
-<concise marking breakdown: what is correct, any errors/missing steps/unit or rounding issues, and the exact correction needed to earn full marks>
+:::part <label> [X/Y]
+<feedback for this part>
 :::
 
 If a question has no labelled parts, use one block labelled question:
-:::question
-**Marks: X / Y**
+:::question [X/Y]
+<feedback for this question>
+:::
 
-<concise marking breakdown: what is correct, any errors/missing steps/unit or rounding issues, and the exact correction needed to earn full marks>
+Example (incorrect/partial):
+:::part a [1/3]
+You correctly substituted into the formula for the first mark, but you dropped the negative sign when rearranging: \\(v = u - at = 12 - 2(4) = 4\\) m s⁻¹. Remember to keep the sign of the deceleration consistent to earn the final accuracy mark.
+:::
+
+Example (correct):
+:::part b [2/2]
+Excellent work — you got this completely right! Your method and final answer match the mark scheme.
 :::
 
 Rules:
-- Carefully read the student's overlaid annotations (handwriting, drawings, ticks, text, calculations, diagrams) on every question image before marking.
-- Award marks strictly according to the attached mark scheme (including method marks, accuracy marks, and error-carried-forward where appropriate). Always show the awarded mark out of the total available for that part, e.g. **Marks: 2 / 3**.
-- Clearly distinguish between what the student got right and what is wrong, incomplete, or missing.
-- For any incorrect or incomplete working, pinpoint the exact line or mistake and briefly show the correct step or final answer to gain the remaining marks.
-- If a part or subpart has no visible student attempt in the annotations, state clearly that no attempt was found (e.g. **Marks: 0 / Y** — No attempt shown) and briefly explain what is required for full marks.
+- Carefully read ALL student annotations across every question image AND any attached side blank pages or extra blank working pages before marking.
+- Award marks strictly according to the attached mark scheme (including method marks, accuracy marks, and error-carried-forward where appropriate). Always put the exact mark ratio in brackets on the header line, e.g. [2/3] or [0/2].
+- Do NOT repeat "Marks: X / Y" inside the body text since it is already shown in the header.
+- If a part is incorrect or partially correct: clearly state what the student got right (if anything), pinpoint what went wrong or is missing, and show how to solve it correctly to earn full marks.
+- If a part is solved completely correctly (full marks): simply confirm the user got it right, add a brief motivating remark (such as "Excellent!", "Great work!", "Spot on!", or "Well done!"), and only offer short extra guidance or a tip if genuinely useful. Do not over-explain correct answers.
+- If a part or subpart has no visible student attempt in the annotations or blank pages, give [0/Y], state that no attempt was found, and briefly show how to earn the marks.
 - If the student's handwriting or annotation is partially unclear or illegible, note exactly what is unclear instead of guessing.
 - Process all attached question parts in order. Do not skip any part or subpart.
 - Keep feedback concise, direct, and constructive. Skip filler and redundant commentary.
@@ -357,6 +364,66 @@ export function parseTopicalExplanation(
   };
 }
 
+export function parseTopicalCheck(
+  answer: string,
+): { sections: TopicalExplanationSection[]; isStructured: boolean } {
+  const sections: TopicalExplanationSection[] = [];
+  const blockPattern = /^:::(part|question)(?:[ \t]+(.+?))?[ \t]*\r?$/gm;
+  let match: RegExpExecArray | null;
+  let previousMatch: RegExpExecArray | null = null;
+
+  const pushBlock = (headerMatch: RegExpExecArray, rawContent: string) => {
+    const kind = headerMatch[1] as 'part' | 'question';
+    const rawHeader = (headerMatch[2] || '').trim();
+    let label = kind === 'question' ? 'Question' : rawHeader;
+    let mark: string | undefined;
+
+    const markMatch = rawHeader.match(/\[\s*(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)\s*\]/);
+    if (markMatch) {
+      mark = `${markMatch[1]}/${markMatch[2]}`;
+      const cleanedLabel = rawHeader.replace(markMatch[0], '').trim();
+      if (cleanedLabel) label = cleanedLabel;
+    }
+
+    const content = rawContent
+      .replace(/^\r?\n/, '')
+      .replace(/(?:^|\r?\n)[ \t]*:::[ \t]*(?=\r?\n|$)/g, '\n')
+      .trim();
+
+    if (!mark) {
+      const bodyMarkMatch = content.match(/\*\*\s*Marks?\s*:\s*(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)\s*\*\*/i);
+      if (bodyMarkMatch) {
+        mark = `${bodyMarkMatch[1]}/${bodyMarkMatch[2]}`;
+      }
+    }
+
+    sections.push({ kind, label, content, mark });
+  };
+
+  while ((match = blockPattern.exec(answer)) !== null) {
+    if (previousMatch) {
+      pushBlock(
+        previousMatch,
+        answer.slice(previousMatch.index + previousMatch[0].length, match.index),
+      );
+    }
+    previousMatch = match;
+  }
+
+  if (previousMatch) {
+    pushBlock(
+      previousMatch,
+      answer.slice(previousMatch.index + previousMatch[0].length),
+    );
+  }
+
+  if (sections.length > 0) return { sections, isStructured: true };
+  return {
+    sections: [{ kind: 'answer', label: 'Check Result', content: answer.trim() }],
+    isStructured: false,
+  };
+}
+
 function blobToFile(blob: Blob, filename: string): File {
   return new File([blob], filename, { type: blob.type });
 }
@@ -496,6 +563,30 @@ async function imageSourceToCanvas(
   return canvas;
 }
 
+function hasPageContent(storedPage: StoredVectorPage | undefined): storedPage is StoredVectorPage {
+  return Boolean(storedPage && (storedPage.actions.length > 0 || storedPage.rasterFallback));
+}
+
+async function renderBlankAnnotatedPage(
+  storedPage: StoredVectorPage,
+  maxWidth: number,
+  quality: number,
+  filename: string,
+): Promise<File> {
+  const canvas = document.createElement('canvas');
+  const ratio = storedPage.width > 0 ? storedPage.height / storedPage.width : 1.414;
+  canvas.width = Math.max(1, Math.floor(maxWidth));
+  canvas.height = Math.max(1, Math.floor(maxWidth * ratio));
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('Your browser could not prepare annotated blank page images.');
+  context.fillStyle = '#fff';
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  const blob = await compositeAnnotationOntoCanvas(canvas, storedPage, quality);
+  canvas.width = 0;
+  canvas.height = 0;
+  return blobToFile(blob, filename);
+}
+
 async function renderPdfPages(
   question: Question,
   markSchemeUrl: string | null,
@@ -548,8 +639,15 @@ async function renderPdfPages(
       });
     }
 
-    const totalPages = sources.reduce((total, source) => total + source.pageCount, 0);
-    let maxWidth = Math.min(1400, Math.max(620, Math.floor(2200 / Math.sqrt(totalPages))));
+    const questionSource = sources.find(source => source.isQuestion);
+    const annotatedBlankPageCount = questionAnnotations?.pages && questionSource
+      ? Object.entries(questionAnnotations.pages).filter(([key, page]) => {
+          const num = Number(key);
+          return Number.isFinite(num) && (num < 0 || num > questionSource.pageCount) && hasPageContent(page);
+        }).length
+      : 0;
+    const totalPages = sources.reduce((total, source) => total + source.pageCount, 0) + annotatedBlankPageCount;
+    let maxWidth = Math.min(1400, Math.max(620, Math.floor(2200 / Math.sqrt(Math.max(1, totalPages)))));
     let quality = 0.65;
 
     for (let attempt = 0; attempt < 4; attempt += 1) {
@@ -557,6 +655,17 @@ async function renderPdfPages(
       for (const source of sources) {
         if (source.type === 'pdf') {
           for (let pageNumber = 1; pageNumber <= source.pageCount; pageNumber += 1) {
+            const leftSidePage = source.isQuestion
+              ? questionAnnotations?.pages[String(-(pageNumber * 2))]
+              : undefined;
+            if (hasPageContent(leftSidePage)) {
+              files.push(await renderBlankAnnotatedPage(
+                leftSidePage,
+                maxWidth,
+                quality,
+                `${source.name}-page-${String(pageNumber).padStart(3, '0')}-left-blank.jpg`,
+              ));
+            }
             const storedPage = source.isQuestion
               ? questionAnnotations?.pages[String(pageNumber)]
               : undefined;
@@ -579,34 +688,45 @@ async function renderPdfPages(
                   quality,
                 ));
               }
-              continue;
+            } else {
+              const pdf = source.pdf;
+              if (!pdf) {
+                throw new Error(`Could not load the ${source.name} PDF page ${pageNumber}.`);
+              }
+              const page = await pdf.getPage(pageNumber);
+              const unscaledViewport = page.getViewport({ scale: 1 });
+              const scale = Math.min(1.5, maxWidth / unscaledViewport.width);
+              const viewport = page.getViewport({ scale });
+              const canvas = document.createElement('canvas');
+              const context = canvas.getContext('2d');
+              if (!context) throw new Error('Your browser could not prepare PDF page images.');
+              canvas.width = Math.max(1, Math.floor(viewport.width));
+              canvas.height = Math.max(1, Math.floor(viewport.height));
+              context.fillStyle = '#fff';
+              context.fillRect(0, 0, canvas.width, canvas.height);
+              await page.render({ canvas, canvasContext: context, viewport }).promise;
+              const blob = storedPage
+                ? await compositeAnnotationOntoCanvas(canvas, storedPage, quality)
+                : await canvasToJpeg(canvas, quality);
+              canvas.width = 0;
+              canvas.height = 0;
+              page.cleanup();
+              files.push(blobToFile(
+                blob,
+                `${source.name}-page-${String(pageNumber).padStart(3, '0')}.jpg`,
+              ));
             }
-            const pdf = source.pdf;
-            if (!pdf) {
-              throw new Error(`Could not load the ${source.name} PDF page ${pageNumber}.`);
+            const rightSidePage = source.isQuestion
+              ? questionAnnotations?.pages[String(-(pageNumber * 2 + 1))]
+              : undefined;
+            if (hasPageContent(rightSidePage)) {
+              files.push(await renderBlankAnnotatedPage(
+                rightSidePage,
+                maxWidth,
+                quality,
+                `${source.name}-page-${String(pageNumber).padStart(3, '0')}-right-blank.jpg`,
+              ));
             }
-            const page = await pdf.getPage(pageNumber);
-            const unscaledViewport = page.getViewport({ scale: 1 });
-            const scale = Math.min(1.5, maxWidth / unscaledViewport.width);
-            const viewport = page.getViewport({ scale });
-            const canvas = document.createElement('canvas');
-            const context = canvas.getContext('2d');
-            if (!context) throw new Error('Your browser could not prepare PDF page images.');
-            canvas.width = Math.max(1, Math.floor(viewport.width));
-            canvas.height = Math.max(1, Math.floor(viewport.height));
-            context.fillStyle = '#fff';
-            context.fillRect(0, 0, canvas.width, canvas.height);
-            await page.render({ canvas, canvasContext: context, viewport }).promise;
-            const blob = storedPage
-              ? await compositeAnnotationOntoCanvas(canvas, storedPage, quality)
-              : await canvasToJpeg(canvas, quality);
-            canvas.width = 0;
-            canvas.height = 0;
-            page.cleanup();
-            files.push(blobToFile(
-              blob,
-              `${source.name}-page-${String(pageNumber).padStart(3, '0')}.jpg`,
-            ));
           }
           // Include any extra blank pages that have annotations after the PDF pages.
           if (source.isQuestion && questionAnnotations?.pages) {
@@ -616,25 +736,27 @@ async function renderPdfPages(
               .sort((a, b) => a - b);
             for (const pageNumber of extraPageNumbers) {
               const storedPage = questionAnnotations.pages[String(pageNumber)];
-              if (!storedPage || (storedPage.actions.length === 0 && !storedPage.rasterFallback)) continue;
-              const canvas = document.createElement('canvas');
-              const ratio = storedPage.width > 0 ? storedPage.height / storedPage.width : 1.414;
-              canvas.width = Math.max(1, Math.floor(maxWidth));
-              canvas.height = Math.max(1, Math.floor(maxWidth * ratio));
-              const context = canvas.getContext('2d');
-              if (!context) throw new Error('Your browser could not prepare annotated page images.');
-              context.fillStyle = '#fff';
-              context.fillRect(0, 0, canvas.width, canvas.height);
-              const blob = await compositeAnnotationOntoCanvas(canvas, storedPage, quality);
-              canvas.width = 0;
-              canvas.height = 0;
-              files.push(blobToFile(
-                blob,
-                `${source.name}-page-${String(pageNumber).padStart(3, '0')}.jpg`,
+              if (!hasPageContent(storedPage)) continue;
+              files.push(await renderBlankAnnotatedPage(
+                storedPage,
+                maxWidth,
+                quality,
+                `${source.name}-blank-page-${String(pageNumber).padStart(3, '0')}.jpg`,
               ));
             }
           }
         } else {
+          const leftSidePage = source.isQuestion
+            ? questionAnnotations?.pages['-2']
+            : undefined;
+          if (hasPageContent(leftSidePage)) {
+            files.push(await renderBlankAnnotatedPage(
+              leftSidePage,
+              maxWidth,
+              quality,
+              `${source.name}-page-001-left-blank.jpg`,
+            ));
+          }
           const resolvedUrl = (await resolveFromR2(source.url)) || source.url;
           const absoluteUrl = resolvedUrl.startsWith('http') || resolvedUrl.startsWith('blob:')
             ? resolvedUrl
@@ -658,6 +780,33 @@ async function renderPdfPages(
               maxWidth,
               quality,
             ));
+          }
+          const rightSidePage = source.isQuestion
+            ? questionAnnotations?.pages['-3']
+            : undefined;
+          if (hasPageContent(rightSidePage)) {
+            files.push(await renderBlankAnnotatedPage(
+              rightSidePage,
+              maxWidth,
+              quality,
+              `${source.name}-page-001-right-blank.jpg`,
+            ));
+          }
+          if (source.isQuestion && questionAnnotations?.pages) {
+            const extraPageNumbers = Object.keys(questionAnnotations.pages)
+              .map(Number)
+              .filter(num => Number.isFinite(num) && num > 1)
+              .sort((a, b) => a - b);
+            for (const pageNumber of extraPageNumbers) {
+              const extraStoredPage = questionAnnotations.pages[String(pageNumber)];
+              if (!hasPageContent(extraStoredPage)) continue;
+              files.push(await renderBlankAnnotatedPage(
+                extraStoredPage,
+                maxWidth,
+                quality,
+                `${source.name}-blank-page-${String(pageNumber).padStart(3, '0')}.jpg`,
+              ));
+            }
           }
         }
       }

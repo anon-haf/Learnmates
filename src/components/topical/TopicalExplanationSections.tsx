@@ -13,6 +13,24 @@ interface TopicalExplanationSectionsProps {
   isMcq: boolean;
   correctOption?: string;
   selectedOption?: string | null;
+  variant?: 'explain' | 'check';
+  title?: string;
+}
+
+function getMarkBadgeClass(mark: string): string {
+  const ratioMatch = mark.match(/(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)/);
+  if (!ratioMatch) {
+    return 'bg-purple-100 text-purple-800 dark:bg-purple-900/60 dark:text-purple-200';
+  }
+  const gained = Number(ratioMatch[1]);
+  const total = Number(ratioMatch[2]);
+  if (total > 0 && gained >= total) {
+    return 'bg-green-100 text-green-800 dark:bg-green-900/60 dark:text-green-200';
+  }
+  if (gained > 0) {
+    return 'bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-200';
+  }
+  return 'bg-red-100 text-red-800 dark:bg-red-900/60 dark:text-red-200';
 }
 
 function normalizeOption(value?: string | null): string | null {
@@ -145,7 +163,10 @@ const TopicalExplanationSections: React.FC<TopicalExplanationSectionsProps> = ({
   isMcq,
   correctOption,
   selectedOption,
+  variant = 'explain',
+  title,
 }) => {
+  const isCheck = variant === 'check';
   const correct = normalizeOption(correctOption);
   const selected = normalizeOption(selectedOption);
   const orderedSections = useMemo(() => {
@@ -158,7 +179,7 @@ const TopicalExplanationSections: React.FC<TopicalExplanationSectionsProps> = ({
   }, [correct, isMcq, sections]);
   const [openSections, setOpenSections] = useState<Set<number>>(() =>
     new Set(sections.flatMap((section, index) =>
-      section.kind === 'answer' || section.mark ? [index] : [])),
+      section.kind === 'answer' || (!isCheck && section.mark) ? [index] : [])),
   );
 
   useEffect(() => {
@@ -183,9 +204,15 @@ const TopicalExplanationSections: React.FC<TopicalExplanationSectionsProps> = ({
   };
 
   return (
-    <div className="mt-3 rounded-xl border border-blue-200 bg-blue-50/70 p-3 dark:border-blue-900 dark:bg-blue-950/30">
+    <div
+      className={
+        isCheck
+          ? 'mt-3 rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 dark:border-emerald-900 dark:bg-emerald-950/30'
+          : 'mt-3 rounded-xl border border-blue-200 bg-blue-50/70 p-3 dark:border-blue-900 dark:bg-blue-950/30'
+      }
+    >
       <h4 className="mb-2 text-sm font-semibold text-gray-900 dark:text-gray-100">
-        Explanation
+        {title ?? (isCheck ? 'Check Result' : 'Explanation')}
       </h4>
       <div className="flex flex-col gap-2">
         {orderedSections.map((section, index) => {
@@ -225,8 +252,8 @@ const TopicalExplanationSections: React.FC<TopicalExplanationSectionsProps> = ({
                     </span>
                   )}
                   {section.mark && (
-                    <span className="rounded-full bg-purple-100 px-2 py-0.5 text-[10px] font-semibold text-purple-800 dark:bg-purple-900/60 dark:text-purple-200">
-                      {section.mark} marks
+                    <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${getMarkBadgeClass(section.mark)}`}>
+                      {isCheck ? section.mark.replace('/', ' / ') : `${section.mark} marks`}
                     </span>
                   )}
                 </span>
