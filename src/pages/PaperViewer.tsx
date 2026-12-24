@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useParams, useNavigate, useSearchParams, useLocation } from 'react-router-dom';
-import { Helmet } from 'react-helmet-async';
+import Seo from '../components/Seo';
+import { getPaperCodes } from '../utils/pastpaperCodes';
 import { motion } from 'framer-motion';
 import { createPortal } from 'react-dom';
 import { Bookmark, Check, Download, Flag, Maximize2, X, ChevronLeft, ChevronRight, ChevronDown, PanelRight, Table, FileText, Settings, Info } from 'lucide-react';
@@ -1036,16 +1037,58 @@ const PaperViewerPage: React.FC = () => {
   }
 
   const backUrl = `/pastpapers/${level}/${board}/${subject}`;
+  const effectiveSubject = dataSubject || subject || '';
+  const levelLabel = level === 'a-level' ? 'A Level' : (level || '').toUpperCase();
+  const boardLabel = board === 'cambridge' ? 'Cambridge (CAIE / CIE)' : 'Pearson Edexcel';
+  const boardShort = board === 'cambridge' ? 'CAIE' : 'Edexcel';
+  const unitLabel = unit && unit.toLowerCase() !== effectiveSubject.toLowerCase() ? ` ${unit}` : '';
+  const paperCodeInfo = getPaperCodes({
+    level: level || '',
+    board: board || '',
+    subject: effectiveSubject,
+    unit: unit || '',
+    year: year || '',
+    paperKey: paperDisplayName || paperKey || '',
+    hasQP: true,
+    hasMS: true,
+  });
+  const seoCodeSuffix = paperCodeInfo.syllabusCode ? ` (${paperCodeInfo.syllabusCode})` : '';
+  const seoCodesText = paperCodeInfo.paperCodes.length > 0 ? ` Paper codes: ${paperCodeInfo.paperCodes.join(', ')}.` : '';
+  const seoTitle = `${effectiveSubject}${unitLabel} ${paperDisplayName}${seoCodeSuffix} Question Paper & Mark Scheme | ${levelLabel} ${boardShort} | Learnmates`;
+  const seoDescription = `Solve and annotate ${boardLabel} ${levelLabel} ${effectiveSubject}${unitLabel} ${paperDisplayName} (Question Paper & Mark Scheme) online for free.${seoCodesText} Includes PDF viewer, drawing tools, and Nibras AI help.`;
+  const seoKeywords = [
+    'Learnmates',
+    levelLabel,
+    board === 'cambridge' ? 'Cambridge, CAIE, CIE, Cambridge International' : 'Edexcel, Pearson Edexcel, IAL',
+    effectiveSubject,
+    subject !== effectiveSubject ? subject : null,
+    paperCodeInfo.syllabusCode,
+    unitLabel.trim() || null,
+    paperDisplayName,
+    year,
+    ...paperCodeInfo.paperCodes,
+    'past paper',
+    'pastpapers',
+    'question paper',
+    'mark scheme',
+    'PDF',
+    'free',
+  ]
+    .filter(Boolean)
+    .join(', ');
+  const seoPath = `/pastpapers/${[level, board, subject, year, paperKey, unit]
+    .filter((seg): seg is string => Boolean(seg))
+    .map((seg) => encodeURIComponent(seg))
+    .join('/')}`;
 
   return (
     <motion.div initial="hidden" animate="visible" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
-      <Helmet>
-        <title>{paperDisplayName} | Past Papers | Learnmates</title>
-        <meta name="description" content={`View questions from ${paperDisplayName} for ${subject} (${level.toUpperCase()} ${board.charAt(0).toUpperCase() + board.slice(1)})`} />
-        <meta property="og:title" content={`${paperDisplayName} | Past Papers | Learnmates`} />
-        <meta property="og:description" content={`View questions from ${paperDisplayName} for ${subject} (${level.toUpperCase()} ${board.charAt(0).toUpperCase() + board.slice(1)})`} />
-        <meta property="og:type" content="website" />
-      </Helmet>
+      <Seo
+        title={seoTitle}
+        description={seoDescription}
+        keywords={seoKeywords}
+        path={seoPath}
+      />
 
       <div className={showLargeView ? 'hidden' : undefined}>
       <div className="mb-6">

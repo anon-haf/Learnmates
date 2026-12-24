@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { Helmet } from 'react-helmet-async';
+import Seo from '../components/Seo';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -468,7 +468,7 @@ function formatAnswer(raw: string): { html: string; pastPaperPaths: string[] } {
 }
 
 const MAX_QUESTION_LENGTH = 4000;
-const MAX_FILES = 5;
+const MAX_FILES = 10;
 const MAX_IMAGES = 4;
 const getMockConsentStorageKey = (userId: string) => `nibras_disclosure_accepted:${userId}`;
 const IMAGE_MAX_SIZE = 5 * 1024 * 1024;
@@ -1669,10 +1669,12 @@ const AiChat: React.FC = () => {
 
   return (
     <div className={`flex h-[calc(100dvh-5rem)] lg:h-[calc(100vh-5rem)] text-slate-900 dark:text-slate-100 overflow-hidden bg-slate-50 dark:bg-slate-950 relative theme-${activeSubject?.theme ?? 'physics'}`}>
-      <Helmet>
-        <title>AI Tutor | Learnmates</title>
-        <meta name="description" content="Ask your IGCSE and A Level science questions and get instant, curriculum-aligned answers with Learnmates AI Tutor." />
-      </Helmet>
+      <Seo
+        title="Nibras AI Tutor — IGCSE & A Level Help (CAIE, CIE & Edexcel) | Learnmates"
+        description="Ask Nibras AI tutor your Cambridge (CAIE / CIE) and Pearson Edexcel IGCSE & A Level Physics, Chemistry, Biology, and Maths questions for step-by-step, mark-scheme-aligned explanations."
+        keywords="Learnmates, Nibras, Nibras AI, AI tutor, IGCSE, A Level, CAIE, CIE, Cambridge, Edexcel, Pearson Edexcel, Physics, Chemistry, Biology, Mathematics, past paper help, step-by-step solutions"
+        path="/nibras"
+      />
 
       {/* ── Unified Sidebar (Sections + Chats) ── */}
       {/* Overlay — sits behind the sidebar panel itself */}

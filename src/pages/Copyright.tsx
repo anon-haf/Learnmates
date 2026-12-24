@@ -1,6 +1,7 @@
 import React from 'react';
 import { motion } from 'framer-motion';
 import LegalNav from '@/components/LegalNav';
+import Seo from '@/components/Seo';
 
 const Copyright: React.FC = () => {
   const sections = [
@@ -136,6 +137,11 @@ We aim to respond to all inquiries within a reasonable timeframe.`
 
   return (
     <div className="min-h-screen bg-white dark:bg-gray-900">
+      <Seo
+        title="Copyright & Attribution | Learnmates"
+        description="Copyright notice and third-party attribution for Cambridge (CAIE / CIE) and Pearson Edexcel examination materials referenced on Learnmates."
+        path="/copyright"
+      />
       {/* Header */}
       <motion.div
         initial={{ opacity: 0, y: -20 }}

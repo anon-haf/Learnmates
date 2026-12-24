@@ -1,0 +1,38 @@
+# Global rules
+User-agent: *
+Allow: /
+Allow: /curriculum/
+Allow: /topicals
+Allow: /topicals/
+Allow: /pastpapers
+Allow: /pastpapers/
+Allow: /nibras
+Allow: /nibras/
+Allow: /leaderboard
+Allow: /about
+Allow: /contact
+Allow: /contribute
+Allow: /donate
+Allow: /privacy
+Allow: /terms
+Allow: /copyright
+Allow: /logos/
+Allow: /home-demos/
+
+# API and private / auth-only endpoints
+Disallow: /api/
+Disallow: /admin/
+Disallow: /private/
+Disallow: /dashboard
+Disallow: /dashboard/
+Disallow: /login
+Disallow: /reset-password
+Disallow: /lock_in
+
+# Temporary or development routes
+Disallow: /dev/
+Disallow: /test/
+Disallow: /staging/
+
+# Sitemap location
+Sitemap: https://www.learnmates.org/sitemap.xml

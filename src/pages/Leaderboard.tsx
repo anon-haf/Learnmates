@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Helmet } from 'react-helmet-async';
+import Seo from '../components/Seo';
 import { Trophy, Medal, Crown, RefreshCw, TrendingUp, EyeOff } from 'lucide-react';
 import { supabase } from '../lib/supabaseClient';
 import { getMateLevel } from '../lib/mate-levels';
@@ -280,10 +280,12 @@ const Leaderboard: React.FC = () => {
 
   return (
     <>
-      <Helmet>
-        <title>Learnmates | Leaderboard</title>
-        <meta name="description" content="See the top learners on Learnmates ranked by Mate Points (XP)." />
-      </Helmet>
+      <Seo
+        title="Leaderboard — Top IGCSE & A Level Learners | Learnmates"
+        description="See the top learners on Learnmates ranked by Mate Points (XP) earned from practising IGCSE & A Level past papers, topical & topicwise questions, and quizzes."
+        keywords="Learnmates, leaderboard, XP, Mate Points, IGCSE, A Level, CAIE, CIE, Cambridge, Edexcel, study streak, top learners"
+        path="/leaderboard"
+      />
 
       <motion.div
         variants={containerVariants}

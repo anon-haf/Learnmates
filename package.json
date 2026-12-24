@@ -18,6 +18,7 @@
     "dev": "vite",
     "dev:vercel": "npx --yes vercel dev --local",
     "generate-metadata": "node script/generateMetadata.js",
+    "generate:pastpapers": "tsx script/generatePastPapersIndex.js",
     "generate:manifests": "node scripts/generateQuizManifests.js",
     "copy:pdfjs": "node scripts/copyPdfJsAssets.js",
     "upload:blob": "node scripts/uploadToBlob.js",

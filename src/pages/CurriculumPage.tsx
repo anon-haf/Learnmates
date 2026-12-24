@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useParams, Link, useNavigate, useLocation } from 'react-router-dom';
-import { Helmet } from 'react-helmet-async';
+import Seo from '../components/Seo';
 import { motion } from 'framer-motion';
 import { BookOpen, ArrowRight, FlaskConical, Gauge, Dna, Rocket, Sigma, PieChart, CheckCircle } from 'lucide-react';
 import { useUser } from '../context/UserContext';
@@ -231,12 +231,12 @@ const CurriculumPage: React.FC = () => {
     const subjects: string[] = subjectOptions;
     return (
       <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-16 flex flex-col items-center">
-        <Helmet>
-          <title>{`${curriculum.title} — ${selectedBoard?.charAt(0).toUpperCase() + selectedBoard?.slice(1)} Subjects | Learnmates`}</title>
-          <meta name="description" content={curriculum.description} />
-          <meta name="keywords" content={`Learnmates, ${curriculum.title}, ${selectedBoard}, subjects, free study materials`} />
-          <link rel="canonical" href={`/curriculum/${selectedLevel}/${selectedBoard}`} />
-        </Helmet>
+        <Seo
+          title={`${curriculum.title} ${selectedBoard?.charAt(0).toUpperCase() + selectedBoard?.slice(1)} Subjects | Learnmates`}
+          description={`Browse free ${selectedBoard?.charAt(0).toUpperCase() + selectedBoard?.slice(1)} ${curriculum.title} subjects including notes, past papers, mark schemes, quizzes, and topicwise questions.`}
+          keywords={`Learnmates, ${curriculum.title}, ${selectedBoard}, CAIE, CIE, Cambridge, Edexcel, subjects, notes, past papers, topicals, topicwise, free study materials`}
+          path={`/curriculum/${selectedLevel}/${selectedBoard}`}
+        />
         <motion.div
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
@@ -305,12 +305,12 @@ const CurriculumPage: React.FC = () => {
       animate="visible"
       className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12"
     >
-      <Helmet>
-        <title>{`${curriculum.title} — ${selectedSubject} Topics | Learnmates`}</title>
-        <meta name="description" content={`Browse ${selectedSubject} topics for ${curriculum.title}. ${curriculum.description}`} />
-        <meta name="keywords" content={`Learnmates, ${curriculum.title}, ${selectedBoard}, ${selectedSubject}, topics`} />
-        <link rel="canonical" href={`/curriculum/${selectedLevel}/${selectedBoard}/${encodeURIComponent(selectedSubject)}`} />
-      </Helmet>
+      <Seo
+        title={`${curriculum.title} ${selectedBoard?.charAt(0).toUpperCase() + selectedBoard?.slice(1)} ${selectedSubject} Topics, Notes & Resources | Learnmates`}
+        description={`Browse ${selectedSubject} topics, revision notes, videos, quizzes, and exam resources for ${selectedBoard?.charAt(0).toUpperCase() + selectedBoard?.slice(1)} ${curriculum.title}. ${curriculum.description}`}
+        keywords={`Learnmates, ${curriculum.title}, ${selectedBoard}, CAIE, CIE, Cambridge, Edexcel, ${selectedSubject}, topics, notes, past papers, topicals, topicwise, mark schemes`}
+        path={`/curriculum/${selectedLevel}/${selectedBoard}/${encodeURIComponent(selectedSubject)}`}
+      />
       {/* Header */}
       <motion.div variants={itemVariants} className="text-center mb-16">
         <div className="flex items-center justify-center mb-4">

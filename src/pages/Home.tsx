@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Link, useNavigate } from 'react-router-dom';
-import { Helmet } from 'react-helmet-async';
+import Seo from '../components/Seo';
 import {
   ArrowRight,
   Bookmark,
@@ -30,9 +30,10 @@ const EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
 const ANNOTATION_COLORS = ['#111827', '#ff4d4f', '#3b9dff', '#38d66b'];
 
 const FEATURE_CHIPS = [
-  'Topical questions',
+  'CAIE / CIE & Edexcel',
+  'Topicwise & topical questions',
   'Past papers & mark schemes',
-  'Notes and data sheets',
+  'Notes & data sheets',
   'Annotate on the page',
   'Nibras AI help',
 ];
@@ -147,7 +148,9 @@ const HeroVisual: React.FC = () => {
         <div className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-700">
           <img
             src="/home-demos/past-paper-1.png"
-            alt="A past-paper question open in the Learnmates reader"
+            alt="Cambridge CAIE and Edexcel IGCSE & A Level past paper question open with mark scheme in the Learnmates reader"
+            width={768}
+            height={916}
             className="block h-auto w-full"
             loading="eager"
           />
@@ -327,7 +330,7 @@ const Home: React.FC = () => {
     redirectIfComplete();
   }, [authUser, authLoading, navigate]);
 
-  if (authLoading || authUser) {
+  if (authUser) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-50 dark:bg-slate-900">
         <div className="text-center">
@@ -362,14 +365,36 @@ const Home: React.FC = () => {
   return (
     <div className="lm-home-font relative flex min-h-screen flex-col bg-slate-50 text-slate-900 dark:bg-slate-900 dark:text-slate-100">
       <div className="relative z-10 flex min-h-screen flex-col">
-        <Helmet>
-          <title>Learnmates | Free IGCSE and A Level Learning Resources</title>
-          <meta
-            name="description"
-            content="Practise real IGCSE and A Level past papers and topical questions, mark yourself with the official mark schemes, annotate the pages, and ask Nibras whenever a question will not click."
-          />
-          <meta name="keywords"           content="Learnmates, IGCSE, A Level, past papers, mark schemes, topical questions, education" />
-        </Helmet>
+        <Seo
+          title="Learnmates | Free IGCSE & A Level Past Papers, Topicals & Notes (CAIE, CIE, Edexcel)"
+          description="Free Cambridge (CAIE / CIE) and Pearson Edexcel IGCSE, A Level, AS & A2, and IAL past papers, mark schemes, topical & topicwise questions, revision notes, data sheets, and Nibras AI tutor. Annotate papers directly in your browser."
+          keywords="Learnmates, CAIE, CIE, Cambridge, Cambridge International, Edexcel, Pearson Edexcel, IGCSE, A Level, A-Level, AS Level, A2, IAL, past papers, pastpapers, mark schemes, marking schemes, topicals, topical questions, topicwise, topic-wise, classified questions, revision notes, formula sheets, data sheets, PDF, Physics, Chemistry, Biology, Mathematics, Maths, Pure Mathematics, free, Nibras AI"
+          path="/"
+          jsonLd={{
+            '@context': 'https://schema.org',
+            '@type': 'WebApplication',
+            name: 'Learnmates',
+            url: 'https://www.learnmates.org/',
+            applicationCategory: 'EducationalApplication',
+            operatingSystem: 'Web',
+            offers: {
+              '@type': 'Offer',
+              price: '0',
+              priceCurrency: 'USD',
+            },
+            description:
+              'Free Cambridge (CAIE / CIE) and Pearson Edexcel IGCSE & A Level past papers, mark schemes, topical and topicwise question generator, revision notes, PDF annotation reader, and Nibras AI tutor.',
+            educationalLevel: ['IGCSE', 'AS Level', 'A2 Level', 'A Level', 'IAL'],
+            about: [
+              'Cambridge IGCSE (CAIE / CIE)',
+              'Cambridge International A Level (CAIE / CIE)',
+              'Pearson Edexcel IGCSE',
+              'Pearson Edexcel International A Level (IAL)',
+              'Past papers and mark schemes',
+              'Topical and topicwise classified questions',
+            ],
+          }}
+        />
 
         {/* ---------------------------------------------------------------- */}
         {/* Hero                                                              */}
@@ -389,7 +414,7 @@ const Home: React.FC = () => {
             >
               <div className="mb-5 flex items-center gap-3 text-xs font-bold uppercase tracking-[0.22em] text-blue-700 dark:text-blue-300">
                 <span aria-hidden="true" className="h-px w-10 bg-blue-600 dark:bg-blue-400" />
-                IGCSE &amp; A Level
+                Cambridge (CAIE / CIE) &amp; Edexcel · IGCSE &amp; A Level
               </div>
               <h1 className="text-4xl font-extrabold leading-[1.05] tracking-tight sm:text-5xl lg:text-6xl">
                 Practise the real papers.
@@ -397,9 +422,10 @@ const Home: React.FC = () => {
               </h1>
 
               <p className="mt-6 max-w-xl text-lg leading-relaxed text-slate-700 dark:text-slate-300">
-                Topical questions, past papers with mark schemes, notes and reference sheets, all
-                in one place. Write on the pages, measure with real tools, and ask Nibras the moment
-                a question stops making sense.
+                Free IGCSE, AS, A2 &amp; IAL past papers with mark schemes, topical &amp; topicwise
+                classified questions, revision notes, and data sheets for Cambridge (CAIE / CIE) and
+                Pearson Edexcel. Annotate pages with real tools and ask Nibras whenever a question
+                stops making sense.
               </p>
 
               <div className="mt-8 flex flex-col gap-3 sm:flex-row">

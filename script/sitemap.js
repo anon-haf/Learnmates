@@ -1,5 +1,5 @@
 import { SitemapStream, streamToPromise } from 'sitemap';
-import { createWriteStream, readFileSync } from 'fs';
+import { createWriteStream, readFileSync, existsSync } from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { curriculumData } from '../src/utils/curriculumData.ts';
@@ -16,11 +16,18 @@ const baseUrl = 'https://www.learnmates.org';
 
 const baseRoutes = [
   { url: '/', changefreq: 'daily', priority: 1.0 },
+  { url: '/topicals', changefreq: 'weekly', priority: 0.95 },
+  { url: '/pastpapers', changefreq: 'weekly', priority: 0.95 },
   { url: '/curriculum', changefreq: 'weekly', priority: 0.9 },
+  { url: '/nibras', changefreq: 'weekly', priority: 0.85 },
+  { url: '/leaderboard', changefreq: 'daily', priority: 0.6 },
   { url: '/donate', changefreq: 'monthly', priority: 0.7 },
   { url: '/contribute', changefreq: 'monthly', priority: 0.7 },
   { url: '/about', changefreq: 'monthly', priority: 0.6 },
-  { url: '/contact', changefreq: 'monthly', priority: 0.5 }
+  { url: '/contact', changefreq: 'monthly', priority: 0.5 },
+  { url: '/privacy', changefreq: 'yearly', priority: 0.3 },
+  { url: '/terms', changefreq: 'yearly', priority: 0.3 },
+  { url: '/copyright', changefreq: 'yearly', priority: 0.3 }
 ];
 
 function getTopicRoutes() {
@@ -69,13 +76,34 @@ function getResourceRoutes() {
   return resourceRoutes;
 }
 
+function getPastPaperRoutes() {
+  const indexPath = path.join(process.cwd(), 'public', 'pastpapers-index.json');
+  if (!existsSync(indexPath)) {
+    console.log('Past papers index not found (run npm run generate:pastpapers to include individual papers in sitemap).');
+    return [];
+  }
+  try {
+    const data = JSON.parse(readFileSync(indexPath, 'utf8'));
+    const routes = (data.papers || []).map((paper) => ({
+      url: paper.url,
+      changefreq: 'monthly',
+      priority: 0.7,
+    }));
+    console.log('Past paper routes:', routes.length);
+    return routes;
+  } catch (err) {
+    console.warn('Warning: Error reading pastpapers-index.json', err);
+    return [];
+  }
+}
+
 async function generateSitemap() {
   try {
     const sitemap = new SitemapStream({ hostname: baseUrl });
     const writeStream = createWriteStream(path.join(__dirname, '../public/sitemap.xml'));
     sitemap.pipe(writeStream);
 
-    const allRoutes = [...baseRoutes, ...getTopicRoutes(), ...getResourceRoutes()];
+    const allRoutes = [...baseRoutes, ...getTopicRoutes(), ...getResourceRoutes(), ...getPastPaperRoutes()];
 
     allRoutes.forEach(route => {
       sitemap.write({

@@ -1,6 +1,7 @@
 import React from 'react';
 import { motion } from 'framer-motion';
 import LegalNav from '@/components/LegalNav';
+import Seo from '@/components/Seo';
 
 const PrivacyPolicy: React.FC = () => {
   const sections = [
@@ -268,6 +269,11 @@ You have the right to request what personal information we have collected, reque
 
   return (
     <div className="min-h-screen bg-white dark:bg-gray-900">
+      <Seo
+        title="Privacy Policy | Learnmates"
+        description="Read the Learnmates Privacy Policy to understand what minimal data we collect, how we protect it, and your privacy rights."
+        path="/privacy"
+      />
       {/* Header */}
       <motion.div
         initial={{ opacity: 0, y: -20 }}

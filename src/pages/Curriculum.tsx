@@ -1,7 +1,7 @@
 import React from 'react';
 import { motion } from 'framer-motion';
 import { Link } from 'react-router-dom';
-import { Helmet } from 'react-helmet-async';
+import Seo from '../components/Seo';
 import { BookOpen, ArrowRight, GraduationCap, Brain ,TrendingUp ,School, BookText } from 'lucide-react';
 import { useRouteBase, withBase } from '../utils/routeBase';
 
@@ -54,11 +54,12 @@ const curriculums = [
 
   return (
     <div className={embedded ? 'text-gray-900 dark:text-gray-100' : 'min-h-screen bg-gray-50 dark:bg-gray-900 text-gray-900 dark:text-gray-100'}>
-      <Helmet>
-        <title>Learnmates | Curriculum</title>
-        <meta name="keywords" content="Learnmates, Curriculum, IGCSE, A Level, Education, Study Resources, Learning Paths, Subjects, Interactive Content" />
-        <meta name="description" content="Explore our comprehensive curriculum options for IGCSE and A Level students. Access structured learning paths, interactive content, and resources tailored to your educational needs." />
-      </Helmet>
+      <Seo
+        title="IGCSE & A Level Curriculum (CAIE, CIE & Edexcel) | Learnmates"
+        description="Explore free Cambridge (CAIE / CIE) and Pearson Edexcel curriculum resources for IGCSE, AS, A2, and A Level (IAL) Mathematics, Physics, Chemistry, and Biology — notes, videos, quizzes, past papers, and topicwise questions."
+        keywords="Learnmates, curriculum, CAIE, CIE, Cambridge, Edexcel, Pearson Edexcel, IGCSE, A Level, A-Level, AS Level, A2, IAL, Mathematics, Physics, Chemistry, Biology, revision notes, past papers, topicals, topicwise"
+        path="/curriculum"
+      />
     <motion.div
       variants={containerVariants}
       initial="hidden"

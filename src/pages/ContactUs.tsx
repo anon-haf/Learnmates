@@ -2,7 +2,7 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import { useForm, ValidationError } from '@formspree/react';
 import { motion } from 'framer-motion';
-import { Helmet } from 'react-helmet-async';
+import Seo from '../components/Seo';
 import { Send, MessageCircle, Bug, HelpCircle, CheckCircle , Mail } from 'lucide-react';
 
 const ContactUs: React.FC = () => {
@@ -47,11 +47,12 @@ const ContactUs: React.FC = () => {
 
   return (
      <div className="min-h-screen bg-gray-50 dark:bg-gray-900 text-gray-900 dark:text-gray-100">
-          <Helmet>
-            <title>Learnmates | Contact Us</title>
-            <meta name="description" content="Contact Learnmates for support, feedback, or questions. We're here to help you succeed in your learning journey." />
-            <meta name="keywords" content="Learnmates, contact, support, education, feedback, help, learning" />
-          </Helmet>
+          <Seo
+            title="Contact Us | Learnmates"
+            description="Contact Learnmates for support, bug reports, feedback, or questions about our free Cambridge (CAIE / CIE) and Edexcel IGCSE & A Level past papers, topicals, and notes."
+            keywords="Learnmates, contact, support, feedback, bug report, IGCSE, A Level, CAIE, CIE, Edexcel, past papers, topicals"
+            path="/contact"
+          />
     <motion.div
       variants={containerVariants}
       initial="hidden"

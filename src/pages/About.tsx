@@ -1,5 +1,5 @@
 import React from 'react';
-import { Helmet } from 'react-helmet-async';
+import Seo from '../components/Seo';
 import { motion } from 'framer-motion';
 import { Info, Users, Target, Handshake, Award, Globe, Gift ,Layers, PlayCircle} from 'lucide-react';
 
@@ -23,11 +23,12 @@ const About: React.FC = () => {
 
   return (
        <div className="min-h-screen bg-gray-50 dark:bg-gray-900 text-gray-900 dark:text-gray-100">
-            <Helmet>
-              <title>Learnmates | About</title>
-              <meta name="keywords" content="Learnmates, About, IGCSE, A Level, Education, Study Resources, Learning Paths, Subjects, Interactive Content" />
-              <meta name="description" content="Learn more about Learnmates, our mission, and the resources we offer to support IGCSE and A Level students." />
-            </Helmet>
+            <Seo
+              title="About Learnmates | Free CAIE, CIE & Edexcel IGCSE & A Level Platform"
+              description="Learn more about Learnmates, our mission to make free Cambridge (CAIE / CIE) and Pearson Edexcel IGCSE & A Level past papers, topicals, topicwise questions, and revision notes accessible to every student."
+              keywords="Learnmates, about, CAIE, CIE, Cambridge, Edexcel, Pearson Edexcel, IGCSE, A Level, AS Level, A2, IAL, past papers, topicals, topicwise, free study resources"
+              path="/about"
+            />
 
 
     <motion.div

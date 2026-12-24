@@ -1,7 +1,8 @@
 import React from 'react';
 import { motion } from 'framer-motion';
 import { Coffee, HandHeart, Server, LibraryBig, Code } from 'lucide-react';
-import { Helmet } from 'react-helmet-async';
+import { Link } from 'react-router-dom';
+import Seo from '../components/Seo';
 
 const Donate: React.FC = () => {
   const containerVariants = {
@@ -23,11 +24,12 @@ const Donate: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-gray-50 dark:bg-gray-900 text-gray-900 dark:text-gray-100">
-      <Helmet>
-        <title>Learnmates | Donate</title>
-        <meta name="description" content="Help keep Learnmates free and accessible for all students. Your donation supports hosting, content creation, and platform improvements." />
-        <meta name="keywords" content="Learnmates, donate, support, education, hosting, content creation, learning, contributions, free resources" />
-      </Helmet>
+      <Seo
+        title="Donate & Support Free IGCSE & A Level Resources | Learnmates"
+        description="Help keep Learnmates free for every student worldwide. Your donation supports hosting, past papers, topical & topicwise question banks, notes, and platform improvements for CAIE, CIE & Edexcel."
+        keywords="Learnmates, donate, support, free education, IGCSE, A Level, CAIE, CIE, Cambridge, Edexcel, past papers, topicals, notes"
+        path="/donate"
+      />
     
     <motion.div
       variants={containerVariants}
@@ -120,9 +122,9 @@ const Donate: React.FC = () => {
           Buy me a coffee
         </a>
         <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-4 sm:gap-6 text-sm">
-          <a href="/contribute" className="text-blue-600 dark:text-blue-400 font-medium hover:underline">
+          <Link to="/contribute" className="text-blue-600 dark:text-blue-400 font-medium hover:underline">
             Contribute content
-          </a>
+          </Link>
           <span className="hidden sm:inline text-gray-300 dark:text-gray-600">•</span>
           <button
             onClick={() => navigator.clipboard?.writeText('https://learnmates.org')}

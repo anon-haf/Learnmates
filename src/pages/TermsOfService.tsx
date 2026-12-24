@@ -1,6 +1,7 @@
 import React from 'react';
 import { motion } from 'framer-motion';
 import LegalNav from '@/components/LegalNav';
+import Seo from '@/components/Seo';
 
 const TermsOfService: React.FC = () => {
   const sections = [
@@ -218,6 +219,11 @@ Feedback:
 
   return (
     <div className="min-h-screen bg-white dark:bg-gray-900">
+      <Seo
+        title="Terms of Service | Learnmates"
+        description="Read the Learnmates Terms of Service governing the free educational use of our IGCSE and A Level study resources, past papers, and topical questions."
+        path="/terms"
+      />
       {/* Header */}
       <motion.div
         initial={{ opacity: 0, y: -20 }}

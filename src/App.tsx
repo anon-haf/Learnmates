@@ -75,7 +75,7 @@ function AppContent() {
         <Route path="/nibras" element={<AiChat />} />
         <Route path="/nibras/:subject" element={<AiChat />} />
         <Route path="/nibras/:subject/:chatId" element={<AiChat />} />
-        <Route path="/ai" element={<Navigate to="/s" replace />} />
+        <Route path="/ai" element={<Navigate to="/nibras" replace />} />
 
         {/* Conditional layout routes - DashboardShell if logged in, PublicLayout if not */}
         <Route element={<ConditionalLayout />}>

@@ -1,6 +1,6 @@
 import React from 'react';
 import { motion } from 'framer-motion';
-import { Helmet } from 'react-helmet-async';
+import Seo from '../components/Seo';
 import { CheckCircle, PlusCircle, BookOpen, Code, HeartHandshake } from 'lucide-react';
 
 const Contribute: React.FC = () => {
@@ -53,11 +53,12 @@ const Contribute: React.FC = () => {
 
   return (
       <div className="min-h-screen bg-gray-50 dark:bg-gray-900 text-gray-900 dark:text-gray-100">
-        <Helmet>
-          <title>Learnmates | Contribute</title>
-          <meta name="description" content="Contribute to Learnmates by sharing lessons, notes, or quizzes, or join our team to help build what's next. Help students worldwide access quality educational resources." />
-          <meta name="keywords" content="Learnmates, contribute, share, education, lessons, notes, quizzes, curriculum, community, join team, volunteer" />
-        </Helmet>
+        <Seo
+          title="Contribute Notes, Quizzes & Past Paper Resources | Learnmates"
+          description="Contribute to Learnmates by sharing IGCSE and A Level revision notes, lessons, quizzes, or topical resources for Cambridge (CAIE / CIE) and Pearson Edexcel, or join our team."
+          keywords="Learnmates, contribute, share notes, IGCSE, A Level, CAIE, CIE, Cambridge, Edexcel, past papers, topicals, topicwise, quizzes, volunteer"
+          path="/contribute"
+        />
     <motion.div
       variants={containerVariants}
       initial="hidden"

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
-import { Helmet } from 'react-helmet-async';
+import Seo from '../components/Seo';
 import { motion } from 'framer-motion';
 import { Check, Download, Eye, Search, X } from 'lucide-react';
 import {
@@ -870,13 +870,12 @@ const PastpapersPage: React.FC = () => {
 
   return (
     <motion.div variants={containerVariants} initial="hidden" animate="visible" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
-      <Helmet>
-        <title>Past Papers | Learnmates</title>
-        <meta name="description" content="Browse and practice full past papers for IGCSE and A Level exams." />
-        <meta property="og:title" content="Past Papers | Learnmates" />
-        <meta property="og:description" content="Browse and practice full past papers for IGCSE and A Level exams." />
-        <meta property="og:type" content="website" />
-      </Helmet>
+      <Seo
+        title="Past Papers & Mark Schemes (CAIE, CIE, Cambridge & Edexcel) | Learnmates"
+        description="Browse, solve, and annotate free IGCSE, AS, A2 & A Level (IAL) past papers and official mark schemes for Cambridge (CAIE / CIE) and Pearson Edexcel. Grouped by year, paper, and subject."
+        keywords="Learnmates, past papers, pastpapers, mark schemes, marking schemes, CAIE, CIE, Cambridge, Edexcel, Pearson Edexcel, IGCSE, A Level, A-Level, AS Level, A2, IAL, Physics, Chemistry, Biology, Mathematics, Maths, PDF, free"
+        path="/pastpapers"
+      />
 
       <motion.div variants={itemVariants}>
         <h1 className="text-3xl font-bold mb-2">Past Papers</h1>

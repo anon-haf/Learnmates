@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { logTopicalSearch } from '../utils/logTopicalSearch';
 import { useParams, useLocation, useNavigate } from 'react-router-dom';
-import { Helmet } from 'react-helmet-async';
+import Seo from '../components/Seo';
 import { motion } from 'framer-motion';
 import { SubjectConfig } from '../utils/topicalConfig';
 import { topicalConfigs } from './topicalpagesdata';
@@ -1032,18 +1032,12 @@ const TopicalPages: React.FC = () => {
   // ---------------------------------------------------------------------
   return (
     <motion.div variants={containerVariants} initial="hidden" animate="visible" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
-      <Helmet>
-        <title>Topical Questions Generator | Learnmates</title>
-        <meta name="description" content="Generate topical questions from structured IGCSE/A Level configuration, with filtered past paper questions and downloadable PDFs." />
-        <meta name="keywords" content="Learnmates, topical questions, past papers, IGCSE, A Level, curriculum, practice questions, exam preparation" />
-        <meta property="og:title" content="Topical Questions Generator | Learnmates" />
-        <meta property="og:description" content="Generate topical questions from structured IGCSE/A Level configuration, with filtered past paper questions and downloadable PDFs." />
-        <meta property="og:type" content="website" />
-        <meta property="og:url" content="https://www.learnmates.org/topicals" />
-        <meta name="twitter:card" content="summary_large_image" />
-        <meta name="twitter:title" content="Topical Questions Generator | Learnmates" />
-        <meta name="twitter:description" content="Generate topical questions from structured IGCSE/A Level configuration, with filtered past paper questions and downloadable PDFs." />
-      </Helmet>
+      <Seo
+        title="Topical & Topicwise Questions Generator (CAIE, CIE, Cambridge & Edexcel) | Learnmates"
+        description="Generate free topical, topicwise, and classified past paper questions with mark schemes and downloadable PDFs for Cambridge (CAIE / CIE) and Pearson Edexcel IGCSE, AS, A2 & A Level (IAL)."
+        keywords="Learnmates, topicals, topical questions, topicwise, topic-wise, classified questions, past papers, pastpapers, mark schemes, CAIE, CIE, Cambridge, Edexcel, Pearson Edexcel, IGCSE, A Level, A-Level, AS Level, A2, IAL, question generator, worksheet PDF, free"
+        path="/topicals"
+      />
 
       <motion.div variants={itemVariants}>
         <h1 className="text-2xl font-bold mb-4">Topical questions Generator</h1>
