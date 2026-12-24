@@ -507,7 +507,8 @@ const PaperViewerPage: React.FC = () => {
             ? getRawPaperBaseName(fileName).replace(/\s+/g, '_')
             : `${entryMonth} ${entryYear} ${entryPaperStr}`.trim().replace(/\s+/g, '_');
 
-          return entryShortName === paperKey;
+          const normalizedPaperKey = decodeURIComponent(paperKey).replace(/\s+/g, '_');
+          return entryShortName === normalizedPaperKey;
         })
         .map((entry: any) => {
           const fileName = entry.file_name;
@@ -1076,7 +1077,8 @@ const PaperViewerPage: React.FC = () => {
   ]
     .filter(Boolean)
     .join(', ');
-  const seoPath = `/pastpapers/${[level, board, subject, year, paperKey, unit]
+  const canonicalPaperKey = paperDisplayName || (paperKey ? decodeURIComponent(paperKey).replace(/_/g, ' ') : '');
+  const seoPath = `/pastpapers/${[level, board, subject, year, canonicalPaperKey, unit]
     .filter((seg): seg is string => Boolean(seg))
     .map((seg) => encodeURIComponent(seg))
     .join('/')}`;

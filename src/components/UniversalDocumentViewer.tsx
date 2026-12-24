@@ -1887,6 +1887,17 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
     };
   }, [isDirty, isDrawingActive, persistAnnotations]);
 
+  // Allow external callers (e.g. Check button) to flush unsaved strokes/shapes/text immediately
+  useEffect(() => {
+    const handleFlush = (event: Event) => {
+      const detail = (event as CustomEvent<{ pdfUrl: string; promises: Promise<void>[] }>).detail;
+      if (!detail || detail.pdfUrl !== pdfUrl || !isDirty) return;
+      detail.promises.push(persistAnnotations());
+    };
+    window.addEventListener('learnmates:flush-pdf-annotations', handleFlush);
+    return () => window.removeEventListener('learnmates:flush-pdf-annotations', handleFlush);
+  }, [pdfUrl, isDirty, persistAnnotations]);
+
   const completeExit = useCallback(() => {
     setShowSaveDialog(false);
     onClose?.();

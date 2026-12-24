@@ -651,7 +651,7 @@ const PastpapersPage: React.FC = () => {
             const displayName = useRawName
               ? getRawPaperBaseName(fileName)
               : `${month} ${year} ${paperStr}`.trim();
-            const shortName = displayName.replace(/\s+/g, '_');
+            const shortName = displayName;
 
             const pdfUrl = `${basePath}/${fileName}.pdf`;
             let msUrl: string | null = deriveMarkSchemeUrl(pdfUrl);

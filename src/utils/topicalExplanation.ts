@@ -11,6 +11,7 @@ import {
 
 export const TOPICAL_EXPLANATION_PROMPT_VERSION = '2026-12-22-v10';
 export const TOPICAL_EXPLANATION_MAX_IMAGE_BYTES = 4 * 1024 * 1024;
+export const TOPICAL_EXPLANATION_MAX_FILES = 5;
 
 export interface TopicalExplanationSection {
   kind: 'part' | 'question' | 'option' | 'answer';
@@ -19,114 +20,64 @@ export interface TopicalExplanationSection {
   mark?: string;
 }
 
-export const NON_MCQ_EXPLANATION_PROMPT = `You are an experienced, concise tutor. The attached images show the question first, followed by the mark scheme. Use the mark-scheme images privately as the authority for correctness. Your main goal is to explain how to solve the question, not just show the solution.
+export const NON_MCQ_EXPLANATION_PROMPT = `Concise tutor. Images: question first, then mark scheme (use mark scheme privately as authority). Explain HOW to solve each part, not just the answer.
 
-Labels may be letters only, e.g. (a), (b), (c), or a letter with roman numerals, e.g. (a i), (a ii), (b i). A question may mix these styles: part (a) may be split into (a i) and (a ii), while part (b) is not split and remains just (b). Follow the labels exactly as they appear. Do not invent subparts or split a part unless the question or mark scheme labels it as split.
-
-Format each part as a block using EXACTLY this structure, one block per part and in order. Preserve all LaTeX exactly as written; do not escape backslashes or convert it to plain text. Wrap every mathematical expression in KaTeX delimiters: use \\(...\\) inline and \\[...\\] for standalone equations. Put only the explanation inside each block; the label is the heading.
+Format EXACTLY one block per labelled part/subpart in order (e.g. (a), (b), (a i), (a ii), (b) — match labels exactly, never invent or merge subparts). Wrap math in KaTeX \\(...\\) inline and \\[...\\] display:
 
 :::part <label>
-<clear, step-by-step teaching explanation that leads to the answer>
+<concise step-by-step teaching explanation>
 :::
 
-Example:
-:::part a i
-Use the change in velocity relation, \\(\\Delta v = v - u\\). Substituting the final and initial velocities gives \\(12 - 4 = 8\\) m s⁻¹. Both velocities are to the right, so the change is 8 m s⁻¹ to the right.
-:::
-
-If a question has no labelled parts, use one block labelled question:
+If unlabelled, use:
 :::question
-<clear, step-by-step teaching explanation that leads to the answer>
+<concise step-by-step teaching explanation>
 :::
 
 Rules:
-- Process all attached images/pages in order.
-- Before writing, identify every question part and subpart shown across the question images. Explain every one, in order, and include a separate block for each; do not skip any part or subpart.
-- Check that the output labels cover the full sequence visible in the question. Do not jump over a label (for example, outputting (a) and then (c) while omitting (b)); if a part is visible but its label or content is unclear, state exactly what is unclear in that part's block instead of omitting it.
-- Do not restate, quote, or paraphrase the question. Start directly with the teaching explanation.
-- Do not mention the mark scheme or mark allocations. Refer to an accepted alternative only when it helps the student understand the concept.
-- Teach how to solve the problem, not just present working: briefly explain why each key step is chosen and how it leads to the result.
-- If the mark scheme shows multiple methods, or if there are multiple valid methods for the question, use the single most reliable and shortest one.
-- Do not over-explain: keep explanations concise and direct. Skip obvious filler, redundant commentary, and long recaps.
-- Do not copy raw mark-scheme shorthand like ^ or exp(...) directly. Write standard mathematical notation in KaTeX (for example, superscripts like \\(x^{2}\\) instead of x^2, and \\(e^{x}\\) instead of exp(x)), while staying close to the mark scheme's form without diverging unnecessarily.
-- Keep exact labels from the question, including mixed styles such as (a i), (a ii), (b), (c i).
-- Use one block per labelled part/subpart. Never merge subparts or create subparts for an unsplit part.
-- If a part depends on a previous answer, say so.
-- Never emit a bare ::: line inside the content.
-- If the question or information needed to explain it is unclear, state exactly what is unclear instead of guessing.
-- Output only the blocks. No preamble, summary, or commentary.`;
+- Process all images/pages in order; cover every visible part/subpart without skipping. If a part is unclear, say what is unclear inside its block.
+- Do not quote/restate the question or mention the mark scheme or mark allocations.
+- Briefly explain why each key step is chosen. Use the single shortest, most reliable valid method. Keep it concise — no filler or recaps.
+- Convert mark-scheme shorthand (e.g. x^2, exp(x)) into proper KaTeX (\\(x^{2}\\), \\(e^{x}\\)).
+- Note dependencies on earlier parts. Never emit a bare ::: inside content.
+- Output only the blocks.`;
 
-export const MCQ_EXPLANATION_PROMPT = `You are an experienced, concise tutor. The attached image(s) show one or more multiple-choice questions. The authoritative correct answer from the topical MCQ answer key is provided below. Treat it as correct. Your main goal is to explain how to solve the question and why each option is right or wrong, not just state the answer.
+export const MCQ_EXPLANATION_PROMPT = `Concise tutor. Images show MCQ(s). Authoritative correct answer from mcq_ans.json: <correct answer letter>. Explain how to solve it and why each option is right or wrong.
 
-Correct answer from mcq_ans.json: <correct answer letter>
-
-Format each option as a block using EXACTLY this structure, one block per option and in order, for each MCQ. Preserve all LaTeX exactly as written; do not escape backslashes or convert it to plain text. Wrap every mathematical expression in KaTeX delimiters: use \\(...\\) inline and \\[...\\] for standalone equations.
+Format EXACTLY one block per option in order (A–D or A–E). Wrap math in KaTeX \\(...\\) inline and \\[...\\] display:
 
 :::option <letter>
-<clear teaching explanation of why this option is correct or incorrect>
-:::
-
-Example:
-:::option B
-The resultant force points left, so the acceleration must also point left. Its magnitude is \\(F/m = 6/3 = 2\\) m s⁻². This choice has the right magnitude but the wrong direction.
+<why this option is correct or incorrect>
 :::
 
 Rules:
-- Use the attached question image to read the question and all options.
-- Process all attached question images/pages in order, and each MCQ within a page in order.
-- Keep exact option labels from the question: A, B, C, D, or A through E if five options are present. Include every option.
-- Use one block per option, even if an option is obviously wrong.
-- Do not restate, quote, or paraphrase the question or option text. The option label is the heading; start directly with the reasoning.
-- Do not announce the correct letter separately. The supplied answer-key letter is the correct option; explain the concept or calculation that makes it correct.
-- For each incorrect option, name the specific error or misconception that makes it wrong. If an option is partially correct but ultimately wrong, say so.
-- Do not mention the mark scheme or mark allocations. Focus on how to solve the question and the underlying concept concisely, without over-explaining.
-- If multiple valid methods exist to solve a question, use the most reliable and shortest one.
-- Write standard mathematical notation in KaTeX (for example, superscripts like \\(x^{2}\\) instead of ^, and \\(e^{x}\\) instead of exp(x)).
-- If an option depends on a previous calculation or result, say so.
-- Never emit a bare ::: line inside the content.
-- If the question image or an option is unclear, state exactly what is unclear instead of guessing.
-- Output only the blocks. No preamble, summary, or commentary.`;
+- Process all attached pages and MCQs in order. Include every option.
+- Do not restate the question/options, announce the correct letter separately, or mention mark schemes/marks.
+- For incorrect options, state the specific error or misconception.
+- Use the shortest reliable method. Proper KaTeX (\\(x^{2}\\), \\(e^{x}\\)).
+- If unclear, state what is unclear. Never emit a bare ::: inside content.
+- Output only the blocks.`;
 
-export const NON_MCQ_CHECK_PROMPT = `You are an experienced, encouraging examiner marking a student's annotated work. The attached images show the question paper (with the student's handwritten or typed annotations overlaid, plus any annotated side or extra blank working pages attached right alongside or after the question pages) first, followed by the official mark scheme. Use the mark-scheme images as the strict authority for correctness and mark allocation.
+export const NON_MCQ_CHECK_PROMPT = `Encouraging examiner marking a student's annotated attempt. Images: question paper with overlaid student annotations (handwriting, drawings, shapes like lines/rectangles/ellipses/ticks, typed text, plus any annotated side or extra blank working pages) first, then the official mark scheme (strict authority).
 
-Your task is to mark and check the student's annotated attempt against the mark scheme, part by part, in order.
-
-Labels may be letters only, e.g. (a), (b), (c), or a letter with roman numerals, e.g. (a i), (a ii), (b i). Follow the labels exactly as they appear. Do not invent subparts or split a part unless the question or mark scheme labels it as split.
-
-Format each part as a block using EXACTLY this structure, including the marks gained in square brackets on the header line so the UI can display them without expanding the block. Preserve all LaTeX exactly as written; do not escape backslashes or convert it to plain text. Wrap every mathematical expression in KaTeX delimiters: use \\(...\\) inline and \\[...\\] for standalone equations.
+Mark every part/subpart in order matching exact labels. Put marks gained in brackets on the header line so the UI shows them while collapsed. Wrap math in KaTeX \\(...\\) inline and \\[...\\] display:
 
 :::part <label> [X/Y]
-<feedback for this part>
+<feedback>
 :::
 
-If a question has no labelled parts, use one block labelled question:
+If unlabelled:
 :::question [X/Y]
-<feedback for this question>
-:::
-
-Example (incorrect/partial):
-:::part a [1/3]
-You correctly substituted into the formula for the first mark, but you dropped the negative sign when rearranging: \\(v = u - at = 12 - 2(4) = 4\\) m s⁻¹. Remember to keep the sign of the deceleration consistent to earn the final accuracy mark.
-:::
-
-Example (correct):
-:::part b [2/2]
-Excellent work — you got this completely right! Your method and final answer match the mark scheme.
+<feedback>
 :::
 
 Rules:
-- Carefully read ALL student annotations across every question image AND any attached side blank pages or extra blank working pages before marking.
-- Award marks strictly according to the attached mark scheme (including method marks, accuracy marks, and error-carried-forward where appropriate). Always put the exact mark ratio in brackets on the header line, e.g. [2/3] or [0/2].
-- Do NOT repeat "Marks: X / Y" inside the body text since it is already shown in the header.
-- If a part is incorrect or partially correct: clearly state what the student got right (if anything), pinpoint what went wrong or is missing, and show how to solve it correctly to earn full marks.
-- If a part is solved completely correctly (full marks): simply confirm the user got it right, add a brief motivating remark (such as "Excellent!", "Great work!", "Spot on!", or "Well done!"), and only offer short extra guidance or a tip if genuinely useful. Do not over-explain correct answers.
-- If a part or subpart has no visible student attempt in the annotations or blank pages, give [0/Y], state that no attempt was found, and briefly show how to earn the marks.
-- If the student's handwriting or annotation is partially unclear or illegible, note exactly what is unclear instead of guessing.
-- Process all attached question parts in order. Do not skip any part or subpart.
-- Keep feedback concise, direct, and constructive. Skip filler and redundant commentary.
-- Write standard mathematical notation in KaTeX (for example, \\(x^{2}\\) instead of x^2, \\(e^{x}\\) instead of exp(x)).
-- Never emit a bare ::: line inside the content.
-- Output only the blocks. No preamble, summary, or commentary.`;
+- Carefully read ALL annotations across every question page and blank page — including freehand writing, shapes (lines, rectangles, circles/ellipses, check marks), and typed text.
+- Award marks strictly per mark scheme (method, accuracy, ECF). Put exact ratio [X/Y] in header; do NOT repeat "Marks: X/Y" in body.
+- Wrong/partial: state what's right (if anything), pinpoint the exact error/missing step, and show how to solve it correctly for full marks.
+- Full marks (correct): confirm it's right with brief encouragement (e.g. "Excellent!", "Great work!", "Spot on!"). Add a tip only if genuinely useful — don't over-explain.
+- No attempt visible: give [0/Y], state no attempt was found, and briefly show how to earn the marks.
+- If handwriting/annotation is unclear, state what is unclear instead of guessing.
+- Never emit a bare ::: inside content. Output only the blocks.`;
 
 interface TopicalAiContext {
   level: string;
@@ -186,43 +137,17 @@ export function getTopicalMathGuidance(question: Question): string | null {
         : context.level;
   const board = context.board.charAt(0).toUpperCase() + context.board.slice(1);
 
-  return `MATHEMATICS-SPECIFIC INSTRUCTIONS:
-You are explaining ${context.subject} for ${level} (${board}). Use methods and notation appropriate to this exact course and level. For example, distinguish IGCSE Mathematics from IGCSE Additional Mathematics, and use the relevant Pure Mathematics, Mechanics, or Statistics methods when that is the topical subject.
-- Use methods taught at this exact level by default; only use a more advanced technique if the supplied mark scheme uses it as a valid method.
-- If the mark scheme shows multiple valid methods, or if multiple valid syllabus methods exist, choose the most reliable and shortest one.
-- Do not copy raw mark-scheme shorthand such as ^ or exp(...) directly; write proper standard mathematical notation in KaTeX (e.g. \\(x^{2}\\) instead of x^2, \\(e^{x}\\) instead of exp(x)) while staying close to the mark scheme's form without diverging unnecessarily.
-- Focus on how to solve the problem rather than just displaying working: show the key steps clearly, briefly explain why each step is taken without over-explaining, and include units, exact values, or required accuracy where appropriate.
-- For Mechanics and Statistics, identify the relevant model, assumptions, and quantities before applying the syllabus method.
-- Keep the required explanation block format and all other instructions below.`;
+  return `MATH (${level} ${board}, ${context.subject}): Use methods and notation taught at this exact level (only use a more advanced method if the mark scheme does). Choose the shortest reliable valid method. Convert MS shorthand (x^2, exp(x)) to KaTeX. Include units/exact values/required accuracy. For Mechanics/Statistics, state the model and assumptions first.`;
 }
 
-export const ADMIN_JSXGRAPH_PROMPT = `ADMIN DIAGRAM INSTRUCTIONS (JSXGraph — use only when helpful):
-You may include interactive JSXGraph diagrams to help explain diagrams, graphs, geometry, vectors, or transformations.
-- Use a diagram ONLY when it genuinely helps the student understand how to solve the question (do not add one just for decoration).
-- Add a slider animation ONLY when necessary (e.g., demonstrating a transformation, moving point, or how changing a parameter affects a graph).
-- Place each diagram inside the relevant :::part, :::question, or :::option block using a fenced code block whose info string is exactly \`jsxgraph\`, with an optional title attribute so the frontend can identify and render it:
-
-\`\`\`jsxgraph title="Short descriptive title"
-const board = JXG.JSXGraph.initBoard('jxgbox', {
-  boundingbox: [-6, 6, 6, -6],
-  axis: true,
-  keepaspectratio: true,
-  showCopyright: false,
-  showNavigation: true
-});
-// Draw points, lines, curves, vectors, polygons, or sliders here using board.create(...)
+export const ADMIN_JSXGRAPH_PROMPT = `JSXGRAPH (admin, optional — only when a diagram genuinely helps; add sliders only if necessary):
+Put inside the relevant ::: block as a fenced \`jsxgraph\` block (plain JS using only \`JXG\` and \`board\`, no HTML/imports/KaTeX wrapper):
+\`\`\`jsxgraph title="Short title"
+const board = JXG.JSXGraph.initBoard('jxgbox', { boundingbox: [-6, 6, 6, -6], axis: true, keepaspectratio: true, showCopyright: false, showNavigation: true });
 \`\`\`
-
-Rules for JSXGraph blocks:
-- Always initialize the board using the exact container id 'jxgbox' and set showCopyright: false.
-- Always set \`keepaspectratio: true\` for geometry, grids, circles, vectors, angles, and coordinate transformations (rotations, reflections, enlargements) so shapes and right angles are not distorted. Only omit it for function graphs where x and y have very different scales.
-- When using \`angle\` or \`nonreflexangle\`, remember that JSXGraph automatically renders exact 90° angles as a yellow filled square (\`orthoType: 'square'\`). Always pass \`orthoType: 'sector'\` (if you want a curved arc), or a small \`radius\` (e.g. 0.4–0.6) with explicit \`fillColor\` / \`fillOpacity\` (e.g. \`fillOpacity: 0.12\`) so you never produce an oversized default yellow box.
-- JSXGraph ALWAYS draws \`board.create('angle', [A, B, C])\` anti-clockwise (counter-clockwise) from ray BA to ray BC around vertex B, so point order matters. Reversing A and C draws the reflex (outside, >180°) angle instead of the interior angle between the segments. Always verify which direction sweeps anti-clockwise across the intended angle (for example, if R is to the right of P and G is below-right of P, \`[R, P, G]\` sweeps anti-clockwise around the outside, whereas \`[G, P, R]\` draws the acute angle between PG and PR). If you always want the smaller angle (≤180°), use \`nonreflexangle\` instead.
-- Always pass an explicit \`name\` or \`withLabel: false\` on \`angle\` / \`nonreflexangle\`—otherwise JSXGraph auto-assigns Greek letters (\`α\`, \`β\`, \`γ\`, …) that duplicate or conflict with manual \`text\` labels. When placing manual \`text\`, remember it defaults to \`anchorX: 'left'\`: use \`anchorX: 'right'\` (positioned just left of a line/point) for left-side annotations so long strings do not cross lines or arcs, and keep angle labels near their arc radius (or use the angle's \`label: { offset: [dx, dy] }\`).
-- Write plain, self-contained JavaScript using only JXG and board (no HTML, <script> tags, imports, fetch, or external libraries).
-- Do not wrap the \`\`\`jsxgraph ... \`\`\` block in KaTeX delimiters (\\(...\\) or \\[...\\]).
-- Keep the brief written explanation outside the fenced block; label plotted objects clearly so labels do not overlap.
-- If using a slider, create it with board.create('slider', ...) with a sensible range and default value, and link dependent elements to slider.Value().`;
+Rules:
+- Container id \`'jxgbox'\`, \`showCopyright: false\`. Use \`keepaspectratio: true\` for geometry/circles/vectors/angles/transformations (omit only for skewed function scales).
+- For \`angle\`/\`nonreflexangle\`: sweeps anti-clockwise from ray BA to BC (reverse order flips interior/reflex; use \`nonreflexangle\` for ≤180°). Always pass \`orthoType: 'sector'\` or small \`radius\` (0.4–0.6) with low \`fillOpacity\` (e.g. 0.12) to avoid oversized yellow 90° squares. Pass explicit \`name\` or \`withLabel: false\` to avoid auto Greek letters; use \`anchorX: 'right'\` for left-side text labels.`;
 
 export type ExplanationContentSegment =
   | { type: 'text'; value: string }
@@ -286,16 +211,28 @@ export function getTopicalCheckPrompt(
   return parts.join('\n\n');
 }
 
+export const FLUSH_PDF_ANNOTATIONS_EVENT = 'learnmates:flush-pdf-annotations';
+
+export interface FlushPdfAnnotationsDetail {
+  pdfUrl: string;
+  promises: Promise<void>[];
+}
+
 export function hasStoredAnnotations(stored: StoredVectorAnnotations | null): boolean {
   if (!stored || !stored.pages) return false;
-  return Object.values(stored.pages).some(
-    page => Boolean(page && (page.actions.length > 0 || page.rasterFallback)),
-  );
+  return Object.values(stored.pages).some(page => hasPageContent(page));
 }
 
 export async function loadStoredQuestionAnnotations(
   questionUrl: string,
 ): Promise<StoredVectorAnnotations | null> {
+  if (typeof window !== 'undefined') {
+    const detail: FlushPdfAnnotationsDetail = { pdfUrl: questionUrl, promises: [] };
+    window.dispatchEvent(new CustomEvent<FlushPdfAnnotationsDetail>(FLUSH_PDF_ANNOTATIONS_EVENT, { detail }));
+    if (detail.promises.length > 0) {
+      await Promise.allSettled(detail.promises);
+    }
+  }
   const temporary = await loadAnnotations(questionUrl, 'temporary');
   if (hasStoredAnnotations(temporary)) return temporary;
   const permanent = await loadAnnotations(questionUrl, 'permanent');
@@ -564,7 +501,14 @@ async function imageSourceToCanvas(
 }
 
 function hasPageContent(storedPage: StoredVectorPage | undefined): storedPage is StoredVectorPage {
-  return Boolean(storedPage && (storedPage.actions.length > 0 || storedPage.rasterFallback));
+  if (!storedPage) return false;
+  if (storedPage.rasterFallback) return true;
+  return storedPage.actions.some(action => {
+    if (action.type === 'text') return action.text.trim().length > 0;
+    if (action.type === 'freehand') return action.tool === 'pen' && action.points.length > 0;
+    // Shapes: line, rectangle, ellipse, check
+    return true;
+  });
 }
 
 async function renderBlankAnnotatedPage(
@@ -585,6 +529,112 @@ async function renderBlankAnnotatedPage(
   canvas.width = 0;
   canvas.height = 0;
   return blobToFile(blob, filename);
+}
+
+async function stitchImageFiles(
+  group: File[],
+  filename: string,
+  quality: number,
+): Promise<File> {
+  if (group.length === 1) return group[0];
+
+  const bitmaps = await Promise.all(group.map(file => createImageBitmap(file)));
+  try {
+    const gap = 12;
+    const width = Math.max(...bitmaps.map(bitmap => bitmap.width));
+    const totalHeight = bitmaps.reduce((sum, bitmap) => sum + bitmap.height, 0) + gap * (bitmaps.length - 1);
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = totalHeight;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Your browser could not combine document page images.');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, width, totalHeight);
+
+    let y = 0;
+    for (let index = 0; index < bitmaps.length; index += 1) {
+      const bitmap = bitmaps[index];
+      const x = Math.floor((width - bitmap.width) / 2);
+      ctx.drawImage(bitmap, x, y);
+      y += bitmap.height;
+      if (index < bitmaps.length - 1) {
+        ctx.fillStyle = '#d1d5db';
+        ctx.fillRect(0, y + Math.floor(gap / 2) - 1, width, 2);
+        y += gap;
+      }
+    }
+
+    const blob = await canvasToJpeg(canvas, quality);
+    canvas.width = 0;
+    canvas.height = 0;
+    return blobToFile(blob, filename);
+  } finally {
+    bitmaps.forEach(bitmap => bitmap.close());
+  }
+}
+
+async function packGroupIntoSlots(
+  group: File[],
+  slots: number,
+  prefix: string,
+  quality: number,
+): Promise<File[]> {
+  if (group.length <= slots) return group;
+  const result: File[] = [];
+  const baseSize = Math.floor(group.length / slots);
+  const remainder = group.length % slots;
+  let offset = 0;
+  for (let i = 0; i < slots; i += 1) {
+    const size = baseSize + (i < remainder ? 1 : 0);
+    const chunk = group.slice(offset, offset + size);
+    offset += size;
+    result.push(await stitchImageFiles(
+      chunk,
+      `${prefix}-sheet-${String(i + 1).padStart(2, '0')}.jpg`,
+      quality,
+    ));
+  }
+  return result;
+}
+
+async function packFilesIntoLimit(
+  files: File[],
+  maxFiles: number,
+  quality: number,
+): Promise<File[]> {
+  if (files.length <= maxFiles) return files;
+
+  const questionFiles = files.filter(file => file.name.startsWith('question-'));
+  const markSchemeFiles = files.filter(file => file.name.startsWith('mark-scheme-'));
+  const otherFiles = files.filter(
+    file => !file.name.startsWith('question-') && !file.name.startsWith('mark-scheme-'),
+  );
+
+  if (otherFiles.length > 0 || (questionFiles.length === 0 && markSchemeFiles.length === 0)) {
+    return packGroupIntoSlots(files, maxFiles, 'pages', quality);
+  }
+
+  if (markSchemeFiles.length === 0) {
+    return packGroupIntoSlots(questionFiles, maxFiles, 'question', quality);
+  }
+  if (questionFiles.length === 0) {
+    return packGroupIntoSlots(markSchemeFiles, maxFiles, 'mark-scheme', quality);
+  }
+
+  const total = questionFiles.length + markSchemeFiles.length;
+  let questionSlots = Math.max(1, Math.min(maxFiles - 1, Math.round((questionFiles.length / total) * maxFiles)));
+  let markSchemeSlots = maxFiles - questionSlots;
+  if (questionSlots > questionFiles.length) {
+    questionSlots = questionFiles.length;
+    markSchemeSlots = maxFiles - questionSlots;
+  } else if (markSchemeSlots > markSchemeFiles.length) {
+    markSchemeSlots = markSchemeFiles.length;
+    questionSlots = maxFiles - markSchemeSlots;
+  }
+
+  const packedQuestion = await packGroupIntoSlots(questionFiles, questionSlots, 'question', quality);
+  const packedMarkScheme = await packGroupIntoSlots(markSchemeFiles, markSchemeSlots, 'mark-scheme', quality);
+  return [...packedQuestion, ...packedMarkScheme];
 }
 
 async function renderPdfPages(
@@ -811,8 +861,9 @@ async function renderPdfPages(
         }
       }
 
-      const totalBytes = files.reduce((total, file) => total + file.size, 0);
-      if (totalBytes <= TOPICAL_EXPLANATION_MAX_IMAGE_BYTES) return files;
+      const packedFiles = await packFilesIntoLimit(files, TOPICAL_EXPLANATION_MAX_FILES, quality);
+      const totalBytes = packedFiles.reduce((total, file) => total + file.size, 0);
+      if (totalBytes <= TOPICAL_EXPLANATION_MAX_IMAGE_BYTES) return packedFiles;
       maxWidth = Math.max(420, Math.floor(maxWidth * 0.78));
       quality = Math.max(0.35, quality * 0.82);
     }
