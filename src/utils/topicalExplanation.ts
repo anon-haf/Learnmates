@@ -140,14 +140,15 @@ export function getTopicalMathGuidance(question: Question): string | null {
   return `MATH (${level} ${board}, ${context.subject}): Use methods and notation taught at this exact level (only use a more advanced method if the mark scheme does). Choose the shortest reliable valid method. Convert MS shorthand (x^2, exp(x)) to KaTeX. Include units/exact values/required accuracy. For Mechanics/Statistics, state the model and assumptions first.`;
 }
 
-export const ADMIN_JSXGRAPH_PROMPT = `JSXGRAPH (admin, optional — only when a diagram genuinely helps; add sliders only if necessary):
-Put inside the relevant ::: block as a fenced \`jsxgraph\` block (plain JS using only \`JXG\` and \`board\`, no HTML/imports/KaTeX wrapper):
+export const ADMIN_JSXGRAPH_PROMPT = `JSXGRAPH (admin, optional — only when a diagram genuinely helps; add sliders or simple animation only if helpful):
+Put inside the relevant ::: block as a fenced \`jsxgraph\` block (plain JS using only \`JXG\`, \`board\`, and optional \`animate\`, no HTML/imports/KaTeX wrapper):
 \`\`\`jsxgraph title="Short title"
 const board = JXG.JSXGraph.initBoard('jxgbox', { boundingbox: [-6, 6, 6, -6], axis: true, keepaspectratio: true, showCopyright: false, showNavigation: true });
 \`\`\`
 Rules:
 - Container id \`'jxgbox'\`, \`showCopyright: false\`. Use \`keepaspectratio: true\` for geometry/circles/vectors/angles/transformations (omit only for skewed function scales).
-- For \`angle\`/\`nonreflexangle\`: sweeps anti-clockwise from ray BA to BC (reverse order flips interior/reflex; use \`nonreflexangle\` for ≤180°). Always pass \`orthoType: 'sector'\` or small \`radius\` (0.4–0.6) with low \`fillOpacity\` (e.g. 0.12) to avoid oversized yellow 90° squares. Pass explicit \`name\` or \`withLabel: false\` to avoid auto Greek letters; use \`anchorX: 'right'\` for left-side text labels.`;
+- For \`angle\`/\`nonreflexangle\`: sweeps anti-clockwise from ray BA to BC (reverse order flips interior/reflex; use \`nonreflexangle\` for ≤180°). Always pass \`orthoType: 'sector'\` or small \`radius\` (0.4–0.6) with low \`fillOpacity\` (e.g. 0.12) to avoid oversized yellow 90° squares. Pass explicit \`name\` or \`withLabel: false\` to avoid auto Greek letters; use \`anchorX: 'right'\` for left-side text labels.
+- Optional simple animation (only when motion clarifies the concept, e.g. moving point, tangent sweep, wave, rotation): call \`animate((t) => { /* t is 0..1; update coords/slider then board.update() */ }, { duration: 4000, loop: true, pingPong: false })\`. It automatically adds Play/Pause and Replay controls — do not write your own \`setInterval\`/\`requestAnimationFrame\` loops.`;
 
 export type ExplanationContentSegment =
   | { type: 'text'; value: string }

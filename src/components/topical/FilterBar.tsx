@@ -281,7 +281,7 @@ const FilterBar: React.FC<FilterBarProps> = ({
           {showDifficultyInfo && (
             <div
               role="note"
-              className="absolute left-0 top-full z-40 mt-2 w-72 rounded-xl border border-gray-200 bg-white p-3 text-xs leading-relaxed text-gray-700 shadow-lg dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200"
+              className="absolute right-0 sm:left-0 sm:right-auto top-full z-40 mt-2 w-64 sm:w-72 max-w-[calc(100vw-2rem)] rounded-xl border border-gray-200 bg-white p-3 text-xs leading-relaxed text-gray-700 shadow-lg dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200"
             >
               <p className="font-semibold text-gray-900 dark:text-gray-100 mb-1">
                 Relative difficulty

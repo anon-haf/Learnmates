@@ -50,22 +50,185 @@ function buildJsxGraphSrcDoc(code: string): string {
       line-height: 1.45;
       white-space: pre-wrap;
     }
+    #jxg-anim-controls {
+      position: fixed;
+      right: 10px;
+      bottom: 10px;
+      display: none;
+      align-items: center;
+      gap: 6px;
+      padding: 4px;
+      border-radius: 9999px;
+      background: rgba(255, 255, 255, 0.92);
+      border: 1px solid #e5e7eb;
+      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+      backdrop-filter: blur(4px);
+      z-index: 20;
+    }
+    #jxg-anim-controls button {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      color: #1f2937;
+      font-family: inherit;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 9999px;
+      cursor: pointer;
+    }
+    #jxg-anim-controls button:hover {
+      background: #f3f4f6;
+    }
+    #jxg-anim-toggle {
+      background: #4f46e5 !important;
+      color: #ffffff !important;
+    }
+    #jxg-anim-toggle:hover {
+      background: #4338ca !important;
+    }
   </style>
 </head>
 <body>
   <div id="jxgbox" class="jxgbox"></div>
+  <div id="jxg-anim-controls" aria-label="Animation controls">
+    <button id="jxg-anim-toggle" type="button">Pause</button>
+    <button id="jxg-anim-restart" type="button">Replay</button>
+  </div>
   <div id="jxg-error" role="alert"></div>
   <script src="${JSXGRAPH_JS_URL}"></script>
   <script>
     (function () {
       var box = document.getElementById('jxgbox');
       var errorEl = document.getElementById('jxg-error');
+      var animControls = document.getElementById('jxg-anim-controls');
+      var animToggle = document.getElementById('jxg-anim-toggle');
+      var animRestart = document.getElementById('jxg-anim-restart');
+      var activeRaf = null;
       function showError(message) {
+        if (activeRaf !== null) {
+          cancelAnimationFrame(activeRaf);
+          activeRaf = null;
+        }
+        if (animControls) animControls.style.display = 'none';
         if (box) box.style.display = 'none';
         if (errorEl) {
           errorEl.style.display = 'block';
           errorEl.textContent = message;
         }
+      }
+      function animate(stepFn, options) {
+        if (typeof stepFn !== 'function') return null;
+        if (activeRaf !== null) {
+          cancelAnimationFrame(activeRaf);
+          activeRaf = null;
+        }
+        var opts = options || {};
+        var duration = Math.max(200, Number(opts.duration) || 4000);
+        var loop = opts.loop !== false;
+        var pingPong = Boolean(opts.pingPong);
+        var autoplay = opts.autoplay !== false;
+        var elapsed = 0;
+        var lastTime = null;
+        var playing = autoplay;
+
+        function computeT(ms) {
+          var cycle = pingPong ? duration * 2 : duration;
+          var pos = loop ? (ms % cycle) : Math.min(ms, cycle);
+          if (pingPong && pos > duration) {
+            return Math.max(0, 1 - (pos - duration) / duration);
+          }
+          return Math.min(1, Math.max(0, pos / duration));
+        }
+
+        function updateLabel() {
+          if (animToggle) animToggle.textContent = playing ? 'Pause' : 'Play';
+        }
+
+        function renderAt(ms) {
+          try {
+            stepFn(computeT(ms));
+            return true;
+          } catch (err) {
+            showError('Animation error: ' + (err && err.message ? err.message : String(err)));
+            return false;
+          }
+        }
+
+        function tick(now) {
+          if (!playing) {
+            activeRaf = null;
+            return;
+          }
+          if (lastTime === null) lastTime = now;
+          elapsed += Math.max(0, now - lastTime);
+          lastTime = now;
+          if (!renderAt(elapsed)) return;
+          var endMs = pingPong ? duration * 2 : duration;
+          if (!loop && elapsed >= endMs) {
+            playing = false;
+            activeRaf = null;
+            updateLabel();
+            return;
+          }
+          activeRaf = requestAnimationFrame(tick);
+        }
+
+        function play() {
+          var endMs = pingPong ? duration * 2 : duration;
+          if (!loop && elapsed >= endMs) elapsed = 0;
+          if (playing) return;
+          playing = true;
+          lastTime = null;
+          updateLabel();
+          activeRaf = requestAnimationFrame(tick);
+        }
+
+        function pause() {
+          playing = false;
+          lastTime = null;
+          if (activeRaf !== null) {
+            cancelAnimationFrame(activeRaf);
+            activeRaf = null;
+          }
+          updateLabel();
+        }
+
+        function restart() {
+          elapsed = 0;
+          lastTime = null;
+          if (!renderAt(0)) return;
+          playing = true;
+          updateLabel();
+          if (activeRaf === null) activeRaf = requestAnimationFrame(tick);
+        }
+
+        if (animControls) animControls.style.display = 'flex';
+        if (animToggle) {
+          animToggle.onclick = function () {
+            if (playing) pause();
+            else play();
+          };
+        }
+        if (animRestart) {
+          animRestart.onclick = function () {
+            restart();
+          };
+        }
+
+        updateLabel();
+        if (!renderAt(0)) return null;
+        if (playing) activeRaf = requestAnimationFrame(tick);
+        return {
+          play: play,
+          pause: pause,
+          restart: restart,
+          setProgress: function (t) {
+            var clamped = Math.min(1, Math.max(0, Number(t) || 0));
+            elapsed = clamped * duration;
+            renderAt(elapsed);
+          }
+        };
       }
       if (typeof window.JXG === 'undefined') {
         showError('Could not load JSXGraph. Check your network connection and try resetting the diagram.');

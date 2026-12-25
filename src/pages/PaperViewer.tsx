@@ -173,13 +173,15 @@ const QuestionNumberJump: React.FC<{
 
 const FULL_PAPER_SIDE_BLANK_PAGES_KEY = 'full-paper-side-blank-pages-v1';
 const FULL_PAPER_BLANK_PAGES_KEY = 'full-paper-blank-pages-v1';
+const URL_SIDE_BLANK_PAGES_KEY = 'topical-side-blank-pages-v1';
+const URL_BLANK_PAGES_KEY = 'topical-blank-pages-v1';
 
 type SideBlankPageMap = Record<number, { left: boolean; right: boolean }>;
 type SideBlankPagesByPaper = Record<string, SideBlankPageMap>;
 
-const loadSideBlankPagesByPaper = (): SideBlankPagesByPaper => {
+const loadSideBlankPagesByKey = (storageKey: string): SideBlankPagesByPaper => {
   try {
-    const raw = localStorage.getItem(FULL_PAPER_SIDE_BLANK_PAGES_KEY);
+    const raw = localStorage.getItem(storageKey);
     if (!raw) return {};
     const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object') return {};
@@ -208,9 +210,9 @@ const loadSideBlankPagesByPaper = (): SideBlankPagesByPaper => {
   }
 };
 
-const loadBlankPagesByPaper = (): Record<string, number> => {
+const loadBlankPagesByKey = (storageKey: string): Record<string, number> => {
   try {
-    const raw = localStorage.getItem(FULL_PAPER_BLANK_PAGES_KEY);
+    const raw = localStorage.getItem(storageKey);
     if (!raw) return {};
     const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object') return {};
@@ -334,26 +336,40 @@ const PaperViewerPage: React.FC = () => {
   // Annotation temp states
   const [annotations, setAnnotations] = useState<Record<string, string>>({});
   const [msAnnotations, setMsAnnotations] = useState<Record<string, string>>({});
-  const [fullPaperBlankPagesByKey, setFullPaperBlankPagesByKey] = useState<Record<string, number>>(loadBlankPagesByPaper);
-  const [fullPaperSideBlankPagesByKey, setFullPaperSideBlankPagesByKey] = useState<SideBlankPagesByPaper>(loadSideBlankPagesByPaper);
+  const [fullPaperBlankPagesByKey, setFullPaperBlankPagesByKey] = useState<Record<string, number>>(
+    () => loadBlankPagesByKey(FULL_PAPER_BLANK_PAGES_KEY)
+  );
+  const [fullPaperSideBlankPagesByKey, setFullPaperSideBlankPagesByKey] = useState<SideBlankPagesByPaper>(
+    () => loadSideBlankPagesByKey(FULL_PAPER_SIDE_BLANK_PAGES_KEY)
+  );
+  const [singleBlankPagesByUrl, setSingleBlankPagesByUrl] = useState<Record<string, number>>(
+    () => loadBlankPagesByKey(URL_BLANK_PAGES_KEY)
+  );
+  const [singleSideBlankPagesByUrl, setSingleSideBlankPagesByUrl] = useState<SideBlankPagesByPaper>(
+    () => loadSideBlankPagesByKey(URL_SIDE_BLANK_PAGES_KEY)
+  );
 
   const fullPaperStorageKey = useMemo(
     () => [level || '', board || '', dataSubject || '', year || '', unit || '', paperKey || ''].join('/'),
     [level, board, dataSubject, year, unit, paperKey]
   );
+  const fullPaperMsStorageKey = `${fullPaperStorageKey}/ms`;
+  const activeFullPaperBlankKey = markSchemeOpenFull && fullPaperMsUrl
+    ? fullPaperMsStorageKey
+    : fullPaperStorageKey;
 
   const fullPaperExtraBlankPages = fullPaperBlankPagesByKey[fullPaperStorageKey] ?? 0;
   const fullPaperSideBlankPages = fullPaperSideBlankPagesByKey[fullPaperStorageKey] ?? {};
 
-  const updateFullPaperExtraBlankPages = useCallback((delta: number) => {
+  const updateFullPaperBlankPagesForKey = useCallback((key: string, delta: number) => {
     setFullPaperBlankPagesByKey(prev => {
-      const current = prev[fullPaperStorageKey] ?? 0;
+      const current = prev[key] ?? 0;
       const nextCount = Math.max(0, current + delta);
       const next = { ...prev };
       if (nextCount === 0) {
-        delete next[fullPaperStorageKey];
+        delete next[key];
       } else {
-        next[fullPaperStorageKey] = nextCount;
+        next[key] = nextCount;
       }
       try {
         localStorage.setItem(FULL_PAPER_BLANK_PAGES_KEY, JSON.stringify(next));
@@ -362,16 +378,17 @@ const PaperViewerPage: React.FC = () => {
       }
       return next;
     });
-  }, [fullPaperStorageKey]);
+  }, []);
 
-  const updateFullPaperSideBlankPage = useCallback((
+  const updateFullPaperSideBlankPageForKey = useCallback((
+    key: string,
     pageNumber: number,
     side: 'left' | 'right',
     enabled: boolean
   ) => {
     setFullPaperSideBlankPagesByKey(previous => {
       const next = { ...previous };
-      const pages = { ...(next[fullPaperStorageKey] ?? {}) };
+      const pages = { ...(next[key] ?? {}) };
       const current = pages[pageNumber] ?? { left: false, right: false };
       const updated = { ...current, [side]: enabled };
       if (!updated.left && !updated.right) {
@@ -380,9 +397,9 @@ const PaperViewerPage: React.FC = () => {
         pages[pageNumber] = updated;
       }
       if (Object.keys(pages).length === 0) {
-        delete next[fullPaperStorageKey];
+        delete next[key];
       } else {
-        next[fullPaperStorageKey] = pages;
+        next[key] = pages;
       }
       try {
         localStorage.setItem(FULL_PAPER_SIDE_BLANK_PAGES_KEY, JSON.stringify(next));
@@ -391,7 +408,69 @@ const PaperViewerPage: React.FC = () => {
       }
       return next;
     });
-  }, [fullPaperStorageKey]);
+  }, []);
+
+  const updateFullPaperExtraBlankPages = useCallback(
+    (delta: number) => updateFullPaperBlankPagesForKey(fullPaperStorageKey, delta),
+    [fullPaperStorageKey, updateFullPaperBlankPagesForKey]
+  );
+
+  const updateFullPaperSideBlankPage = useCallback(
+    (pageNumber: number, side: 'left' | 'right', enabled: boolean) =>
+      updateFullPaperSideBlankPageForKey(fullPaperStorageKey, pageNumber, side, enabled),
+    [fullPaperStorageKey, updateFullPaperSideBlankPageForKey]
+  );
+
+  const updateSingleBlankPagesForUrl = useCallback((docUrl: string, delta: number) => {
+    if (!docUrl) return;
+    setSingleBlankPagesByUrl(prev => {
+      const current = prev[docUrl] ?? 0;
+      const nextCount = Math.max(0, current + delta);
+      const next = { ...prev };
+      if (nextCount === 0) {
+        delete next[docUrl];
+      } else {
+        next[docUrl] = nextCount;
+      }
+      try {
+        localStorage.setItem(URL_BLANK_PAGES_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage quota errors
+      }
+      return next;
+    });
+  }, []);
+
+  const updateSingleSideBlankPageForUrl = useCallback((
+    docUrl: string,
+    pageNumber: number,
+    side: 'left' | 'right',
+    enabled: boolean
+  ) => {
+    if (!docUrl) return;
+    setSingleSideBlankPagesByUrl(previous => {
+      const next = { ...previous };
+      const pages = { ...(next[docUrl] ?? {}) };
+      const current = pages[pageNumber] ?? { left: false, right: false };
+      const updated = { ...current, [side]: enabled };
+      if (!updated.left && !updated.right) {
+        delete pages[pageNumber];
+      } else {
+        pages[pageNumber] = updated;
+      }
+      if (Object.keys(pages).length === 0) {
+        delete next[docUrl];
+      } else {
+        next[docUrl] = pages;
+      }
+      try {
+        localStorage.setItem(URL_SIDE_BLANK_PAGES_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage quota errors
+      }
+      return next;
+    });
+  }, []);
 
   // MCQ checker states
   const [selectedOption, setSelectedOption] = useState<string | null>(null);
@@ -412,6 +491,8 @@ const PaperViewerPage: React.FC = () => {
   const [liveMcqCheckEnabled, setLiveMcqCheckEnabled] = useState(true);
   const [explainButtonTarget, setExplainButtonTarget] = useState<HTMLDivElement | null>(null);
   const [largeViewExplainButtonTarget, setLargeViewExplainButtonTarget] = useState<HTMLDivElement | null>(null);
+  const [largeViewExplanationTarget, setLargeViewExplanationTarget] = useState<HTMLDivElement | null>(null);
+  const [largeViewExplanationOpen, setLargeViewExplanationOpen] = useState(false);
 
   useBodyScrollLock(showLargeView);
 
@@ -1262,6 +1343,13 @@ const PaperViewerPage: React.FC = () => {
                       pdfUrl={singlePaperViewerUrl}
                       type="pdf"
                       prependCambridgeChemSectionB={shouldPrependSectionB && !markSchemeOpen}
+                      extraBlankPages={singleBlankPagesByUrl[singlePaperViewerUrl] ?? 0}
+                      sideBlankPages={singleSideBlankPagesByUrl[singlePaperViewerUrl] ?? {}}
+                      onSideBlankPageChange={(pageNumber, side, enabled) =>
+                        updateSingleSideBlankPageForUrl(singlePaperViewerUrl, pageNumber, side, enabled)
+                      }
+                      onAddBlankPage={() => updateSingleBlankPagesForUrl(singlePaperViewerUrl, 1)}
+                      onRemoveLastBlankPage={() => updateSingleBlankPagesForUrl(singlePaperViewerUrl, -1)}
                       savedAnnotation={markSchemeOpen && currentPdf.msUrl
                         ? msAnnotations[currentPdf.msUrl]
                         : annotations[currentPdf.pdfUrl]}
@@ -1333,6 +1421,8 @@ const PaperViewerPage: React.FC = () => {
                 } satisfies Question]}
                 explainButtonTarget={explainButtonTarget}
                 largeViewExplainButtonTarget={largeViewExplainButtonTarget}
+                largeViewExplanationTarget={largeViewExplanationTarget}
+                onLargeViewExplanationOpenChange={setLargeViewExplanationOpen}
               />
             </div>
           </div>
@@ -1527,7 +1617,7 @@ const PaperViewerPage: React.FC = () => {
                         <span
                           id="generated-paper-recommendation-tooltip"
                           role="tooltip"
-                          className="invisible absolute right-0 top-full z-10 mt-2 w-64 whitespace-normal rounded-lg bg-gray-900 px-3 py-2 text-xs leading-relaxed text-white opacity-0 shadow-lg transition-opacity group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100"
+                          className="invisible absolute right-0 top-full z-10 mt-2 w-64 max-w-[calc(100vw-2rem)] whitespace-normal rounded-lg bg-gray-900 px-3 py-2 text-xs leading-relaxed text-white opacity-0 shadow-lg transition-opacity group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100"
                         >
                           Recommended by Learnmates. Generating from individual questions first can reduce unnecessary pages and keep the paper shorter.
                         </span>
@@ -1559,11 +1649,13 @@ const PaperViewerPage: React.FC = () => {
                           pageBorder
                           pdfUrl={fullPaperViewerUrl}
                           type="pdf"
-                          extraBlankPages={!(markSchemeOpenFull && fullPaperMsUrl) ? fullPaperExtraBlankPages : 0}
-                          sideBlankPages={!(markSchemeOpenFull && fullPaperMsUrl) ? fullPaperSideBlankPages : undefined}
-                          onSideBlankPageChange={!(markSchemeOpenFull && fullPaperMsUrl) ? updateFullPaperSideBlankPage : undefined}
-                          onAddBlankPage={!(markSchemeOpenFull && fullPaperMsUrl) ? () => updateFullPaperExtraBlankPages(1) : undefined}
-                          onRemoveLastBlankPage={!(markSchemeOpenFull && fullPaperMsUrl) ? () => updateFullPaperExtraBlankPages(-1) : undefined}
+                          extraBlankPages={fullPaperBlankPagesByKey[activeFullPaperBlankKey] ?? 0}
+                          sideBlankPages={fullPaperSideBlankPagesByKey[activeFullPaperBlankKey] ?? {}}
+                          onSideBlankPageChange={(pageNumber, side, enabled) =>
+                            updateFullPaperSideBlankPageForKey(activeFullPaperBlankKey, pageNumber, side, enabled)
+                          }
+                          onAddBlankPage={() => updateFullPaperBlankPagesForKey(activeFullPaperBlankKey, 1)}
+                          onRemoveLastBlankPage={() => updateFullPaperBlankPagesForKey(activeFullPaperBlankKey, -1)}
                           savedAnnotation={markSchemeOpenFull && fullPaperMsUrl
                             ? msAnnotations[fullPaperMsUrl]
                             : annotations[fullPaperPdfUrl]}
@@ -1778,11 +1870,22 @@ const PaperViewerPage: React.FC = () => {
                   : (fullPaperPdfUrl || '')}
                 type="pdf"
                 prependCambridgeChemSectionB={shouldPrependSectionB}
-                extraBlankPages={viewMode === 'full' ? fullPaperExtraBlankPages : 0}
-                sideBlankPages={viewMode === 'full' ? fullPaperSideBlankPages : undefined}
-                onSideBlankPageChange={viewMode === 'full' ? updateFullPaperSideBlankPage : undefined}
-                onAddBlankPage={viewMode === 'full' ? () => updateFullPaperExtraBlankPages(1) : undefined}
-                onRemoveLastBlankPage={viewMode === 'full' ? () => updateFullPaperExtraBlankPages(-1) : undefined}
+                extraBlankPages={viewMode === 'full'
+                  ? fullPaperExtraBlankPages
+                  : (singleBlankPagesByUrl[currentPdf?.pdfUrl || ''] ?? 0)}
+                sideBlankPages={viewMode === 'full'
+                  ? fullPaperSideBlankPages
+                  : (singleSideBlankPagesByUrl[currentPdf?.pdfUrl || ''] ?? {})}
+                onSideBlankPageChange={viewMode === 'full'
+                  ? updateFullPaperSideBlankPage
+                  : (pageNumber, side, enabled) =>
+                    updateSingleSideBlankPageForUrl(currentPdf?.pdfUrl || '', pageNumber, side, enabled)}
+                onAddBlankPage={viewMode === 'full'
+                  ? () => updateFullPaperExtraBlankPages(1)
+                  : () => updateSingleBlankPagesForUrl(currentPdf?.pdfUrl || '', 1)}
+                onRemoveLastBlankPage={viewMode === 'full'
+                  ? () => updateFullPaperExtraBlankPages(-1)
+                  : () => updateSingleBlankPagesForUrl(currentPdf?.pdfUrl || '', -1)}
                 savedAnnotation={viewMode === 'single'
                   ? (currentPdf ? annotations[currentPdf.pdfUrl] : undefined)
                   : (fullPaperPdfUrl ? annotations[fullPaperPdfUrl] : undefined)}
@@ -1798,7 +1901,7 @@ const PaperViewerPage: React.FC = () => {
 
             {(
               (viewMode === 'single' && (
-                (markSchemeOpen && currentPdf?.msUrl) || currentPdf?.mcqAnswer
+                (markSchemeOpen && currentPdf?.msUrl && !largeViewExplanationOpen) || currentPdf?.mcqAnswer || largeViewExplanationOpen
               )) ||
               (viewMode === 'full' && markSchemeOpenFull && fullPaperMsUrl)
             ) && (
@@ -1806,15 +1909,17 @@ const PaperViewerPage: React.FC = () => {
                 value={largeViewPanelHeight}
                 onChange={setLargeViewPanelHeight}
                 panelLabel={
-                  (viewMode === 'single' && currentPdf?.mcqAnswer) ||
-                  (viewMode === 'full' && papers.some(paper => paper.mcqAnswer) && mcqPanelOpenFull)
-                    ? 'MCQ checker'
-                    : 'Mark scheme'
+                  viewMode === 'single' && largeViewExplanationOpen
+                    ? 'Explanation'
+                    : (viewMode === 'single' && currentPdf?.mcqAnswer) ||
+                      (viewMode === 'full' && papers.some(paper => paper.mcqAnswer) && mcqPanelOpenFull)
+                      ? 'MCQ checker'
+                      : 'Mark scheme'
                 }
               />
             )}
 
-            {viewMode === 'single' && markSchemeOpen && currentPdf?.msUrl && (
+            {viewMode === 'single' && markSchemeOpen && currentPdf?.msUrl && !largeViewExplanationOpen && (
               <div
                 className="flex-[0_0_var(--expanded-panel-height)] lg:flex-1 relative bg-[#0a1628] flex flex-col min-h-0 min-w-0 border-t lg:border-t-0 lg:border-l border-[#1a2d47]"
                 style={{ '--expanded-panel-height': `${largeViewPanelHeight}%` } as React.CSSProperties}
@@ -1831,6 +1936,18 @@ const PaperViewerPage: React.FC = () => {
                   />
                 </div>
               </div>
+            )}
+
+            {viewMode === 'single' && (
+              <div
+                ref={setLargeViewExplanationTarget}
+                className={
+                  largeViewExplanationOpen
+                    ? 'flex-[0_0_var(--expanded-panel-height)] lg:flex-1 relative bg-[#0a1628] text-gray-100 flex flex-col min-h-0 min-w-0 border-t lg:border-t-0 lg:border-l border-blue-400/30 lg:border-[#1a2d47] overflow-hidden'
+                    : 'hidden'
+                }
+                style={{ '--expanded-panel-height': `${largeViewPanelHeight}%` } as React.CSSProperties}
+              />
             )}
 
             {viewMode === 'full' && markSchemeOpenFull && fullPaperMsUrl && (

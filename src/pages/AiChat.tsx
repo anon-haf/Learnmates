@@ -34,6 +34,9 @@ import { deriveMarkSchemeUrl } from '../utils/quizLoader';
 import NibrasAnimatedMark from '../components/NibrasAnimatedMark';
 import NibrasUsageIndicator from '../components/NibrasUsageIndicator';
 import { useNibrasUsage } from '../hooks/useNibrasUsage';
+import { useUserRole } from '../hooks/useUserRole';
+import { ADMIN_JSXGRAPH_PROMPT } from '../utils/topicalExplanation';
+import TopicalJsxGraphBlock from '../components/topical/TopicalJsxGraphBlock';
 import { getSubjectQualificationCode } from '../data/examTimings';
 import katex from 'katex';
 import 'katex/dist/katex.min.css';
@@ -334,9 +337,26 @@ function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, char => escapedCharacters[char]);
 }
 
-function formatAnswer(raw: string): { html: string; pastPaperPaths: string[] } {
+function formatAnswer(raw: string): {
+  html: string;
+  pastPaperPaths: string[];
+  jsxGraphBlocks: { title?: string; code: string }[];
+} {
   const pastPaperPaths: string[] = [];
+  const jsxGraphBlocks: { title?: string; code: string }[] = [];
   raw = raw.replace(/\r\n?/g, '\n');
+
+  // Extract JSXGraph blocks before math/markdown so JS syntax is never modified
+  raw = raw.replace(
+    /```jsxgraph(?:\s+title=["']([^"']*)["'])?[ \t]*\n([\s\S]*?)```/gi,
+    (_match, title: string | undefined, code: string) => {
+      const trimmedCode = code.trim();
+      if (!trimmedCode) return '';
+      jsxGraphBlocks.push({ title: title?.trim() || undefined, code: trimmedCode });
+      return `%%JSXGRAPH_${jsxGraphBlocks.length - 1}%%`;
+    },
+  );
+
   raw = raw.replace(/\[\[(?:pp:)?(.+?)\]\]/g, (_match, source: string) => {
     pastPaperPaths.push(source.trim());
     return `%%PAST_PAPER_${pastPaperPaths.length - 1}%%`;
@@ -464,7 +484,7 @@ function formatAnswer(raw: string): { html: string; pastPaperPaths: string[] } {
     return prefix + p.html + suffix;
   });
 
-  return { html, pastPaperPaths };
+  return { html, pastPaperPaths, jsxGraphBlocks };
 }
 
 const MAX_QUESTION_LENGTH = 4000;
@@ -606,6 +626,8 @@ const AiChat: React.FC = () => {
   const [selectedBoard, setSelectedBoard] = useState<'cambridge' | 'edexcel'>('cambridge');
   const loadingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const { user: authUser, loading: authLoading } = useAuth();
+  const { role: userRole } = useUserRole(authUser?.id);
+  const isAdminOrStaff = userRole === 'admin' || userRole === 'staff';
   const nibrasUsage = useNibrasUsage(Boolean(authUser));
   useEffect(() => {
     setSelectedUnit('');
@@ -1117,9 +1139,12 @@ const AiChat: React.FC = () => {
     const formData = new FormData();
     formData.append('subject', activeSubjectValue);
     if (selectedUnit) formData.append('unit', selectedUnit);
-    const requestQuestion = conversationContext
+    const questionBody = conversationContext
       ? `Earlier conversation for context:\n${conversationContext}\n\nCurrent request:\n${question || 'Please help with the attached files.'}`
       : question;
+    const requestQuestion = isAdminOrStaff
+      ? `${ADMIN_JSXGRAPH_PROMPT}\n\n${questionBody}`
+      : questionBody;
     formData.append('question', requestQuestion);
     files.forEach(file => formData.append('files', file, file.name));
 
@@ -2156,7 +2181,7 @@ const AiChat: React.FC = () => {
                 const visibleText =
                   isBot && msg.displayedLen !== undefined ? msg.text.slice(0, msg.displayedLen) : msg.text;
                 const formattedAnswer = isBot && !msg.isError ? formatAnswer(visibleText) : null;
-                const answerParts = formattedAnswer?.html.split(/(%%PAST_PAPER_\d+%%)/g) || [];
+                const answerParts = formattedAnswer?.html.split(/(%%PAST_PAPER_\d+%%|%%JSXGRAPH_\d+%%)/g) || [];
                 const responseSeconds = msg.response?.seconds
                   ?? (msg.response?.timing_ms?.total === undefined ? undefined : msg.response.timing_ms.total / 1000);
 
@@ -2248,6 +2273,18 @@ const AiChat: React.FC = () => {
                                   </div>
                                 )}
                                 {answerParts.map((part, partIndex) => {
+                                  const jsxGraphMatch = part.match(/^%%JSXGRAPH_(\d+)%%$/);
+                                  if (jsxGraphMatch && formattedAnswer) {
+                                    const block = formattedAnswer.jsxGraphBlocks[Number(jsxGraphMatch[1])];
+                                    if (!block) return null;
+                                    return (
+                                      <TopicalJsxGraphBlock
+                                        key={`${msg.id}-jsxgraph-${jsxGraphMatch[1]}`}
+                                        code={block.code}
+                                        title={block.title}
+                                      />
+                                    );
+                                  }
                                   const paperMatch = part.match(/^%%PAST_PAPER_(\d+)%%$/);
                                   if (paperMatch && formattedAnswer) {
                                     const paper = getPastPaperDocument(

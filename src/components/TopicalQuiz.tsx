@@ -158,6 +158,8 @@ interface SingleQuizProps {
   explanationOnly?: boolean;
   explainButtonTarget?: HTMLElement | null;
   largeViewExplainButtonTarget?: HTMLElement | null;
+  largeViewExplanationTarget?: HTMLElement | null;
+  onLargeViewExplanationOpenChange?: (open: boolean) => void;
   largeViewActive?: boolean;
   showUnitTags?: boolean; // Show unit tags for each question when true
   isLoading?: boolean; // Indicates if more questions are still loading
@@ -1545,9 +1547,25 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
   const largeViewExplainButtonTarget = !isQuizMenu && 'largeViewExplainButtonTarget' in props
     ? props.largeViewExplainButtonTarget
     : null;
+  const largeViewExplanationTarget = !isQuizMenu && 'largeViewExplanationTarget' in props
+    ? props.largeViewExplanationTarget
+    : null;
+  const onLargeViewExplanationOpenChange = !isQuizMenu && 'onLargeViewExplanationOpenChange' in props
+    ? props.onLargeViewExplanationOpenChange
+    : undefined;
   const explainButtonTarget = !isQuizMenu && 'explainButtonTarget' in props
     ? props.explainButtonTarget
     : null;
+
+  useEffect(() => {
+    onLargeViewExplanationOpenChange?.(Boolean(isLargeViewActive && explanationSheetOpen));
+  }, [explanationSheetOpen, isLargeViewActive, onLargeViewExplanationOpenChange]);
+
+  useEffect(() => {
+    return () => {
+      onLargeViewExplanationOpenChange?.(false);
+    };
+  }, [onLargeViewExplanationOpenChange]);
   const renderExplainButton = (openExplanationSheet = false) => {
     const isExplaining = explainingQuestionId !== null;
     const isChecking = checkingQuestionId !== null;
@@ -1559,6 +1577,7 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
           if (openExplanationSheet) {
             setExplanationSheetOpen(true);
             setExplanationSheetMinimized(false);
+            setNonMcqSidebarOpen(false);
             if (currentQ && !currentExplanation && explainingQuestionId !== currentQ.id) {
               void handleExplain(currentQ);
             }
@@ -1588,6 +1607,7 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
               if (openExplanationSheet) {
                 setExplanationSheetOpen(true);
                 setExplanationSheetMinimized(false);
+                setNonMcqSidebarOpen(false);
               }
               if (currentQ) {
                 void handleCheck(currentQ);
@@ -1627,103 +1647,141 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
     }
     setIsDraggingExplanationSheet(false);
   };
-  const renderExplanationSheet = () => isLargeViewActive && explanationSheetOpen && currentQ && createPortal(
-    <motion.section
-      initial={{ y: '100%' }}
-      animate={{ y: 0 }}
-      exit={{ y: '100%' }}
-      transition={{ type: 'spring', damping: 30, stiffness: 280 }}
-      aria-label="Question explanation"
-      style={!explanationSheetMinimized && explanationSheetHeightDvh !== null
-        ? { height: `${explanationSheetHeightDvh}dvh` }
-        : undefined}
-      className={`fixed inset-x-0 bottom-0 z-[120] mx-auto flex max-h-[85dvh] flex-col overflow-hidden border-t border-blue-400/30 bg-[#0a1628]/[.98] text-gray-100 shadow-[0_-12px_40px_rgba(0,0,0,0.35)] backdrop-blur-md ${
-        isDraggingExplanationSheet ? '' : 'transition-[height]'
-      } ${
-        explanationSheetMinimized
-          ? 'h-auto'
-          : explanationSheetHeightDvh === null
-            ? 'min-h-[112px] h-[min(60dvh,520px)]'
-            : 'min-h-[112px]'
-      }`}
-    >
-      <div
-        role="separator"
-        aria-orientation="horizontal"
-        aria-label="Resize explanation panel height"
-        aria-valuemin={18}
-        aria-valuemax={85}
-        aria-valuenow={Math.round(explanationSheetMinimized ? 10 : (explanationSheetHeightDvh ?? 60))}
-        tabIndex={0}
-        onPointerDown={handleSheetResizePointerDown}
-        onPointerMove={handleSheetResizePointerMove}
-        onPointerUp={handleSheetResizePointerEnd}
-        onPointerCancel={handleSheetResizePointerEnd}
-        onKeyDown={event => {
-          const current = explanationSheetHeightDvh ?? 60;
-          if (event.key === 'ArrowUp' || event.key === 'ArrowRight') {
-            event.preventDefault();
-            if (explanationSheetMinimized) setExplanationSheetMinimized(false);
-            setExplanationSheetHeightDvh(Math.min(85, current + 5));
-          } else if (event.key === 'ArrowDown' || event.key === 'ArrowLeft') {
-            event.preventDefault();
-            setExplanationSheetHeightDvh(Math.max(18, current - 5));
-          }
-        }}
-        className="flex h-5 w-full shrink-0 touch-none cursor-row-resize items-center justify-center bg-transparent focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-400"
-        title="Drag up or down to resize explanation"
-      >
-        <span className="h-1 w-12 rounded-full bg-gray-500/80" />
-      </div>
-      <div
-        onPointerDown={handleSheetResizePointerDown}
-        onPointerMove={handleSheetResizePointerMove}
-        onPointerUp={handleSheetResizePointerEnd}
-        onPointerCancel={handleSheetResizePointerEnd}
-        className="flex shrink-0 touch-none cursor-row-resize items-center justify-between border-b border-[#1a2d47] px-4 pb-2.5 pt-1"
-      >
-        <h2 className="text-sm font-semibold text-gray-100">
-          {(currentCheckResult || currentCheckError || checkingQuestionId === currentQ.id) &&
-            (currentExplanation || currentExplanationError || explainingQuestionId === currentQ.id)
-            ? 'Explanation & Check'
-            : (currentCheckResult || currentCheckError || checkingQuestionId === currentQ.id)
-              ? 'Check Result'
-              : 'Explanation'}
-        </h2>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setExplanationSheetMinimized(value => !value)}
-            className="rounded-md p-1.5 text-gray-300 transition-colors hover:bg-gray-700 hover:text-white"
-            aria-label={explanationSheetMinimized ? 'Expand explanation' : 'Minimize explanation'}
-            title={explanationSheetMinimized ? 'Expand explanation' : 'Minimize explanation'}
-          >
-            {explanationSheetMinimized
-              ? <ChevronUp className="h-4 w-4" />
-              : <ChevronDown className="h-4 w-4" />}
-          </button>
-          <button
-            type="button"
-            onClick={() => setExplanationSheetOpen(false)}
-            className="rounded-md p-1.5 text-gray-300 transition-colors hover:bg-gray-700 hover:text-white"
-            aria-label="Close explanation"
-            title="Close explanation"
-          >
-            <X className="h-4 w-4" />
-          </button>
+  const renderExplanationPanelBody = () => {
+    if (!currentQ) return null;
+    return (
+      <>
+        <div
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label="Resize explanation panel height"
+          aria-valuemin={18}
+          aria-valuemax={85}
+          aria-valuenow={Math.round(explanationSheetMinimized ? 10 : (explanationSheetHeightDvh ?? 45))}
+          tabIndex={0}
+          onPointerDown={handleSheetResizePointerDown}
+          onPointerMove={handleSheetResizePointerMove}
+          onPointerUp={handleSheetResizePointerEnd}
+          onPointerCancel={handleSheetResizePointerEnd}
+          onKeyDown={event => {
+            const current = explanationSheetHeightDvh ?? 45;
+            if (event.key === 'ArrowUp' || event.key === 'ArrowRight') {
+              event.preventDefault();
+              if (explanationSheetMinimized) setExplanationSheetMinimized(false);
+              setExplanationSheetHeightDvh(Math.min(85, current + 5));
+            } else if (event.key === 'ArrowDown' || event.key === 'ArrowLeft') {
+              event.preventDefault();
+              setExplanationSheetHeightDvh(Math.max(18, current - 5));
+            }
+          }}
+          className="flex lg:hidden h-5 w-full shrink-0 touch-none cursor-row-resize items-center justify-center bg-transparent focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-400"
+          title="Drag up or down to resize explanation"
+        >
+          <span className="h-1 w-12 rounded-full bg-gray-500/80" />
         </div>
-      </div>
-      {!explanationSheetMinimized && (
-        <div className="lm-scrollbar-dark flex-1 overflow-y-auto p-4">
-          {renderExplanationContent('zoomed')}
-          {!explainingQuestionId && !checkingQuestionId && !isAskingFollowUp && !currentExplanation && !currentExplanationError && !currentCheckResult && !currentCheckError && (
-            <p className="text-sm text-gray-400">Use Explanation in the side panel to get a step-by-step answer.</p>
-          )}
+        <div
+          onPointerDown={handleSheetResizePointerDown}
+          onPointerMove={handleSheetResizePointerMove}
+          onPointerUp={handleSheetResizePointerEnd}
+          onPointerCancel={handleSheetResizePointerEnd}
+          className="flex shrink-0 touch-none cursor-row-resize lg:cursor-default items-center justify-between border-b border-[#1a2d47] px-4 py-2.5"
+        >
+          <h2 className="text-sm font-semibold text-gray-100">
+            {(currentCheckResult || currentCheckError || checkingQuestionId === currentQ.id) &&
+              (currentExplanation || currentExplanationError || explainingQuestionId === currentQ.id)
+              ? 'Explanation & Check'
+              : (currentCheckResult || currentCheckError || checkingQuestionId === currentQ.id)
+                ? 'Check Result'
+                : 'Explanation'}
+          </h2>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setExplanationSheetMinimized(value => !value)}
+              className="lg:hidden rounded-md p-1.5 text-gray-300 transition-colors hover:bg-gray-700 hover:text-white"
+              aria-label={explanationSheetMinimized ? 'Expand explanation' : 'Minimize explanation'}
+              title={explanationSheetMinimized ? 'Expand explanation' : 'Minimize explanation'}
+            >
+              {explanationSheetMinimized
+                ? <ChevronUp className="h-4 w-4" />
+                : <ChevronDown className="h-4 w-4" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => setExplanationSheetOpen(false)}
+              className="rounded-md p-1.5 text-gray-300 transition-colors hover:bg-gray-700 hover:text-white"
+              aria-label="Close explanation"
+              title="Close explanation"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
-      )}
-    </motion.section>,
-    document.body
-  );
+        {!explanationSheetMinimized && (
+          <div className="lm-scrollbar-dark flex-1 min-h-0 overflow-y-auto p-4">
+            {renderExplanationContent('zoomed')}
+            {!explainingQuestionId && !checkingQuestionId && !isAskingFollowUp && !currentExplanation && !currentExplanationError && !currentCheckResult && !currentCheckError && (
+              <p className="text-sm text-gray-400">Use Explanation in the side panel to get a step-by-step answer.</p>
+            )}
+          </div>
+        )}
+      </>
+    );
+  };
+
+  const renderDockedExplanationPanel = () => {
+    if (!isLargeViewActive || !explanationSheetOpen || !currentQ) return null;
+    const heightStyle = !explanationSheetMinimized && explanationSheetHeightDvh !== null
+      ? ({ '--explanation-sheet-height': `${explanationSheetHeightDvh}dvh` } as React.CSSProperties)
+      : ({ '--explanation-sheet-height': '45%' } as React.CSSProperties);
+
+    return (
+      <section
+        aria-label="Question explanation"
+        style={heightStyle}
+        className={`relative z-20 flex min-w-0 flex-col overflow-hidden border-t border-blue-400/30 bg-[#0a1628] text-gray-100 lg:flex-1 lg:h-auto lg:min-h-0 lg:border-t-0 lg:border-l lg:border-[#1a2d47] ${
+          isDraggingExplanationSheet ? '' : 'transition-[height]'
+        } ${
+          explanationSheetMinimized
+            ? 'h-auto shrink-0'
+            : 'flex-[0_0_var(--explanation-sheet-height)] min-h-[112px] max-h-[85dvh] lg:max-h-none'
+        }`}
+      >
+        {renderExplanationPanelBody()}
+      </section>
+    );
+  };
+
+  const renderExplanationSheet = () => {
+    if (!isLargeViewActive || !explanationSheetOpen || !currentQ) return null;
+    if (largeViewExplanationTarget) {
+      return createPortal(renderExplanationPanelBody(), largeViewExplanationTarget);
+    }
+    return createPortal(
+      <motion.section
+        initial={{ y: '100%' }}
+        animate={{ y: 0 }}
+        exit={{ y: '100%' }}
+        transition={{ type: 'spring', damping: 30, stiffness: 280 }}
+        aria-label="Question explanation"
+        style={!explanationSheetMinimized && explanationSheetHeightDvh !== null
+          ? { height: `${explanationSheetHeightDvh}dvh` }
+          : undefined}
+        className={`fixed inset-x-0 bottom-0 z-[120] mx-auto flex max-h-[85dvh] flex-col overflow-hidden border-t border-blue-400/30 bg-[#0a1628]/[.98] text-gray-100 shadow-[0_-12px_40px_rgba(0,0,0,0.35)] backdrop-blur-md ${
+          isDraggingExplanationSheet ? '' : 'transition-[height]'
+        } ${
+          explanationSheetMinimized
+            ? 'h-auto'
+            : explanationSheetHeightDvh === null
+              ? 'min-h-[112px] h-[min(60dvh,520px)]'
+              : 'min-h-[112px]'
+        }`}
+      >
+        {renderExplanationPanelBody()}
+      </motion.section>,
+      document.body
+    );
+  };
 
   if (!isQuizMenu && 'explanationOnly' in props && props.explanationOnly && currentQ) {
     return (
@@ -2462,7 +2520,6 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
       </div>
         </>
       )}
-      {renderExplanationSheet()}
       <ReportModal isOpen={isReportModalOpen} onClose={() => setIsReportModalOpen(false)} question={currentQ} />
       <SignInPromptModal isOpen={isSignInPromptOpen} onClose={() => setIsSignInPromptOpen(false)} />
       <ReferencePopup
@@ -2736,7 +2793,7 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
             )}
 
             {/* Mark Scheme Viewer (side-by-side like PaperViewer) */}
-            {showMarkScheme && currentQ.markScheme && (
+            {showMarkScheme && currentQ.markScheme && !(isLargeViewActive && explanationSheetOpen) && (
               <div className="flex-1 relative bg-[#0a1628] flex flex-col min-h-0 min-w-0 border-t lg:border-t-0 lg:border-l border-[#1a2d47]">
                 <div className="flex-1 relative min-h-0">
                   <UniversalDocumentViewer
@@ -2750,6 +2807,9 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
                 </div>
               </div>
             )}
+
+            {/* Explanation & Check panel (replaces mark scheme slot) */}
+            {renderDockedExplanationPanel()}
 
             {/* Sidebar (MCQ Options & Navigation) */}
             {currentQ.mcqAnswer && (

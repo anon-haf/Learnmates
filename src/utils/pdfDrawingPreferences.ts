@@ -14,12 +14,11 @@ export const PDF_PEN_SIZE_STEP = 1;
 
 /**
  * Convert the slider value (1–20) to PDF user-space stroke units.
- * Sizes 1 and 2 map to finer strokes while 3–20 stay 1:1.
+ * Keeps size 1 at 0.5 and scales sizes 2–20 smoothly in 0.5-unit steps.
  */
 export function penSizeToStrokeUnits(size: number): number {
   if (size <= 1) return 0.5;
-  if (size === 2) return 1.25;
-  return size;
+  return size * 0.5;
 }
 
 const STORAGE_KEY = 'learnmates_pdf_drawing_preferences';

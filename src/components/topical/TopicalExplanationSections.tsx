@@ -177,6 +177,23 @@ const TopicalExplanationSections: React.FC<TopicalExplanationSectionsProps> = ({
       return Number(rightIsCorrect) - Number(leftIsCorrect);
     });
   }, [correct, isMcq, sections]);
+  const totalCheckMark = useMemo(() => {
+    if (!isCheck) return null;
+    let gainedSum = 0;
+    let totalSum = 0;
+    let hasAny = false;
+    for (const section of orderedSections) {
+      if (!section.mark) continue;
+      const ratioMatch = section.mark.match(/(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)/);
+      if (!ratioMatch) continue;
+      gainedSum += Number(ratioMatch[1]);
+      totalSum += Number(ratioMatch[2]);
+      hasAny = true;
+    }
+    if (!hasAny) return null;
+    const formatNum = (n: number) => Number.isInteger(n) ? String(n) : String(Number(n.toFixed(2)));
+    return `${formatNum(gainedSum)} / ${formatNum(totalSum)}`;
+  }, [isCheck, orderedSections]);
   const [openSections, setOpenSections] = useState<Set<number>>(() =>
     new Set(sections.flatMap((section, index) =>
       section.kind === 'answer' || (!isCheck && section.mark) ? [index] : [])),
@@ -211,9 +228,16 @@ const TopicalExplanationSections: React.FC<TopicalExplanationSectionsProps> = ({
           : 'mt-3 rounded-xl border border-blue-200 bg-blue-50/70 p-3 dark:border-blue-900 dark:bg-blue-950/30'
       }
     >
-      <h4 className="mb-2 text-sm font-semibold text-gray-900 dark:text-gray-100">
-        {title ?? (isCheck ? 'Check Result' : 'Explanation')}
-      </h4>
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <h4 className="text-sm font-semibold text-gray-900 dark:text-gray-100">
+          {title ?? (isCheck ? 'Check Result' : 'Explanation')}
+        </h4>
+        {totalCheckMark && (
+          <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${getMarkBadgeClass(totalCheckMark)}`}>
+            Total: {totalCheckMark}
+          </span>
+        )}
+      </div>
       <div className="flex flex-col gap-2">
         {orderedSections.map((section, index) => {
           const isOpen = openSections.has(index);
