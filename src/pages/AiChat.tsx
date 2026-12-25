@@ -346,14 +346,15 @@ function formatAnswer(raw: string): {
   const jsxGraphBlocks: { title?: string; code: string }[] = [];
   raw = raw.replace(/\r\n?/g, '\n');
 
-  // Extract JSXGraph blocks before math/markdown so JS syntax is never modified
+  // Extract JSXGraph blocks before math/markdown so JS syntax is never modified.
+  // Use an underscore-free placeholder so the subscript regex cannot alter it.
   raw = raw.replace(
     /```jsxgraph(?:\s+title=["']([^"']*)["'])?[ \t]*\n([\s\S]*?)```/gi,
     (_match, title: string | undefined, code: string) => {
       const trimmedCode = code.trim();
       if (!trimmedCode) return '';
       jsxGraphBlocks.push({ title: title?.trim() || undefined, code: trimmedCode });
-      return `%%JSXGRAPH_${jsxGraphBlocks.length - 1}%%`;
+      return `JSXGRAPHPLACEHOLDER${jsxGraphBlocks.length - 1}END`;
     },
   );
 
@@ -840,11 +841,25 @@ const AiChat: React.FC = () => {
   };
 
   const startTypewriter = useCallback((msgId: string, fullText: string) => {
+    // Jump past fenced jsxgraph blocks so diagrams load immediately instead of typing code
+    const jsxGraphRanges: Array<{ start: number; end: number }> = [];
+    const jsxGraphBlockRegex = /```jsxgraph(?:\s+title=["'][^"']*["'])?[ \t]*\r?\n[\s\S]*?```/gi;
+    let match: RegExpExecArray | null;
+    while ((match = jsxGraphBlockRegex.exec(fullText)) !== null) {
+      jsxGraphRanges.push({ start: match.index, end: match.index + match[0].length });
+    }
+
     let charIdx = 0;
     const CHARS_PER_TICK = 3;
     const TICK_MS = 18;
     const tick = () => {
       charIdx = Math.min(charIdx + CHARS_PER_TICK, fullText.length);
+      for (const range of jsxGraphRanges) {
+        if (charIdx > range.start && charIdx < range.end) {
+          charIdx = range.end;
+          break;
+        }
+      }
       setMessages((prev) =>
         prev.map((m) => (m.id === msgId ? { ...m, displayedLen: charIdx } : m))
       );
@@ -2181,7 +2196,7 @@ const AiChat: React.FC = () => {
                 const visibleText =
                   isBot && msg.displayedLen !== undefined ? msg.text.slice(0, msg.displayedLen) : msg.text;
                 const formattedAnswer = isBot && !msg.isError ? formatAnswer(visibleText) : null;
-                const answerParts = formattedAnswer?.html.split(/(%%PAST_PAPER_\d+%%|%%JSXGRAPH_\d+%%)/g) || [];
+                const answerParts = formattedAnswer?.html.split(/(%%PAST_PAPER_\d+%%|JSXGRAPHPLACEHOLDER\d+END)/g) || [];
                 const responseSeconds = msg.response?.seconds
                   ?? (msg.response?.timing_ms?.total === undefined ? undefined : msg.response.timing_ms.total / 1000);
 
@@ -2273,7 +2288,7 @@ const AiChat: React.FC = () => {
                                   </div>
                                 )}
                                 {answerParts.map((part, partIndex) => {
-                                  const jsxGraphMatch = part.match(/^%%JSXGRAPH_(\d+)%%$/);
+                                  const jsxGraphMatch = part.match(/^JSXGRAPHPLACEHOLDER(\d+)END$/);
                                   if (jsxGraphMatch && formattedAnswer) {
                                     const block = formattedAnswer.jsxGraphBlocks[Number(jsxGraphMatch[1])];
                                     if (!block) return null;
