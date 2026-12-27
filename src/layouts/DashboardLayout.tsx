@@ -31,6 +31,7 @@ import { fetchProfile } from "../utils/profileSync";
 import NibrasIcon from "../assets/logos/nibras.svg?react";
 import { useLockInSession } from "../components/lock-in/LockInContext";
 import { NotificationButton, RateUsModal } from "../notifications";
+import { useUserRole } from "../hooks/useUserRole";
 
 interface DashboardLayoutProps {
   children: ReactNode;
@@ -313,6 +314,14 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
   const [rateUsOpen, setRateUsOpen] = useState(false);
   const [displayName, setDisplayName] = useState("Student");
   const [username, setUsername] = useState<string | null>(null);
+  const { role: userRole } = useUserRole(authUser?.id);
+  const isStaff = userRole === "admin" || userRole === "staff";
+  const visibleNavItems = isStaff
+    ? [
+        ...navItems,
+        { name: "Staff Chat", href: "/admin/chat", icon: MessageCircle },
+      ]
+    : navItems;
 
   const { sessionState, currentDevice, updateSessionState, endSessionContext } =
     useLockInSession();
@@ -423,7 +432,7 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
         </div>
 
         <nav className="flex-1 px-2 py-6 space-y-2">
-          {navItems.map((item) => {
+          {visibleNavItems.map((item) => {
             const Icon = item.icon;
             const active = isActive(item.href);
 
@@ -529,7 +538,7 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
                 </button>
               </div>
               <nav className="flex-1 px-4 py-6 space-y-1">
-                {navItems.map((item) => {
+                {visibleNavItems.map((item) => {
                   const Icon = item.icon;
 
                   if (item.disabled) {

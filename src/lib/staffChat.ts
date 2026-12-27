@@ -1,0 +1,462 @@
+import { supabase } from './supabaseClient';
+
+export const STAFF_CHAT_BUCKET = 'staff-chat-attachments';
+
+// Enforced client-side limits (DB + Storage bucket also enforce 10 MB hard limit)
+export const MAX_IMAGE_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
+export const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
+export const MAX_ATTACHMENTS_PER_MESSAGE = 4;
+
+export const ALLOWED_IMAGE_MIME_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/gif',
+  'image/webp',
+]);
+
+export const ALLOWED_FILE_MIME_TYPES = new Set([
+  ...ALLOWED_IMAGE_MIME_TYPES,
+  'application/pdf',
+  'text/plain',
+  'text/csv',
+  'application/zip',
+  'application/x-zip-compressed',
+  'application/msword',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.ms-excel',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+]);
+
+export const FILE_INPUT_ACCEPT = [
+  'image/png',
+  'image/jpeg',
+  'image/gif',
+  'image/webp',
+  'application/pdf',
+  '.txt',
+  '.csv',
+  '.zip',
+  '.doc',
+  '.docx',
+  '.xls',
+  '.xlsx',
+].join(',');
+
+export type ConversationKind = 'staff_channel' | 'staff_dm' | 'support';
+export type TicketStatus = 'open' | 'pending' | 'resolved';
+
+export interface StaffMember {
+  user_id: string;
+  role: string;
+  name: string;
+  username: string | null;
+  avatar_url: string | null;
+}
+
+export interface StaffConversationMember {
+  conversation_id: string;
+  user_id: string;
+  last_read_at: string | null;
+  joined_at: string;
+}
+
+export interface StaffConversation {
+  id: string;
+  kind: ConversationKind;
+  title: string | null;
+  dm_key: string | null;
+  customer_user_id: string | null;
+  customer_label: string | null;
+  report_id: number | null;
+  status: TicketStatus;
+  created_by: string | null;
+  last_message_at: string;
+  last_message_preview: string | null;
+  created_at: string;
+  updated_at: string;
+  members?: StaffConversationMember[];
+}
+
+export interface StaffAttachment {
+  id: string;
+  message_id: string;
+  conversation_id: string;
+  storage_path: string;
+  file_name: string;
+  mime_type: string;
+  size_bytes: number;
+  is_image: boolean;
+  created_at: string;
+  signedUrl?: string;
+}
+
+export interface StaffMessage {
+  id: string;
+  conversation_id: string;
+  sender_id: string | null;
+  sender_type: 'staff' | 'user' | 'system';
+  sender_name: string | null;
+  body: string | null;
+  reply_to_id: string | null;
+  created_at: string;
+  edited_at: string | null;
+  deleted_at: string | null;
+  attachments: StaffAttachment[];
+}
+
+export interface ReportItem {
+  id: number;
+  user_id: string | null;
+  url: string;
+  description: string | null;
+  created_at: string;
+}
+
+export function isImageFile(file: File | { type?: string; name?: string }): boolean {
+  if (file.type && ALLOWED_IMAGE_MIME_TYPES.has(file.type)) return true;
+  if (file.type && file.type.startsWith('image/')) return true;
+  const name = file.name?.toLowerCase() ?? '';
+  return /\.(png|jpe?g|gif|webp)$/.test(name);
+}
+
+export function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export function validateAttachmentFile(file: File): string | null {
+  if (file.size <= 0) {
+    return `"${file.name}" is empty.`;
+  }
+
+  const mime = file.type || '';
+  if (mime && !ALLOWED_FILE_MIME_TYPES.has(mime)) {
+    return `"${file.name}" has an unsupported file type (${mime}).`;
+  }
+
+  const image = isImageFile(file);
+  if (image && file.size > MAX_IMAGE_SIZE_BYTES) {
+    return `"${file.name}" exceeds the 5 MB image limit (${formatFileSize(file.size)}).`;
+  }
+
+  if (file.size > MAX_FILE_SIZE_BYTES) {
+    return `"${file.name}" exceeds the 10 MB file limit (${formatFileSize(file.size)}).`;
+  }
+
+  return null;
+}
+
+function sanitizeFileName(name: string): string {
+  return name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120);
+}
+
+export function getConversationDisplayName(
+  conversation: StaffConversation,
+  currentUserId: string | undefined,
+  staffById: Map<string, StaffMember>,
+): string {
+  if (conversation.kind === 'staff_dm') {
+    const otherMember = conversation.members?.find((m) => m.user_id !== currentUserId);
+    if (otherMember) {
+      const other = staffById.get(otherMember.user_id);
+      if (other) return other.name;
+    }
+    if (conversation.dm_key && currentUserId) {
+      const otherId = conversation.dm_key.split(':').find((id) => id !== currentUserId);
+      if (otherId) {
+        const other = staffById.get(otherId);
+        if (other) return other.name;
+      }
+    }
+    return 'Staff DM';
+  }
+
+  if (conversation.kind === 'support') {
+    return conversation.customer_label || conversation.title || 'User Support';
+  }
+
+  return conversation.title || 'Staff Channel';
+}
+
+export function isConversationUnread(
+  conversation: StaffConversation,
+  currentUserId: string | undefined,
+): boolean {
+  if (!currentUserId || !conversation.members) return false;
+  const mine = conversation.members.find((m) => m.user_id === currentUserId);
+  if (!mine || !mine.last_read_at) return true;
+  return new Date(conversation.last_message_at).getTime() > new Date(mine.last_read_at).getTime();
+}
+
+export async function fetchStaffDirectory(): Promise<StaffMember[]> {
+  const { data, error } = await supabase.rpc('get_staff_directory');
+  if (error) throw error;
+  return (data ?? []) as StaffMember[];
+}
+
+export async function fetchStaffConversations(): Promise<StaffConversation[]> {
+  const { data, error } = await supabase
+    .from('staff_conversations')
+    .select(
+      `
+      id,
+      kind,
+      title,
+      dm_key,
+      customer_user_id,
+      customer_label,
+      report_id,
+      status,
+      created_by,
+      last_message_at,
+      last_message_preview,
+      created_at,
+      updated_at,
+      members:staff_conversation_members (
+        conversation_id,
+        user_id,
+        last_read_at,
+        joined_at
+      )
+      `,
+    )
+    .order('last_message_at', { ascending: false });
+
+  if (error) throw error;
+  return (data ?? []) as StaffConversation[];
+}
+
+export async function fetchReports(limit = 50): Promise<ReportItem[]> {
+  const { data, error } = await supabase
+    .from('reports')
+    .select('id, user_id, url, description, created_at')
+    .order('created_at', { ascending: false })
+    .limit(limit);
+
+  if (error) throw error;
+  return (data ?? []) as ReportItem[];
+}
+
+export async function getOrCreateStaffDm(otherUserId: string): Promise<string> {
+  const { data, error } = await supabase.rpc('get_or_create_staff_dm', {
+    other_user_id: otherUserId,
+  });
+  if (error) throw error;
+  return data as string;
+}
+
+export async function getOrCreateReportThread(reportId: number): Promise<string> {
+  const { data, error } = await supabase.rpc('get_or_create_report_thread', {
+    p_report_id: reportId,
+  });
+  if (error) throw error;
+  return data as string;
+}
+
+export async function createSignedAttachmentUrl(
+  storagePath: string,
+  expiresInSeconds = 3600,
+): Promise<string | undefined> {
+  const { data, error } = await supabase.storage
+    .from(STAFF_CHAT_BUCKET)
+    .createSignedUrl(storagePath, expiresInSeconds);
+
+  if (error) {
+    console.error('Failed to sign attachment URL:', error.message);
+    return undefined;
+  }
+
+  return data?.signedUrl;
+}
+
+export async function fetchConversationMessages(conversationId: string): Promise<StaffMessage[]> {
+  const { data, error } = await supabase
+    .from('staff_messages')
+    .select(
+      `
+      id,
+      conversation_id,
+      sender_id,
+      sender_type,
+      sender_name,
+      body,
+      reply_to_id,
+      created_at,
+      edited_at,
+      deleted_at,
+      attachments:staff_message_attachments (
+        id,
+        message_id,
+        conversation_id,
+        storage_path,
+        file_name,
+        mime_type,
+        size_bytes,
+        is_image,
+        created_at
+      )
+      `,
+    )
+    .eq('conversation_id', conversationId)
+    .order('created_at', { ascending: true });
+
+  if (error) throw error;
+
+  const messages = (data ?? []) as StaffMessage[];
+
+  const allPaths = messages.flatMap((m) => (m.attachments ?? []).map((a) => a.storage_path));
+  if (allPaths.length > 0) {
+    const { data: signedList, error: signErr } = await supabase.storage
+      .from(STAFF_CHAT_BUCKET)
+      .createSignedUrls(allPaths, 3600);
+
+    if (!signErr && signedList) {
+      const urlByPath = new Map<string, string>();
+      for (const item of signedList) {
+        if (item.path && item.signedUrl) {
+          urlByPath.set(item.path, item.signedUrl);
+        }
+      }
+      for (const msg of messages) {
+        msg.attachments = (msg.attachments ?? []).map((att) => ({
+          ...att,
+          signedUrl: urlByPath.get(att.storage_path),
+        }));
+      }
+    }
+  }
+
+  return messages;
+}
+
+export async function sendStaffMessage(params: {
+  conversationId: string;
+  senderId: string;
+  senderName: string;
+  body: string;
+  replyToId?: string | null;
+  files: File[];
+}): Promise<StaffMessage> {
+  const trimmedBody = params.body.trim();
+  if (!trimmedBody && params.files.length === 0) {
+    throw new Error('Cannot send an empty message.');
+  }
+
+  if (params.files.length > MAX_ATTACHMENTS_PER_MESSAGE) {
+    throw new Error(`You can attach up to ${MAX_ATTACHMENTS_PER_MESSAGE} files per message.`);
+  }
+
+  for (const file of params.files) {
+    const err = validateAttachmentFile(file);
+    if (err) throw new Error(err);
+  }
+
+  const { data: msgRow, error: msgError } = await supabase
+    .from('staff_messages')
+    .insert({
+      conversation_id: params.conversationId,
+      sender_id: params.senderId,
+      sender_type: 'staff',
+      sender_name: params.senderName,
+      body: trimmedBody || null,
+      reply_to_id: params.replyToId || null,
+    })
+    .select(
+      'id, conversation_id, sender_id, sender_type, sender_name, body, reply_to_id, created_at, edited_at, deleted_at',
+    )
+    .single();
+
+  if (msgError) throw msgError;
+
+  const uploadedAttachments: StaffAttachment[] = [];
+
+  for (const file of params.files) {
+    const uniqueId = crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const safeName = sanitizeFileName(file.name);
+    const storagePath = `${params.conversationId}/${msgRow.id}/${uniqueId}-${safeName}`;
+    const mimeType = file.type || 'application/octet-stream';
+    const isImage = isImageFile(file);
+
+    const { error: uploadError } = await supabase.storage
+      .from(STAFF_CHAT_BUCKET)
+      .upload(storagePath, file, {
+        contentType: mimeType,
+        upsert: false,
+      });
+
+    if (uploadError) {
+      throw new Error(`Failed to upload "${file.name}": ${uploadError.message}`);
+    }
+
+    const { data: attRow, error: attError } = await supabase
+      .from('staff_message_attachments')
+      .insert({
+        message_id: msgRow.id,
+        conversation_id: params.conversationId,
+        storage_path: storagePath,
+        file_name: file.name,
+        mime_type: mimeType,
+        size_bytes: file.size,
+        is_image: isImage,
+      })
+      .select(
+        'id, message_id, conversation_id, storage_path, file_name, mime_type, size_bytes, is_image, created_at',
+      )
+      .single();
+
+    if (attError) {
+      throw new Error(`Failed to save attachment "${file.name}": ${attError.message}`);
+    }
+
+    const signedUrl = await createSignedAttachmentUrl(storagePath);
+    uploadedAttachments.push({ ...(attRow as StaffAttachment), signedUrl });
+  }
+
+  return {
+    ...(msgRow as Omit<StaffMessage, 'attachments'>),
+    attachments: uploadedAttachments,
+  };
+}
+
+export async function updateConversationStatus(
+  conversationId: string,
+  status: TicketStatus,
+): Promise<void> {
+  const { error } = await supabase
+    .from('staff_conversations')
+    .update({ status, updated_at: new Date().toISOString() })
+    .eq('id', conversationId);
+
+  if (error) throw error;
+}
+
+export async function markConversationRead(
+  conversationId: string,
+  userId: string,
+): Promise<void> {
+  const { error } = await supabase.from('staff_conversation_members').upsert(
+    {
+      conversation_id: conversationId,
+      user_id: userId,
+      last_read_at: new Date().toISOString(),
+    },
+    { onConflict: 'conversation_id,user_id' },
+  );
+
+  if (error) {
+    console.error('Failed to mark conversation read:', error.message);
+  }
+}
+
+export async function deleteStaffMessage(messageId: string): Promise<void> {
+  const { error } = await supabase
+    .from('staff_messages')
+    .update({
+      deleted_at: new Date().toISOString(),
+      body: null,
+    })
+    .eq('id', messageId);
+
+  if (error) throw error;
+}

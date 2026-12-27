@@ -24,6 +24,8 @@ import { UserProvider } from './context/UserContext';
 import { DarkModeProvider } from './context/DarkModeContext';
 import { EngagementProvider } from './context/EngagementContext';
 import { ProtectedRoute } from './components/ProtectedRoute';
+import { StaffRoute } from './components/StaffRoute';
+import StaffChat from './pages/StaffChat';
 import { LoginPage } from './pages/LoginPage';
 import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import Dashboard from './pages/Dashboard';
@@ -68,6 +70,9 @@ function AppContent() {
           <Route path="/dashboard" element={<Dashboard />} />
           <Route path="/dashboard/profile" element={<ProfilePage />} />
           <Route path="/lock_in" element={<LockIn />} />
+          <Route element={<StaffRoute />}>
+            <Route path="/admin/chat" element={<StaffChat />} />
+          </Route>
         </Route>
 
         {/* Public routes using DashboardShell */}

@@ -110,9 +110,9 @@ const examTimingDefinitions: ExamTimingDefinition[] = [
     'YFM01',
     'https://qualifications.pearson.com/content/dam/pdf/International%20Advanced%20Level/Mathematics/2018/Specification-and-Sample-Assessment/international-a-level-maths-spec.pdf',
     {
-      furtherPure1: { componentCode: 'WFM01/01', title: 'Further Pure Mathematics 1', durationMinutes: 90 },
-      furtherPure2: { componentCode: 'WFM02/01', title: 'Further Pure Mathematics 2', durationMinutes: 90 },
-      furtherPure3: { componentCode: 'WFM03/01', title: 'Further Pure Mathematics 3', durationMinutes: 90 },
+      furtherpure1: { componentCode: 'WFM01/01', title: 'Further Pure Mathematics 1', durationMinutes: 90 },
+      furtherpure2: { componentCode: 'WFM02/01', title: 'Further Pure Mathematics 2', durationMinutes: 90 },
+      furtherpure3: { componentCode: 'WFM03/01', title: 'Further Pure Mathematics 3', durationMinutes: 90 },
     },
     'XFM01',
   ),

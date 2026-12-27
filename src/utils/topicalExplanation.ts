@@ -148,6 +148,7 @@ const board = JXG.JSXGraph.initBoard('jxgbox', { boundingbox: [-6, 6, 6, -6], ax
 Rules:
 - Container id \`'jxgbox'\`, \`showCopyright: false\`. Use \`keepaspectratio: true\` for geometry/circles/vectors/angles/transformations (omit only for skewed function scales).
 - For \`angle\`/\`nonreflexangle\`: sweeps anti-clockwise from ray BA to BC (reverse order flips interior/reflex; use \`nonreflexangle\` for ≤180°). Always pass \`orthoType: 'sector'\` or small \`radius\` (0.4–0.6) with low \`fillOpacity\` (e.g. 0.12) to avoid oversized yellow 90° squares. Pass explicit \`name\` or \`withLabel: false\` to avoid auto Greek letters; use \`anchorX: 'right'\` for left-side text labels.
+- Use ONLY valid JSXGraph element types and API (never invent or borrow names from SVG/Canvas/GeoGebra, e.g. no \`'polyline'\` — use \`'curve'\` with \`[xs, ys]\`, \`'polygonalchain'\`, or \`'segment'\`). Use \`'segment'\` for finite lines (\`'line'\` is infinite).
 - Optional simple animation (only when motion clarifies the concept, e.g. moving point, tangent sweep, wave, rotation): call \`animate((t) => { /* t is 0..1; update coords/slider then board.update() */ }, { duration: 4000, loop: true, pingPong: false })\`. It automatically adds Play/Pause and Replay controls — do not write your own \`setInterval\`/\`requestAnimationFrame\` loops.`;
 
 export type ExplanationContentSegment =
@@ -512,6 +513,25 @@ function hasPageContent(storedPage: StoredVectorPage | undefined): storedPage is
   });
 }
 
+function collectExtraBlankPageNumbers(
+  pages: Record<string, StoredVectorPage>,
+  basePageCount: number,
+): number[] {
+  const pageNumbers = new Set<number>();
+  for (const key of Object.keys(pages)) {
+    const num = Number(key);
+    if (!Number.isFinite(num)) continue;
+    if (num > basePageCount) {
+      pageNumbers.add(num);
+    } else if (num < -1) {
+      // Side blank pages encode their parent as -(pageNum * 2) (left) and -(pageNum * 2 + 1) (right).
+      const parentPage = Math.floor(Math.abs(num) / 2);
+      if (parentPage > basePageCount) pageNumbers.add(parentPage);
+    }
+  }
+  return Array.from(pageNumbers).sort((a, b) => a - b);
+}
+
 async function renderBlankAnnotatedPage(
   storedPage: StoredVectorPage,
   maxWidth: number,
@@ -779,21 +799,37 @@ async function renderPdfPages(
               ));
             }
           }
-          // Include any extra blank pages that have annotations after the PDF pages.
+          // Include any extra blank pages (and their left/right side blank pages) after the PDF pages.
           if (source.isQuestion && questionAnnotations?.pages) {
-            const extraPageNumbers = Object.keys(questionAnnotations.pages)
-              .map(Number)
-              .filter(num => Number.isFinite(num) && num > source.pageCount)
-              .sort((a, b) => a - b);
+            const extraPageNumbers = collectExtraBlankPageNumbers(questionAnnotations.pages, source.pageCount);
             for (const pageNumber of extraPageNumbers) {
+              const leftSidePage = questionAnnotations.pages[String(-(pageNumber * 2))];
+              if (hasPageContent(leftSidePage)) {
+                files.push(await renderBlankAnnotatedPage(
+                  leftSidePage,
+                  maxWidth,
+                  quality,
+                  `${source.name}-blank-page-${String(pageNumber).padStart(3, '0')}-left-blank.jpg`,
+                ));
+              }
               const storedPage = questionAnnotations.pages[String(pageNumber)];
-              if (!hasPageContent(storedPage)) continue;
-              files.push(await renderBlankAnnotatedPage(
-                storedPage,
-                maxWidth,
-                quality,
-                `${source.name}-blank-page-${String(pageNumber).padStart(3, '0')}.jpg`,
-              ));
+              if (hasPageContent(storedPage)) {
+                files.push(await renderBlankAnnotatedPage(
+                  storedPage,
+                  maxWidth,
+                  quality,
+                  `${source.name}-blank-page-${String(pageNumber).padStart(3, '0')}.jpg`,
+                ));
+              }
+              const rightSidePage = questionAnnotations.pages[String(-(pageNumber * 2 + 1))];
+              if (hasPageContent(rightSidePage)) {
+                files.push(await renderBlankAnnotatedPage(
+                  rightSidePage,
+                  maxWidth,
+                  quality,
+                  `${source.name}-blank-page-${String(pageNumber).padStart(3, '0')}-right-blank.jpg`,
+                ));
+              }
             }
           }
         } else {
@@ -844,19 +880,35 @@ async function renderPdfPages(
             ));
           }
           if (source.isQuestion && questionAnnotations?.pages) {
-            const extraPageNumbers = Object.keys(questionAnnotations.pages)
-              .map(Number)
-              .filter(num => Number.isFinite(num) && num > 1)
-              .sort((a, b) => a - b);
+            const extraPageNumbers = collectExtraBlankPageNumbers(questionAnnotations.pages, 1);
             for (const pageNumber of extraPageNumbers) {
+              const leftSidePage = questionAnnotations.pages[String(-(pageNumber * 2))];
+              if (hasPageContent(leftSidePage)) {
+                files.push(await renderBlankAnnotatedPage(
+                  leftSidePage,
+                  maxWidth,
+                  quality,
+                  `${source.name}-blank-page-${String(pageNumber).padStart(3, '0')}-left-blank.jpg`,
+                ));
+              }
               const extraStoredPage = questionAnnotations.pages[String(pageNumber)];
-              if (!hasPageContent(extraStoredPage)) continue;
-              files.push(await renderBlankAnnotatedPage(
-                extraStoredPage,
-                maxWidth,
-                quality,
-                `${source.name}-blank-page-${String(pageNumber).padStart(3, '0')}.jpg`,
-              ));
+              if (hasPageContent(extraStoredPage)) {
+                files.push(await renderBlankAnnotatedPage(
+                  extraStoredPage,
+                  maxWidth,
+                  quality,
+                  `${source.name}-blank-page-${String(pageNumber).padStart(3, '0')}.jpg`,
+                ));
+              }
+              const rightSidePage = questionAnnotations.pages[String(-(pageNumber * 2 + 1))];
+              if (hasPageContent(rightSidePage)) {
+                files.push(await renderBlankAnnotatedPage(
+                  rightSidePage,
+                  maxWidth,
+                  quality,
+                  `${source.name}-blank-page-${String(pageNumber).padStart(3, '0')}-right-blank.jpg`,
+                ));
+              }
             }
           }
         }

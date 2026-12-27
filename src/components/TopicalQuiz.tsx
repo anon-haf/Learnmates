@@ -1248,9 +1248,46 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
     }
   };
 
+  const getCheckCacheStorageKey = () => `quiz_check_results_${quizId || 'default'}`;
+
+  const readCachedCheckResult = (questionId: string): string | null => {
+    try {
+      const raw = localStorage.getItem(getCheckCacheStorageKey());
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as Record<string, string>;
+      const cached = parsed?.[questionId];
+      return typeof cached === 'string' && cached.trim() ? cached : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const writeCachedCheckResult = (questionId: string, answer: string): void => {
+    try {
+      const key = getCheckCacheStorageKey();
+      const raw = localStorage.getItem(key);
+      const parsed = raw ? (JSON.parse(raw) as Record<string, string>) : {};
+      parsed[questionId] = answer;
+      localStorage.setItem(key, JSON.stringify(parsed));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
   const handleCheck = async (question: Question) => {
     if (!isAdminOrStaff || checkingQuestionId) return;
     setCheckError(null);
+
+    const cachedAnswer = readCachedCheckResult(question.id);
+    if (cachedAnswer) {
+      setCheckResult({ questionId: question.id, answer: cachedAnswer });
+      if (!isLargeViewActive) {
+        window.requestAnimationFrame(() => {
+          explanationPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        });
+      }
+      return;
+    }
 
     const questionUrl = question.questionContent;
     const isMcq = question.isMcq ?? Boolean(question.mcqAnswer);
@@ -1302,6 +1339,7 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
       const files = await buildTopicalCheckImages(question, markSchemeUrl, annotations);
       const prompt = getTopicalCheckPrompt(question, { includeJsxGraph: isAdmin });
       const answer = await submitTopicalPrompt(question, markSchemeUrl, prompt, 'followup', undefined, files);
+      writeCachedCheckResult(question.id, answer);
       setCheckResult({ questionId: question.id, answer });
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : 'Could not check your annotated work. Please try again.';
