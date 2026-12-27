@@ -37,6 +37,20 @@ function buildJsxGraphSrcDoc(code: string): string {
       width: 100%;
       height: 100%;
       border: 0;
+      cursor: grab;
+    }
+    #jxgbox.is-panning {
+      cursor: grabbing !important;
+    }
+    #jxgbox.is-stretch-x {
+      cursor: ew-resize !important;
+    }
+    #jxgbox.is-stretch-y {
+      cursor: ns-resize !important;
+    }
+    .JXG_navigation,
+    [id$="_navigationbar"] {
+      display: none !important;
     }
     #jxg-error {
       display: none;
@@ -234,6 +248,167 @@ function buildJsxGraphSrcDoc(code: string): string {
         showError('Could not load JSXGraph. Check your network connection and try resetting the diagram.');
         return;
       }
+      var createdBoards = [];
+      if (window.JXG && window.JXG.JSXGraph && typeof window.JXG.JSXGraph.initBoard === 'function') {
+        var origInitBoard = window.JXG.JSXGraph.initBoard;
+        window.JXG.JSXGraph.initBoard = function (container, attributes) {
+          var attrs = Object.assign({}, attributes || {});
+          attrs.showNavigation = false;
+          attrs.showCopyright = false;
+          attrs.pan = Object.assign({}, attrs.pan || {}, { enabled: false });
+          attrs.zoom = Object.assign({}, attrs.zoom || {}, {
+            enabled: true,
+            wheel: false,
+            needShift: false,
+            pinchHorizontal: true,
+            pinchVertical: true,
+            pinchSensitivity: 10
+          });
+          var board = origInitBoard.call(window.JXG.JSXGraph, container, attrs);
+          if (board) createdBoards.push(board);
+          return board;
+        };
+      }
+      function getStretchAxis(board, e) {
+        var rect = box.getBoundingClientRect();
+        var px = e.clientX - rect.left;
+        var py = e.clientY - rect.top;
+        // Prefer proximity to the board's x/y axes when visible
+        try {
+          if (window.JXG && window.JXG.Coords && window.JXG.COORDS_BY_USER) {
+            var origin = new window.JXG.Coords(window.JXG.COORDS_BY_USER, [0, 0], board).scrCoords;
+            var ox = origin[1];
+            var oy = origin[2];
+            if (isFinite(ox) && isFinite(oy) && ox >= 0 && ox <= rect.width && oy >= 0 && oy <= rect.height) {
+              return Math.abs(px - ox) <= Math.abs(py - oy) ? 'y' : 'x';
+            }
+          }
+        } catch (_err) {}
+        // Fallback: position relative to center of container
+        var dx = Math.abs(px - rect.width / 2) / (rect.width / 2);
+        var dy = Math.abs(py - rect.height / 2) / (rect.height / 2);
+        return dx >= dy ? 'x' : 'y';
+      }
+      var lastPointerEvent = null;
+      function updateStretchCursor(e) {
+        if (!e || !e.shiftKey || !createdBoards.length) {
+          box.classList.remove('is-stretch-x', 'is-stretch-y');
+          return;
+        }
+        var axis = getStretchAxis(createdBoards[0], e);
+        box.classList.toggle('is-stretch-x', axis === 'x');
+        box.classList.toggle('is-stretch-y', axis === 'y');
+      }
+      window.addEventListener('keyup', function (e) {
+        if (e.key === 'Shift') box.classList.remove('is-stretch-x', 'is-stretch-y');
+      });
+      window.addEventListener('keydown', function (e) {
+        if (e.key === 'Shift' && lastPointerEvent) updateStretchCursor(Object.assign({}, lastPointerEvent, { shiftKey: true, clientX: lastPointerEvent.clientX, clientY: lastPointerEvent.clientY }));
+      });
+      // Left-click drag panning (only when not dragging a movable JSXGraph object)
+      var panState = null;
+      box.addEventListener('mousedown', function (e) {
+        if (e.button !== 0 || !createdBoards.length) return;
+        for (var i = 0; i < createdBoards.length; i++) {
+          var b = createdBoards[i];
+          if (typeof b.getAllObjectsUnderMouse === 'function') {
+            var hits = b.getAllObjectsUnderMouse(e) || [];
+            var hasDraggable = hits.some(function (el) {
+              return el && el.visProp && el.isDraggable && el.visProp.fixed !== true && el.elType !== 'axes' && el.elType !== 'axis' && el.elType !== 'grid';
+            });
+            if (hasDraggable) return;
+          }
+        }
+        panState = {
+          startX: e.clientX,
+          startY: e.clientY,
+          boards: createdBoards.map(function (b) {
+            return { board: b, bbox: b.getBoundingBox().slice() };
+          })
+        };
+        box.classList.add('is-panning');
+        e.preventDefault();
+      });
+      window.addEventListener('mousemove', function (e) {
+        lastPointerEvent = { clientX: e.clientX, clientY: e.clientY };
+        if (!panState) {
+          updateStretchCursor(e);
+          return;
+        }
+        var dxPx = e.clientX - panState.startX;
+        var dyPx = e.clientY - panState.startY;
+        var rect = box.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        for (var i = 0; i < panState.boards.length; i++) {
+          var entry = panState.boards[i];
+          var b = entry.board;
+          var startBbox = entry.bbox;
+          try {
+            var usrWidth = startBbox[2] - startBbox[0];
+            var usrHeight = startBbox[1] - startBbox[3];
+            var dxUsr = (dxPx / rect.width) * usrWidth;
+            var dyUsr = (dyPx / rect.height) * usrHeight;
+            b.setBoundingBox([
+              startBbox[0] - dxUsr,
+              startBbox[1] + dyUsr,
+              startBbox[2] - dxUsr,
+              startBbox[3] + dyUsr
+            ], false);
+            b.update();
+          } catch (_err) {}
+        }
+      });
+      window.addEventListener('mouseup', function () {
+        if (!panState) return;
+        panState = null;
+        box.classList.remove('is-panning');
+      });
+      document.addEventListener('wheel', function (e) {
+        if (!e.ctrlKey && !e.shiftKey) return;
+        if (!createdBoards.length) return;
+        e.preventDefault();
+        e.stopPropagation();
+        var delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+        var zoomFactor = delta < 0 ? 1.12 : 1 / 1.12;
+        for (var i = 0; i < createdBoards.length; i++) {
+          var b = createdBoards[i];
+          try {
+            var bbox = b.getBoundingBox();
+            if (!bbox || bbox.length !== 4) continue;
+            var cx = (bbox[0] + bbox[2]) / 2;
+            var cy = (bbox[1] + bbox[3]) / 2;
+            if (typeof b.getUsrCoordsOfMouse === 'function') {
+              var coords = b.getUsrCoordsOfMouse(e);
+              if (coords && isFinite(coords[0]) && isFinite(coords[1])) {
+                cx = coords[0];
+                cy = coords[1];
+              }
+            }
+            if (e.shiftKey && !e.ctrlKey) {
+              var axis = getStretchAxis(b, e);
+              updateStretchCursor(e);
+              if (axis === 'x') {
+                var newLeftX = cx - (cx - bbox[0]) / zoomFactor;
+                var newRightX = cx + (bbox[2] - cx) / zoomFactor;
+                b.setBoundingBox([newLeftX, bbox[1], newRightX, bbox[3]], false);
+              } else {
+                var newTopY = cy + (bbox[1] - cy) / zoomFactor;
+                var newBottomY = cy - (cy - bbox[3]) / zoomFactor;
+                b.setBoundingBox([bbox[0], newTopY, bbox[2], newBottomY], false);
+              }
+            } else {
+              var newLeft = cx - (cx - bbox[0]) / zoomFactor;
+              var newRight = cx + (bbox[2] - cx) / zoomFactor;
+              var newTop = cy + (bbox[1] - cy) / zoomFactor;
+              var newBottom = cy - (cy - bbox[3]) / zoomFactor;
+              b.setBoundingBox([newLeft, newTop, newRight, newBottom], false);
+            }
+            b.update();
+          } catch (_err) {
+            // Ignore zoom errors for non-standard boards
+          }
+        }
+      }, { passive: false });
       try {
 ${safeCode}
       } catch (err) {
@@ -252,7 +427,7 @@ const TopicalJsxGraphBlock: React.FC<TopicalJsxGraphBlockProps> = ({ code, title
   const label = title || 'Interactive diagram';
 
   return (
-    <div className="my-3 overflow-hidden rounded-xl border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-900">
+    <div className="my-3 w-full max-w-[680px] overflow-hidden rounded-xl border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-900">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200 bg-gray-50 px-3 py-2 dark:border-gray-700 dark:bg-gray-800/70">
         <div className="flex min-w-0 items-center gap-2">
           <span className="shrink-0 rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-semibold text-indigo-700 dark:bg-indigo-900/60 dark:text-indigo-200">
@@ -263,6 +438,9 @@ const TopicalJsxGraphBlock: React.FC<TopicalJsxGraphBlockProps> = ({ code, title
           </span>
         </div>
         <div className="flex items-center gap-1.5">
+          <span className="hidden sm:inline text-[10px] text-gray-400 dark:text-gray-500 mr-1">
+            Drag to pan · Ctrl zoom · Shift stretch
+          </span>
           <button
             type="button"
             onClick={() => setReloadCount(count => count + 1)}
@@ -288,7 +466,7 @@ const TopicalJsxGraphBlock: React.FC<TopicalJsxGraphBlockProps> = ({ code, title
         title={label}
         sandbox="allow-scripts"
         srcDoc={srcDoc}
-        className="block h-[340px] w-full border-0 bg-white"
+        className="block w-full aspect-[16/10] border-0 bg-white"
       />
       {showCode && (
         <pre className="max-h-56 overflow-auto border-t border-gray-200 bg-gray-50 p-3 text-xs leading-relaxed text-gray-800 dark:border-gray-700 dark:bg-gray-950 dark:text-gray-200">

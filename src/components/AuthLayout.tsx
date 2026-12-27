@@ -8,13 +8,9 @@ export function AuthLayout() {
   const { user, loading } = useAuth();
   const location = useLocation();
   const isDashboardPath = location.pathname.startsWith('/dashboard');
-  const isLeaderboardPath = location.pathname.startsWith('/leaderboard');
-  const isCurriculumPath = location.pathname.startsWith('/curriculum');
-  const isTopicalsPath = location.pathname.startsWith('/topicals');
   const isLockInPath = location.pathname.startsWith('/lock_in');
-  const isPastpapersPath = location.pathname.startsWith('/pastpapers');
-  const isAiPath = location.pathname.startsWith('/ai') || location.pathname.startsWith('/nibra');
-  const shouldUseDashboardShell = isDashboardPath || (isLeaderboardPath && user) || isLockInPath || (user && (isCurriculumPath || isTopicalsPath || isPastpapersPath || isAiPath));
+  const isAdminPath = location.pathname.startsWith('/admin');
+  const shouldUseDashboardShell = Boolean(user) || isDashboardPath || isLockInPath || isAdminPath;
 
   if (loading) {
     return (

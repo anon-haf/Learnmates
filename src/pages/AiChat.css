@@ -102,11 +102,13 @@
   font-size: 0.88em;
 }
 .dark .ai-answer-content code {
-  background: rgba(96, 165, 250, 0.15);
+  background: rgba(59, 130, 246, 0.16);
+  color: #bfdbfe;
 }
 .ai-answer-content pre {
-  background: #1e293b;
+  background: #0b1220;
   color: #e2e8f0;
+  border: 1px solid rgba(148, 163, 184, 0.16);
   padding: 0.75rem 1rem;
   border-radius: 0.75rem;
   overflow-x: auto;
@@ -143,11 +145,12 @@
 .table-container {
   overflow-x: auto;
   margin: 1rem 0;
-  border-radius: 0.5rem;
+  border-radius: 0.75rem;
   border: 1px solid #e2e8f0;
 }
 .dark .table-container {
-  border-color: #334155;
+  border-color: rgba(148, 163, 184, 0.2);
+  background-color: rgba(15, 23, 42, 0.45);
 }
 
 .markdown-table {
@@ -164,7 +167,7 @@
 }
 .dark .markdown-table th,
 .dark .markdown-table td {
-  border-bottom-color: #334155;
+  border-bottom-color: rgba(148, 163, 184, 0.14);
 }
 
 .markdown-table th {
@@ -172,7 +175,7 @@
   font-weight: 600;
 }
 .dark .markdown-table th {
-  background-color: #1e293b;
+  background-color: rgba(30, 41, 59, 0.75);
 }
 
 .markdown-table tr:last-child td {
@@ -211,6 +214,28 @@
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
+}
+
+/* Subtle custom scrollbar for chat list & messages */
+.chat-scrollbar::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.chat-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+.chat-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.28);
+  border-radius: 9999px;
+}
+.chat-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.45);
+}
+.dark .chat-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.2);
+}
+.dark .chat-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.35);
 }
 
 .nibras-consent-copy {

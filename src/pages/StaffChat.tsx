@@ -24,7 +24,6 @@ import {
 import { supabase } from '../lib/supabaseClient';
 import { useAuth } from '../context/AuthContext';
 import { useUser } from '../context/UserContext';
-import { DashboardShell } from '../layouts/DashboardShell';
 import {
   FILE_INPUT_ACCEPT,
   MAX_ATTACHMENTS_PER_MESSAGE,
@@ -562,7 +561,7 @@ export default function StaffChat() {
     : '';
 
   return (
-    <DashboardShell>
+    <>
       <div className="flex h-[calc(100vh-5rem)] flex-col overflow-hidden">
         {errorBanner && (
           <div className="flex items-center justify-between gap-3 border-b border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700 dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-300">
@@ -1440,6 +1439,6 @@ export default function StaffChat() {
           </div>
         </div>
       )}
-    </DashboardShell>
+    </>
   );
 }

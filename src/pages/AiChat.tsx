@@ -8,7 +8,6 @@ import {
   FlaskConical,
   Dna,
   Rocket,
-  User,
   ArrowLeft,
   ArrowRight,
   MessageSquare,
@@ -24,6 +23,10 @@ import {
   Check,
   ArrowUpRight,
   History,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Search,
+  Send,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { fetchProfile } from '../utils/profileSync';
@@ -161,6 +164,14 @@ const STARTER_PROMPTS = [
     prompt: 'Give me the exact syllabus definitions and formulas for ',
   },
 ] as const;
+
+function getSubjectBadgeCode(subject: typeof SUBJECTS[number]): string | undefined {
+  return getSubjectQualificationCode(
+    subject.level === 'IGCSE' ? 'igcse' : 'a-level',
+    subject.level === 'IAL' ? 'edexcel' : 'cambridge',
+    subject.subjectName,
+  ) ?? undefined;
+}
 
 function getConversationContext(messages: ChatMessage[], excludedMessageId?: string, maxPairs = 3): string {
   const turns: string[] = [];
@@ -614,9 +625,21 @@ const AiChat: React.FC = () => {
   const [selectedUnit, setSelectedUnit] = useState('');
   const [isUnitMenuOpen, setIsUnitMenuOpen] = useState(false);
   const [isAddSectionModalOpen, setIsAddSectionModalOpen] = useState(false);
+  const [isSubjectMenuOpen, setIsSubjectMenuOpen] = useState(false);
+  const [subjectSearch, setSubjectSearch] = useState('');
+  const [desktopSidebarCollapsed, setDesktopSidebarCollapsed] = useState(false);
+  const subjectMenuRef = useRef<HTMLDivElement>(null);
 
   const [loading, setLoading] = useState(false);
   const [loadingPhase, setLoadingPhase] = useState(0);
+  const [activeLoadingPhases, setActiveLoadingPhases] = useState<string[]>(() => [
+    'Thinking it through…',
+    'Looking that up…',
+    'Searching the notes…',
+    'Almost there…',
+    'Taking longer than usual…',
+    'Still working on it…',
+  ]);
   const [attachments, setAttachments] = useState<File[]>([]);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [expandedImage, setExpandedImage] = useState<File | null>(null);
@@ -653,6 +676,25 @@ const AiChat: React.FC = () => {
       document.removeEventListener('keydown', closeOnEscape);
     };
   }, [isUnitMenuOpen]);
+  useEffect(() => {
+    if (!isSubjectMenuOpen) return;
+
+    const closeOnOutsideClick = (event: PointerEvent) => {
+      if (!subjectMenuRef.current?.contains(event.target as Node)) {
+        setIsSubjectMenuOpen(false);
+      }
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setIsSubjectMenuOpen(false);
+    };
+
+    document.addEventListener('pointerdown', closeOnOutsideClick);
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.removeEventListener('pointerdown', closeOnOutsideClick);
+      document.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [isSubjectMenuOpen]);
   const [consentStatus, setConsentStatus] = useState<'loading' | 'required' | 'accepted' | 'error'>('loading');
   const [consentUserId, setConsentUserId] = useState<string | null>(null);
   const [consentError, setConsentError] = useState<string | null>(null);
@@ -1071,13 +1113,52 @@ const AiChat: React.FC = () => {
     'Still working on it…',
   ];
 
-  const startLoadingPhases = () => {
+  const startLoadingPhases = (files: File[] = []) => {
+    let phases: string[] = LOADING_PHASES;
+    if (files.length > 0) {
+      const imageCount = files.filter(isImageAttachment).length;
+      const docCount = files.length - imageCount;
+      if (imageCount > 0 && docCount > 0) {
+        phases = [
+          'Preparing your files…',
+          'Sending documents and images…',
+          'Reading your attachments…',
+          'Thinking it through…',
+          'Looking that up…',
+          'Almost there…',
+          'Still working on it…',
+        ];
+      } else if (imageCount > 0) {
+        const plural = imageCount > 1 ? 'images' : 'image';
+        phases = [
+          `Preparing your ${plural}…`,
+          `Sending ${plural}…`,
+          `Reading your ${plural}…`,
+          'Thinking it through…',
+          'Looking that up…',
+          'Almost there…',
+          'Still working on it…',
+        ];
+      } else {
+        const plural = docCount > 1 ? 'documents' : 'document';
+        phases = [
+          `Preparing your ${plural}…`,
+          `Sending ${plural}…`,
+          `Reading your ${plural}…`,
+          'Thinking it through…',
+          'Looking that up…',
+          'Almost there…',
+          'Still working on it…',
+        ];
+      }
+    }
+    setActiveLoadingPhases(phases);
     setLoadingPhase(0);
     let phase = 0;
     loadingTimerRef.current = setInterval(() => {
-      phase = Math.min(phase + 1, LOADING_PHASES.length - 1);
+      phase = Math.min(phase + 1, phases.length - 1);
       setLoadingPhase(phase);
-    }, 4000);
+    }, 3500);
   };
 
   const stopLoadingPhases = () => {
@@ -1086,6 +1167,7 @@ const AiChat: React.FC = () => {
       loadingTimerRef.current = null;
     }
     setLoadingPhase(0);
+    setActiveLoadingPhases(LOADING_PHASES);
   };
 
   const isReplyTyping = messages.some(message =>
@@ -1306,7 +1388,7 @@ const AiChat: React.FC = () => {
     setAttachmentError(null);
 
     setLoading(true);
-    startLoadingPhases();
+    startLoadingPhases(filesToSend);
     const requestGeneration = chatGenerationRef.current;
 
     try {
@@ -1514,8 +1596,9 @@ const AiChat: React.FC = () => {
   const activeSectionChats = activeSubjectValue
     ? sessions.filter(s => s.subject === activeSubjectValue)
     : sessions;
-  const currentSession = sessions.find(s => s.id === currentSessionId) || null;
   const isStartingPage = !activeSubject && !currentSessionId && messages.length === 0;
+  const activeSubjectCode = activeSubject ? getSubjectBadgeCode(activeSubject) : undefined;
+  const userInitial = (authUser?.email?.[0] || 'U').toUpperCase();
 
   /* ─── Render ─────────────────────────────────────────── */
   const isAccessLoading = authLoading ||
@@ -1708,7 +1791,7 @@ const AiChat: React.FC = () => {
   }
 
   return (
-    <div className={`flex h-[calc(100dvh-5rem)] lg:h-[calc(100vh-5rem)] text-slate-900 dark:text-slate-100 overflow-hidden bg-slate-50 dark:bg-slate-950 relative theme-${activeSubject?.theme ?? 'physics'}`}>
+    <div className={`relative flex h-[calc(100dvh-5rem)] lg:h-[calc(100vh-5rem)] text-slate-900 dark:text-slate-100 overflow-hidden bg-slate-50 dark:bg-[#090f1d] theme-${activeSubject?.theme ?? 'physics'}`}>
       <Seo
         title="Nibras AI Tutor — IGCSE & A Level Help (CAIE, CIE & Edexcel) | Learnmates"
         description="Ask Nibras AI tutor your Cambridge (CAIE / CIE) and Pearson Edexcel IGCSE & A Level Physics, Chemistry, Biology, and Maths questions for step-by-step, mark-scheme-aligned explanations."
@@ -1716,192 +1799,192 @@ const AiChat: React.FC = () => {
         path="/nibras"
       />
 
-      {/* ── Unified Sidebar (Sections + Chats) ── */}
-      {/* Overlay — sits behind the sidebar panel itself */}
+      {/* ── Sidebar Overlay (mobile) ── */}
       {sidebarOpen && (
         <div
-          className="fixed inset-0 bg-black/30 dark:bg-black/50 z-30 lg:hidden backdrop-blur-sm"
+          className="fixed inset-0 bg-black/40 dark:bg-black/60 z-30 lg:hidden backdrop-blur-sm"
           onClick={() => setSidebarOpen(false)}
         />
       )}
 
-      {/* Single sliding container wrapping both columns */}
-      <div className={`
-        fixed inset-y-0 left-0 z-40 flex
-        transform transition-transform duration-300 ease-in-out
-        lg:relative lg:translate-x-0 lg:z-30
-        ${sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}
-      `}>
+      {/* ── Left Sidebar: Subject Selector + New Chat + Chat History ── */}
+      <aside
+        className={`
+          fixed inset-y-0 left-0 z-40 flex flex-col w-[272px] shrink-0
+          bg-white dark:bg-[#0d1424] border-r border-slate-200 dark:border-slate-800/80
+          transform transition-all duration-300 ease-in-out
+          lg:relative lg:z-30
+          ${sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}
+          ${desktopSidebarCollapsed ? 'lg:w-0 lg:overflow-hidden lg:border-r-0 lg:opacity-0' : 'lg:w-[272px] lg:opacity-100'}
+        `}
+      >
+        {/* Top bar: Subject Selector Dropdown + mobile close */}
+        <div className="p-3 border-b border-slate-200/80 dark:border-slate-800/70 space-y-2.5 shrink-0">
+          <div className="flex items-center gap-2">
+            <div ref={subjectMenuRef} className="relative flex-1 min-w-0">
+              <button
+                type="button"
+                onClick={() => setIsSubjectMenuOpen(open => !open)}
+                aria-haspopup="menu"
+                aria-expanded={isSubjectMenuOpen}
+                className="w-full flex items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-700/80 bg-slate-50 dark:bg-[#131c31] hover:border-blue-400/70 dark:hover:border-blue-500/60 px-3 py-2.5 text-left transition-colors"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-blue-500/15 text-blue-600 dark:text-blue-400">
+                    <ActiveSubjectIcon size={14} />
+                  </span>
+                  <span className="text-[13px] font-medium text-slate-900 dark:text-slate-100 truncate">
+                    {activeSubject
+                      ? `${activeSubject.subjectName}${activeSubjectCode ? ` (${activeSubjectCode})` : ''} - ${activeSubject.level}`
+                      : 'All Subjects'}
+                  </span>
+                </div>
+                <ChevronDown
+                  size={15}
+                  className={`shrink-0 text-slate-400 transition-transform duration-200 ${isSubjectMenuOpen ? 'rotate-180' : ''}`}
+                />
+              </button>
 
-      {/* ── Outer column: Section Icons ── */}
-      <div className="w-[72px] bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 flex flex-col items-center py-4 gap-3 shrink-0">
-        <div className="flex-1 overflow-y-auto w-full flex flex-col items-center gap-3 px-2 no-scrollbar">
-          {/* Home / Previous Chats button */}
-          <div className="relative w-full flex justify-center">
-            {!activeSubjectValue && (
-              <span
-                aria-hidden="true"
-                className="absolute -left-2 top-1/2 -translate-y-1/2 h-6 w-1 rounded-r-full bg-blue-600 dark:bg-blue-400"
-              />
-            )}
-            <motion.button
-              type="button"
-              onClick={handleGoHome}
-              whileHover={{ scale: 1.06 }}
-              whileTap={{ scale: 0.94 }}
-              className={`w-12 h-12 rounded-2xl flex items-center justify-center transition-colors ${
-                !activeSubjectValue
-                  ? 'bg-blue-600 dark:bg-blue-500 text-white shadow-sm'
-                  : 'bg-slate-100 dark:bg-slate-800/60 text-slate-500 dark:text-slate-400 hover:bg-blue-50 dark:hover:bg-slate-800 hover:text-blue-600 dark:hover:text-blue-400 border border-transparent hover:border-blue-200 dark:hover:border-blue-900/60'
-              }`}
-              title="Previous Chats"
-              aria-label="Previous Chats"
-            >
-              <History size={20} />
-            </motion.button>
-          </div>
-
-          <div className="w-8 h-px bg-slate-200/80 dark:bg-slate-800 shrink-0" />
-
-          <AnimatePresence initial={false}>
-            {activeSections.map((val, idx) => {
-              const s = SUBJECTS.find(sub => sub.value === val);
-              if (!s) return null;
-              const Icon = s.icon;
-              const isActive = activeSubjectValue === s.value;
-              
-              return (
-                <motion.div
-                  key={s.value}
-                  layout="position"
-                  initial={{ opacity: 0, x: -20, scale: 0.8 }}
-                  animate={{ opacity: 1, x: 0, scale: 1 }}
-                  exit={{ opacity: 0, x: -20, scale: 0.8 }}
-                  transition={{ type: 'spring', stiffness: 400, damping: 28, delay: idx * 0.04 }}
-                  className="relative group w-full flex justify-center"
-                >
-                  {isActive && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute -left-2 top-1/2 -translate-y-1/2 h-6 w-1 rounded-r-full bg-blue-600 dark:bg-blue-400"
-                    />
-                  )}
-                  <motion.button
-                    onClick={() => {
-                      chatGenerationRef.current += 1;
-                      pendingNavRef.current = { subject: s.value, chatId: null };
-                      setActiveSubjectValue(s.value);
-                      // Only clear chat, do NOT close sidebar on mobile when switching subject
-                      setCurrentSessionId(null);
-                      setMessages([]);
-                      newlyCreatedSessionIdRef.current = null;
-                      if (subjectParam !== s.value || chatId) navigate(`/nibras/${s.value}`);
-                    }}
-                    whileHover={{ scale: 1.06 }}
-                    whileTap={{ scale: 0.94 }}
-                    className={`w-12 h-12 rounded-2xl flex items-center justify-center relative transition-colors ${
-                      isActive 
-                        ? 'bg-blue-600 dark:bg-blue-500 text-white shadow-sm' 
-                        : 'bg-slate-100 dark:bg-slate-800/60 text-slate-500 dark:text-slate-400 hover:bg-blue-50 dark:hover:bg-slate-800 hover:text-blue-600 dark:hover:text-blue-400 border border-transparent hover:border-blue-200 dark:hover:border-blue-900/60'
-                    }`}
-                    title={s.label}
+              {/* Subject Switcher Popover */}
+              <AnimatePresence>
+                {isSubjectMenuOpen && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 6, scale: 0.98 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: 4, scale: 0.98 }}
+                    transition={{ duration: 0.14 }}
+                    role="menu"
+                    className="absolute left-0 right-0 top-full mt-2 z-50 rounded-2xl border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-[#131c31] shadow-2xl p-1.5"
                   >
-                    <motion.div
-                      animate={isActive ? { rotate: [0, -8, 8, 0], scale: [1, 1.1, 1] } : {}}
-                      transition={{ duration: 0.35, ease: 'easeInOut' }}
-                    >
-                      <Icon size={21} />
-                    </motion.div>
-                    
-                    {/* Subject Badge */}
-                    <motion.div
-                      animate={isActive ? { scale: 1, opacity: 1 } : { scale: 0.9, opacity: 0.85 }}
-                      className={`absolute -bottom-1 -right-1 text-[9px] font-bold px-1.5 py-0.5 rounded-full border border-white dark:border-slate-950 shadow-sm ${
-                        isActive ? 'bg-blue-700 text-white' : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300'
-                      }`}
-                    >
-                      {s.level === 'IGCSE' ? 'IG' : s.level === 'IAL' ? 'IAL' : 'AL'}
-                    </motion.div>
-                  </motion.button>
-                  
-                  {/* Delete button — revealed on hover/focus for non-active sections */}
-                  {!isActive && (
                     <button
                       type="button"
-                      onClick={(e) => handleRemoveSection(e, s.value)}
-                      aria-label={`Remove ${s.label}`}
-                      className="absolute -top-1 -right-0.5 w-5 h-5 bg-white dark:bg-slate-800 text-slate-500 hover:text-red-600 dark:text-slate-400 dark:hover:text-red-400 rounded-full flex items-center justify-center shadow-sm border border-slate-200 dark:border-slate-700 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
+                      role="menuitem"
+                      onClick={() => {
+                        setIsSubjectMenuOpen(false);
+                        handleGoHome();
+                      }}
+                      className={`w-full flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-medium transition-colors ${
+                        !activeSubjectValue
+                          ? 'bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300'
+                          : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70'
+                      }`}
                     >
-                      <X size={11} />
+                      <History size={14} className="shrink-0" />
+                      <span className="truncate">Recent Chats (All)</span>
                     </button>
-                  )}
-                </motion.div>
-              );
-            })}
-          </AnimatePresence>
-          
-          <button
-            onClick={() => setIsAddSectionModalOpen(true)}
-            className="w-12 h-12 rounded-2xl border-2 border-dashed border-slate-300/90 dark:border-slate-700 text-slate-400 dark:text-slate-500 flex items-center justify-center hover:border-blue-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-50/70 dark:hover:bg-blue-950/30 transition-all duration-200 shrink-0 mt-1"
-            title="Add Subject"
-            aria-label="Add Subject"
-          >
-            <Plus size={20} />
-          </button>
-        </div>
-      </div>
 
-      {/* ── Inner column: Chat List ── */}
-      <div className="w-64 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 flex flex-col shrink-0">
-        <div className="px-4 flex flex-col border-b border-slate-200/70 dark:border-slate-800/70 h-14 justify-center">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-600 dark:bg-blue-950/60 dark:text-blue-400">
-                <ActiveSubjectIcon size={15} />
-              </span>
-              <div className="min-w-0">
-                <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
-                  {activeSubject ? activeSubject.subjectName : 'Previous Chats'}
-                </h2>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate leading-none mt-0.5">
-                  {activeSubject ? activeSubject.level : 'All subjects'}
-                </p>
-              </div>
+                    <div className="my-1.5 h-px bg-slate-200/80 dark:bg-slate-700/60" />
+
+                    <div className="max-h-60 overflow-y-auto space-y-0.5 chat-scrollbar">
+                      {activeSections.map((val) => {
+                        const s = SUBJECTS.find(sub => sub.value === val);
+                        if (!s) return null;
+                        const Icon = s.icon;
+                        const code = getSubjectBadgeCode(s);
+                        const isActive = activeSubjectValue === s.value;
+
+                        return (
+                          <div key={s.value} className="group flex items-center gap-1">
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setIsSubjectMenuOpen(false);
+                                chatGenerationRef.current += 1;
+                                pendingNavRef.current = { subject: s.value, chatId: null };
+                                setActiveSubjectValue(s.value);
+                                setCurrentSessionId(null);
+                                setMessages([]);
+                                newlyCreatedSessionIdRef.current = null;
+                                if (subjectParam !== s.value || chatId) navigate(`/nibras/${s.value}`);
+                              }}
+                              className={`flex-1 min-w-0 flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-medium transition-colors ${
+                                isActive
+                                  ? 'bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300'
+                                  : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <Icon size={14} className="shrink-0" />
+                                <span className="truncate">{s.subjectName}</span>
+                              </div>
+                              <span className="shrink-0 rounded-md bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                                {code || (s.level === 'IGCSE' ? 'IG' : s.level === 'IAL' ? 'IAL' : 'AL')}
+                              </span>
+                            </button>
+                            {!isActive && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  setIsSubjectMenuOpen(false);
+                                  handleRemoveSection(e, s.value);
+                                }}
+                                aria-label={`Remove ${s.label}`}
+                                title={`Remove ${s.label}`}
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/30 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-all shrink-0"
+                              >
+                                <X size={12} />
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <div className="my-1.5 h-px bg-slate-200/80 dark:bg-slate-700/60" />
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setIsSubjectMenuOpen(false);
+                        setSubjectSearch('');
+                        setIsAddSectionModalOpen(true);
+                      }}
+                      className="w-full flex items-center justify-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-500/10 transition-colors"
+                    >
+                      <Plus size={14} />
+                      <span>Add a Subject</span>
+                    </button>
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </div>
+
             <button
               onClick={() => setSidebarOpen(false)}
-              className="lg:hidden p-1.5 rounded-lg text-slate-500 hover:bg-slate-200/70 dark:hover:bg-slate-800"
+              className="lg:hidden p-2 rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
               aria-label="Close sidebar"
             >
               <X size={18} />
             </button>
           </div>
+
+          {/* Primary + New Chat Button */}
+          <motion.div whileHover={{ y: -0.5 }} whileTap={{ scale: 0.98 }} transition={{ type: 'spring', stiffness: 450, damping: 28 }}>
+            <button
+              type="button"
+              onClick={() => {
+                if (activeSubjectValue) {
+                  handleNewChat();
+                } else {
+                  const fallback = activeSections[0] || 'A_Phy';
+                  setActiveSubjectValue(fallback);
+                  handleNewChat(fallback);
+                }
+              }}
+              className="w-full flex items-center justify-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium py-2.5 px-4 shadow-md shadow-blue-600/20 transition-colors"
+            >
+              <Plus size={16} />
+              <span>New Chat</span>
+            </button>
+          </motion.div>
         </div>
-        
-        {activeSubject ? (
-          <div className="p-3">
-            <motion.div whileHover={{ y: -1 }} whileTap={{ scale: 0.97 }} transition={{ type: 'spring', stiffness: 420, damping: 26 }}>
-              <Button
-                onClick={() => handleNewChat()}
-                className="w-full justify-center gap-2 rounded-xl shadow-sm bg-blue-600 hover:bg-blue-700 dark:bg-blue-600 dark:hover:bg-blue-500 text-white font-medium"
-                variant="primary"
-                leftIcon={<Plus size={16} />}
-              >
-                New Chat
-              </Button>
-            </motion.div>
-          </div>
-        ) : (
-          <div className="px-3 pt-3 pb-2">
-            <div className="rounded-xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-100/80 dark:border-blue-900/50 px-3 py-2 text-xs text-blue-700 dark:text-blue-300 leading-relaxed">
-              Select a subject on the left to start a new chat.
-            </div>
-          </div>
-        )}
-        
-        <div className="px-3 pb-1.5 flex items-center justify-between">
+
+        {/* Chat History Header */}
+        <div className="px-4 pt-3.5 pb-2 flex items-center justify-between shrink-0">
           <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-            {activeSubject ? `${activeSubject.shortLabel} Chats` : 'All Chats'}
+            Chat History
           </span>
           {activeSectionChats.length > 0 && (
             <span className="text-[11px] text-slate-400 dark:text-slate-500 tabular-nums">
@@ -1910,40 +1993,49 @@ const AiChat: React.FC = () => {
           )}
         </div>
 
-        <div className="flex-1 overflow-y-auto px-2.5 pb-3 space-y-1 no-scrollbar">
+        {/* Chat History List */}
+        <div className="flex-1 overflow-y-auto px-2.5 pb-3 space-y-0.5 chat-scrollbar">
           {fetchingSessions ? (
             <div className="animate-pulse flex flex-col gap-2 px-1">
-              <div className="h-10 bg-slate-200 dark:bg-slate-800 rounded-xl w-full" />
-              <div className="h-10 bg-slate-200 dark:bg-slate-800 rounded-xl w-full" />
-              <div className="h-10 bg-slate-200 dark:bg-slate-800 rounded-xl w-4/5" />
+              <div className="h-9 bg-slate-200 dark:bg-slate-800/70 rounded-xl w-full" />
+              <div className="h-9 bg-slate-200 dark:bg-slate-800/70 rounded-xl w-full" />
+              <div className="h-9 bg-slate-200 dark:bg-slate-800/70 rounded-xl w-4/5" />
             </div>
           ) : activeSectionChats.length === 0 ? (
             <div className="text-center py-8 px-3 text-xs text-slate-500 dark:text-slate-400 flex flex-col items-center gap-2">
-              <div className="h-9 w-9 rounded-xl bg-slate-100 dark:bg-slate-800/80 flex items-center justify-center text-slate-400">
-                <MessageSquare size={17} />
+              <div className="h-9 w-9 rounded-xl bg-slate-100 dark:bg-slate-800/70 flex items-center justify-center text-slate-400">
+                <MessageSquare size={16} />
               </div>
               <span>{activeSubject ? `No ${activeSubject.shortLabel} chats yet` : 'No chats yet'}</span>
             </div>
           ) : (
             activeSectionChats.map((s) => {
               const chatSub = SUBJECTS.find(sub => sub.value === s.subject);
+              const relativeTime = formatRelativeChatTime(s.created_at);
+              const isSelected = currentSessionId === s.id;
               return (
                 <button
                   key={s.id}
                   onClick={() => handleLoadSession(s.id)}
-                  className={`group w-full text-left px-3 py-2 text-sm rounded-xl flex items-center justify-between transition-colors ${
-                    currentSessionId === s.id
-                      ? 'bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-200 font-medium ring-1 ring-blue-200 dark:ring-blue-900/60'
-                      : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-200'
+                  className={`group relative w-full text-left px-3 py-2 text-[13px] rounded-xl flex items-center justify-between gap-2 transition-colors ${
+                    isSelected
+                      ? 'bg-blue-50 dark:bg-[#16233d] text-blue-700 dark:text-white font-medium border border-blue-200/80 dark:border-blue-500/30'
+                      : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-200 border border-transparent'
                   }`}
                 >
-                  <div className="flex items-center gap-2.5 overflow-hidden">
+                  {isSelected && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute left-0 top-1/2 -translate-y-1/2 h-5 w-1 rounded-r-full bg-blue-500"
+                    />
+                  )}
+                  <div className="flex items-center gap-2.5 overflow-hidden min-w-0">
                     <MessageSquare
                       size={14}
                       className={`shrink-0 ${
-                        currentSessionId === s.id
+                        isSelected
                           ? 'text-blue-600 dark:text-blue-400'
-                          : 'text-slate-400 dark:text-slate-500 group-hover:text-slate-500'
+                          : 'text-slate-400 dark:text-slate-500 group-hover:text-slate-500 dark:group-hover:text-slate-300'
                       }`}
                     />
                     <div className="min-w-0">
@@ -1955,78 +2047,88 @@ const AiChat: React.FC = () => {
                       )}
                     </div>
                   </div>
-                  <div
-                    onClick={(e) => handleDeleteSession(e, s.id)}
-                    className="p-1 rounded-md shrink-0 ml-1.5 opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-red-50 dark:hover:bg-red-900/30 transition-all"
-                    title="Delete chat"
-                  >
-                    <Trash2 size={13} className="text-slate-400 hover:text-red-500 dark:hover:text-red-400 transition-colors" />
+                  <div className="shrink-0 flex items-center">
+                    {relativeTime && (
+                      <span className="text-[10px] text-slate-400 dark:text-slate-500 tabular-nums group-hover:hidden">
+                        {relativeTime.replace(' ago', '')}
+                      </span>
+                    )}
+                    <div
+                      onClick={(e) => handleDeleteSession(e, s.id)}
+                      className="p-1 rounded-md hidden group-hover:flex focus:flex hover:bg-red-50 dark:hover:bg-red-900/30 transition-all"
+                      title="Delete chat"
+                    >
+                      <Trash2 size={13} className="text-slate-400 hover:text-red-500 dark:hover:text-red-400 transition-colors" />
+                    </div>
                   </div>
                 </button>
               );
             })
           )}
         </div>
-      </div>
 
-      {/* Close the unified sidebar container */}
-      </div>
+        {/* Bottom quick action in sidebar */}
+        <div className="p-2.5 border-t border-slate-200/80 dark:border-slate-800/70 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              setSubjectSearch('');
+              setIsAddSectionModalOpen(true);
+            }}
+            className="w-full flex items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 dark:border-slate-700/80 py-2 px-3 text-xs font-medium text-slate-500 dark:text-slate-400 hover:border-blue-400 hover:text-blue-600 dark:hover:border-blue-500/60 dark:hover:text-blue-400 hover:bg-blue-50/50 dark:hover:bg-blue-500/10 transition-colors"
+          >
+            <Plus size={14} />
+            <span>Add Subject</span>
+          </button>
+        </div>
+      </aside>
 
       {/* ── Main chat area ── */}
       <div className="flex-1 flex flex-col min-w-0 bg-transparent h-full relative z-10">
         {/* Top bar */}
-        <header className="h-14 shrink-0 px-4 sm:px-6 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="h-14 shrink-0 px-3 sm:px-5 border-b border-slate-200 dark:border-slate-800/80 bg-white dark:bg-[#0d1424] flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setSidebarOpen(true)}
-              className="lg:hidden p-2 -ml-1 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+              className="lg:hidden p-2 rounded-xl border border-slate-200 dark:border-slate-700/80 bg-slate-50 dark:bg-[#131c31] text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
               aria-label="Open sidebar"
             >
-              <Menu size={18} />
+              <Menu size={17} />
+            </button>
+            <button
+              type="button"
+              onClick={() => setDesktopSidebarCollapsed(c => !c)}
+              className="hidden lg:inline-flex p-2 rounded-xl text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/70 hover:text-slate-800 dark:hover:text-slate-200 transition-colors"
+              aria-label={desktopSidebarCollapsed ? 'Show sidebar' : 'Hide sidebar'}
+              title={desktopSidebarCollapsed ? 'Show sidebar' : 'Hide sidebar'}
+            >
+              {desktopSidebarCollapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}
             </button>
             <div className="flex items-center gap-2.5 min-w-0">
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-blue-50 dark:bg-blue-950/60 border border-blue-200/70 dark:border-blue-800/50 text-blue-600 dark:text-blue-400">
-                <NibrasIcon className="h-4.5 w-4.5" />
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-blue-500/15 border border-blue-400/20 text-blue-600 dark:text-blue-400">
+                <NibrasIcon className="h-4 w-4" />
               </span>
               <div className="flex items-center gap-2 min-w-0">
-                <span className="text-sm font-semibold text-slate-900 dark:text-white tracking-tight">
+                <span className="text-sm font-semibold text-slate-900 dark:text-white tracking-tight truncate">
                   Nibras
+                  <span className="hidden sm:inline text-slate-400 dark:text-slate-500 font-normal"> · </span>
+                  <span className="hidden sm:inline font-medium text-slate-700 dark:text-slate-200">AI Study Assistant</span>
                 </span>
-                <span className="hidden sm:inline-flex items-center rounded-full bg-slate-100 dark:bg-slate-800/90 px-2.5 py-0.5 text-xs font-medium text-slate-600 dark:text-slate-300 border border-slate-200/70 dark:border-slate-700/70 truncate">
-                  {activeSubject ? activeSubject.label : 'Previous Chats'}
+                <span className="inline-flex items-center rounded-full bg-slate-100 dark:bg-[#162036] px-2.5 py-0.5 text-[11px] font-medium text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700/70 truncate shrink-0">
+                  {activeSubject
+                    ? `${activeSubject.level} ${activeSubject.subjectName}${activeSubjectCode ? ` (${activeSubjectCode})` : ''}`
+                    : 'Recent Chats'}
                 </span>
-                {currentSession && (
-                  <>
-                    <span className="hidden md:inline text-slate-300 dark:text-slate-700">/</span>
-                    <span className="hidden md:inline text-sm text-slate-500 dark:text-slate-400 truncate max-w-[220px] lg:max-w-[320px]">
-                      {currentSession.title}
-                    </span>
-                  </>
-                )}
               </div>
             </div>
           </div>
-
-          {activeSubject && messages.length > 0 && (
-            <motion.button
-              type="button"
-              onClick={() => handleNewChat()}
-              whileHover={{ y: -1 }}
-              whileTap={{ scale: 0.96 }}
-              transition={{ type: 'spring', stiffness: 420, damping: 26 }}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-blue-300 dark:hover:border-blue-700 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors shrink-0"
-            >
-              <Plus size={14} />
-              <span>New chat</span>
-            </motion.button>
-          )}
         </header>
 
         {/* Messages */}
         <div
           ref={messagesContainerRef}
-          className="flex-1 overflow-y-auto px-4 sm:px-6 py-6 space-y-5 relative z-10"
+          className="flex-1 overflow-y-auto px-4 sm:px-6 py-6 space-y-5 relative z-10 chat-scrollbar"
         >
           <div className="max-w-4xl mx-auto flex flex-col space-y-5">
             {/* Empty states (Previous Chats / New chat) with cross-fade transitions */}
@@ -2094,10 +2196,10 @@ const AiChat: React.FC = () => {
                                 void handleLoadSession(chat.id);
                               }
                             }}
-                            className="group cursor-pointer text-left rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 hover:border-blue-300 dark:hover:border-blue-700 hover:-translate-y-0.5 transition-all duration-150 flex flex-col justify-between gap-3"
+                            className="group cursor-pointer text-left rounded-2xl border border-slate-200 dark:border-slate-800/90 bg-white dark:bg-[#131b2e] p-4 hover:border-blue-400/70 dark:hover:border-blue-500/60 hover:-translate-y-0.5 transition-all duration-150 flex flex-col justify-between gap-3 shadow-sm"
                           >
                             <div className="flex items-center justify-between gap-2 w-full">
-                              <span className="inline-flex items-center gap-1.5 rounded-lg bg-blue-50 dark:bg-blue-950/60 px-2 py-0.5 text-[11px] font-semibold text-blue-700 dark:text-blue-300 border border-blue-100 dark:border-blue-900/60">
+                              <span className="inline-flex items-center gap-1.5 rounded-lg bg-blue-50 dark:bg-blue-500/15 px-2 py-0.5 text-[11px] font-semibold text-blue-700 dark:text-blue-300 border border-blue-100 dark:border-blue-500/25">
                                 <ChatIcon size={12} />
                                 <span>{chatSubject.shortLabel}</span>
                               </span>
@@ -2172,7 +2274,7 @@ const AiChat: React.FC = () => {
                         whileHover={{ y: -2 }}
                         whileTap={{ scale: 0.98 }}
                         transition={{ type: 'spring', stiffness: 420, damping: 26 }}
-                        className="text-left rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3.5 py-2.5 hover:border-blue-300 dark:hover:border-blue-700 transition-colors group"
+                        className="text-left rounded-xl border border-slate-200 dark:border-slate-800/90 bg-white dark:bg-[#131b2e] px-3.5 py-3 hover:border-blue-400/70 dark:hover:border-blue-500/60 transition-colors group shadow-sm"
                       >
                         <div className="text-xs font-semibold text-slate-800 dark:text-slate-200 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">
                           {item.title}
@@ -2211,22 +2313,22 @@ const AiChat: React.FC = () => {
                     {/* Avatar */}
                     <div
                       className={isBot
-                          ? 'flex-shrink-0 flex items-center justify-center text-xs font-bold theme-avatar'
+                          ? 'flex-shrink-0 mt-0.5 flex h-8 w-8 items-center justify-center rounded-xl bg-blue-500/15 border border-blue-400/20 text-xs font-bold theme-avatar'
                           : avatarUrl
-                          ? 'flex-shrink-0 h-8 w-8 rounded-full flex items-center justify-center text-xs font-bold overflow-hidden bg-transparent'
-                          : 'flex-shrink-0 h-8 w-8 rounded-full flex items-center justify-center text-xs font-bold overflow-hidden bg-slate-200 dark:bg-slate-700 text-slate-500'}
+                          ? 'flex-shrink-0 mt-0.5 h-8 w-8 rounded-full flex items-center justify-center text-xs font-bold overflow-hidden bg-transparent ring-2 ring-slate-200 dark:ring-slate-700/80'
+                          : 'flex-shrink-0 mt-0.5 h-8 w-8 rounded-full flex items-center justify-center text-xs font-semibold overflow-hidden bg-indigo-500/20 text-indigo-700 dark:text-indigo-200 border border-indigo-400/30'}
                     >
                       {isBot ? (
-                        <NibrasIcon className="h-6 w-6 theme-icon" />
+                        <NibrasIcon className="h-5 w-5 theme-icon" />
                       ) : avatarUrl ? (
                         <img src={avatarUrl} alt="You" className="w-full h-full object-cover" />
                       ) : (
-                        <User size={16} />
+                        <span>{userInitial}</span>
                       )}
                     </div>
 
                     {/* Bubble + meta */}
-                    <div className={`flex flex-col gap-1.5 min-w-0 max-w-[85%] sm:max-w-[75%] ${isBot ? 'items-start' : 'items-end'}`}>
+                    <div className={`flex flex-col gap-1.5 min-w-0 ${isBot ? 'max-w-[90%] sm:max-w-[84%] items-start' : 'max-w-[85%] sm:max-w-[72%] items-end'}`}>
                       {!isBot && !!msg.attachments?.length && (
                         <div className="flex max-w-full flex-wrap justify-end gap-2">
                           {msg.attachments.map((attachment, index) => (
@@ -2255,8 +2357,8 @@ const AiChat: React.FC = () => {
                       <div
                         className={`rounded-2xl text-sm leading-relaxed ${
                           isBot
-                            ? 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-5 py-3.5 rounded-tl-md'
-                            : 'bg-blue-600 text-white px-4 py-3 rounded-tr-md'
+                            ? 'w-full bg-white dark:bg-[#131b2e] border border-slate-200 dark:border-slate-700/60 px-5 py-4 rounded-tl-sm shadow-sm'
+                            : 'bg-blue-600 text-white px-4 sm:px-5 py-3 rounded-tr-sm shadow-md shadow-blue-950/20'
                         }`}
                       >
                         {isBot ? (
@@ -2425,10 +2527,10 @@ const AiChat: React.FC = () => {
             {/* Thinking indicator */}
             {loading && (
               <motion.div variants={msgVariants} initial="hidden" animate="visible" className="flex gap-3">
-                <div className="flex-shrink-0 theme-avatar">
-                   <NibrasAnimatedMark className="h-6 w-6" />
+                <div className="flex-shrink-0 mt-0.5 flex h-8 w-8 items-center justify-center rounded-xl bg-blue-500/15 border border-blue-400/20 theme-avatar">
+                   <NibrasAnimatedMark className="h-5 w-5" />
                 </div>
-                <div className="rounded-2xl rounded-tl-md px-4 py-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-center gap-3">
+                <div className="rounded-2xl rounded-tl-sm px-4 py-3 bg-white dark:bg-[#131b2e] border border-slate-200 dark:border-slate-700/60 flex items-center gap-3 shadow-sm">
                   <motion.span
                     key={loadingPhase}
                     initial={{ opacity: 0, y: 4 }}
@@ -2437,7 +2539,7 @@ const AiChat: React.FC = () => {
                     transition={{ duration: 0.35 }}
                     className="text-sm text-slate-500 dark:text-slate-400 italic animate-pulse"
                   >
-                    {LOADING_PHASES[loadingPhase]}
+                    {activeLoadingPhases[loadingPhase] ?? LOADING_PHASES[0]}
                   </motion.span>
                 </div>
               </motion.div>
@@ -2459,8 +2561,8 @@ const AiChat: React.FC = () => {
 
         {/* ── Input area (only when a subject is selected) ── */}
         {activeSubject && (
-        <div className="shrink-0 px-3 sm:px-6 pb-3 w-full relative z-10 bg-slate-50 dark:bg-slate-950 pt-4">
-          <div className="max-w-4xl mx-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3.5 sm:px-4 py-2 transition-all focus-within:border-blue-400 dark:focus-within:border-blue-600 focus-within:ring-4 focus-within:ring-blue-500/10">
+        <div className="shrink-0 px-3 sm:px-6 pb-3 w-full relative z-10 bg-gradient-to-t from-slate-50 via-slate-50 to-slate-50/80 dark:from-[#090f1d] dark:via-[#090f1d] dark:to-[#090f1d]/80 pt-3">
+          <div className={`max-w-4xl mx-auto border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-[#131c31] px-3 sm:px-4 py-1.5 transition-all shadow-lg shadow-slate-900/5 dark:shadow-black/30 focus-within:border-blue-500/70 dark:focus-within:border-blue-500/70 focus-within:ring-4 focus-within:ring-blue-500/15 ${attachments.length > 0 || input.includes('\n') ? 'rounded-2xl' : 'rounded-full'}`}>
             {attachments.length > 0 && (
               <div className="flex flex-wrap gap-2 pb-2 pt-1">
                 {attachments.map((file, index) => (
@@ -2619,11 +2721,11 @@ const AiChat: React.FC = () => {
                 type="button"
                 onClick={() => handleSend()}
                 disabled={loading || isReplyTyping || (!input.trim() && attachments.length === 0)}
-                className="flex-shrink-0 h-9 w-9 rounded-xl flex items-center justify-center bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-400 text-white shadow-sm disabled:bg-slate-200 dark:disabled:bg-slate-800 disabled:text-slate-400 dark:disabled:text-slate-600 disabled:shadow-none disabled:cursor-not-allowed transition-all duration-200"
+                className="flex-shrink-0 h-9 w-9 rounded-full flex items-center justify-center bg-blue-600 hover:bg-blue-500 text-white shadow-md shadow-blue-600/25 disabled:bg-slate-200 dark:disabled:bg-slate-800 disabled:text-slate-400 dark:disabled:text-slate-600 disabled:shadow-none disabled:cursor-not-allowed transition-all duration-200"
                 aria-label="Send"
                 title="Send message"
               >
-                <ArrowRight size={18} />
+                <Send size={16} />
               </button>
             </div>
             {attachmentError && (
@@ -2694,7 +2796,7 @@ const AiChat: React.FC = () => {
         )}
       </AnimatePresence>
 
-      {/* ── Add Section Modal ── */}
+      {/* ── Add Subject Modal (inspired by floating selector card) ── */}
       <AnimatePresence>
         {isAddSectionModalOpen && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
@@ -2702,109 +2804,129 @@ const AiChat: React.FC = () => {
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              className="absolute inset-0 bg-black/40 backdrop-blur-sm"
+              className="absolute inset-0 bg-black/50 backdrop-blur-sm"
               onClick={() => setIsAddSectionModalOpen(false)}
             />
             <motion.div
               initial={{ opacity: 0, scale: 0.95, y: 10 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 10 }}
-              className="relative w-full max-w-lg bg-white dark:bg-slate-900 rounded-3xl shadow-lg overflow-hidden border border-slate-200 dark:border-slate-800"
+              transition={{ duration: 0.16 }}
+              className="relative w-full max-w-md bg-white dark:bg-[#131c31] rounded-2xl shadow-2xl overflow-hidden border border-slate-200 dark:border-slate-700/80"
             >
-              <div className="p-6 sm:p-8">
-                <div className="flex justify-between items-center mb-6">
-                  <h3 className="text-xl font-bold text-slate-900 dark:text-white">Add to Workspace</h3>
-                  <button 
+              <div className="p-5">
+                <div className="flex justify-between items-center mb-4">
+                  <h3 className="text-base font-semibold text-slate-900 dark:text-white">Add a Subject</h3>
+                  <button
                     onClick={() => setIsAddSectionModalOpen(false)}
-                    className="p-2 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 transition-colors"
+                    className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-colors"
+                    aria-label="Close Add Subject modal"
                   >
-                    <X size={20} />
+                    <X size={17} />
                   </button>
                 </div>
-                
-                <div className="space-y-6">
-                  {/* Board */}
-                  <div>
-                    <label className="text-sm font-semibold text-slate-700 dark:text-slate-300 block mb-2">Board</label>
-                    <div className="grid grid-cols-2 gap-3">
-                      {([
-                        { value: 'cambridge', label: 'Cambridge' },
-                        { value: 'edexcel', label: 'Edexcel' },
-                      ] as const).map(board => (
-                        <button
-                          key={board.value}
-                          type="button"
-                          onClick={() => setSelectedBoard(board.value)}
-                          aria-pressed={selectedBoard === board.value}
-                          className={`rounded-xl border p-3 text-sm font-semibold transition-colors duration-150 ${
-                            selectedBoard === board.value
-                              ? 'border-blue-400 bg-blue-50 text-blue-800 dark:border-blue-700 dark:bg-blue-900/30 dark:text-blue-300'
-                              : 'border-slate-200 bg-white text-slate-600 hover:border-blue-300 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:border-blue-700'
-                          }`}
-                        >
-                          {board.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                  
-                  {/* Available Subjects Grid */}
-                  <div>
-                    <label className="text-sm font-semibold text-slate-700 dark:text-slate-300 block mb-3">Select Subject</label>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      {SUBJECTS.filter(subject =>
-                        selectedBoard === 'edexcel' ? subject.level === 'IAL' : subject.level !== 'IAL'
-                      ).map((s, idx) => {
-                        const isAdded = activeSections.includes(s.value);
-                        const Icon = s.icon;
-                        const subjectCode = getSubjectQualificationCode(
-                          s.level === 'IGCSE' ? 'igcse' : 'a-level',
-                          selectedBoard,
-                          s.subjectName,
-                        );
-                        return (
-                          <motion.button
-                            key={s.value}
-                            initial={{ opacity: 0, y: 16 }}
-                            animate={{ opacity: 1, y: 0 }}
-                            transition={{ delay: idx * 0.02, type: 'spring', stiffness: 550, damping: 32 }}
-                            whileHover={!isAdded ? { scale: 1.02, y: -1, transition: { duration: 0.12 } } : {}}
-                            whileTap={!isAdded ? { scale: 0.97 } : {}}
-                            onClick={() => handleAddSection(s.value)}
-                            disabled={isAdded}
-                            className={`flex flex-col items-start p-4 rounded-xl border text-left relative ${
-                              isAdded 
-                                ? 'bg-slate-50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700 opacity-60 cursor-not-allowed' 
-                                : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 hover:border-blue-400 cursor-pointer'
+
+                {/* Board toggle */}
+                <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-[#0d1424] border border-slate-200/80 dark:border-slate-800 mb-3">
+                  {([
+                    { value: 'cambridge', label: 'Cambridge' },
+                    { value: 'edexcel', label: 'Edexcel' },
+                  ] as const).map(board => (
+                    <button
+                      key={board.value}
+                      type="button"
+                      onClick={() => setSelectedBoard(board.value)}
+                      aria-pressed={selectedBoard === board.value}
+                      className={`rounded-lg py-1.5 text-xs font-semibold transition-all ${
+                        selectedBoard === board.value
+                          ? 'bg-white dark:bg-[#1b2742] text-blue-600 dark:text-blue-300 shadow-sm'
+                          : 'text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
+                      }`}
+                    >
+                      {board.label}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Subject list with qualification codes */}
+                <div className="space-y-1 max-h-64 overflow-y-auto chat-scrollbar pr-0.5 mb-3">
+                  {SUBJECTS.filter(subject => {
+                    const matchesBoard = selectedBoard === 'edexcel' ? subject.level === 'IAL' : subject.level !== 'IAL';
+                    if (!matchesBoard) return false;
+                    const q = subjectSearch.trim().toLowerCase();
+                    if (!q) return true;
+                    const code = getSubjectQualificationCode(
+                      subject.level === 'IGCSE' ? 'igcse' : 'a-level',
+                      selectedBoard,
+                      subject.subjectName,
+                    ) || '';
+                    return (
+                      subject.label.toLowerCase().includes(q) ||
+                      subject.subjectName.toLowerCase().includes(q) ||
+                      code.toLowerCase().includes(q)
+                    );
+                  }).map((s) => {
+                    const isAdded = activeSections.includes(s.value);
+                    const Icon = s.icon;
+                    const subjectCode = getSubjectQualificationCode(
+                      s.level === 'IGCSE' ? 'igcse' : 'a-level',
+                      selectedBoard,
+                      s.subjectName,
+                    );
+                    return (
+                      <button
+                        key={s.value}
+                        type="button"
+                        onClick={() => handleAddSection(s.value)}
+                        disabled={isAdded}
+                        className={`w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl border text-left transition-colors ${
+                          isAdded
+                            ? 'bg-slate-50 dark:bg-[#0f172a]/50 border-slate-200/70 dark:border-slate-800/70 opacity-65 cursor-not-allowed'
+                            : 'bg-transparent border-transparent hover:bg-slate-100 dark:hover:bg-[#1a2540] hover:border-slate-200 dark:hover:border-slate-700/70 cursor-pointer'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span
+                            className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border ${
+                              isAdded
+                                ? 'bg-blue-600 border-blue-600 text-white'
+                                : 'border-slate-300 dark:border-slate-600 text-slate-400'
                             }`}
                           >
-                            <motion.div
-                              whileHover={!isAdded ? { scale: 1.05 } : {}}
-                              transition={{ duration: 0.12 }}
-                              className={`w-10 h-10 rounded-lg flex items-center justify-center mb-3 ${isAdded ? 'bg-slate-200 dark:bg-slate-700 text-slate-500' : 'bg-blue-100 dark:bg-blue-900/40 text-blue-600 dark:text-blue-400'}`}
-                            >
-                              <Icon size={20} />
-                            </motion.div>
-                            <span className="font-semibold text-slate-900 dark:text-white">
+                            {isAdded ? <Check size={12} /> : <Icon size={12} />}
+                          </span>
+                          <div className="min-w-0">
+                            <span className="text-[13px] font-medium text-slate-800 dark:text-slate-100 truncate block">
                               {s.subjectName}
-                              {subjectCode && ` (${subjectCode})`}
+                              {subjectCode ? ` (${subjectCode})` : ''}
                             </span>
-                            <span className="text-xs text-slate-500 dark:text-slate-400">{s.level}</span>
-                            
-                            {isAdded && (
-                              <motion.div
-                                initial={{ opacity: 0, scale: 0.7 }}
-                                animate={{ opacity: 1, scale: 1 }}
-                                className="absolute top-3 right-3 text-[10px] font-bold text-slate-500 bg-slate-200 dark:bg-slate-700 px-2 py-1 rounded-full"
-                              >
-                                ✓ Added
-                              </motion.div>
-                            )}
-                          </motion.button>
-                        );
-                      })}
-                    </div>
-                  </div>
+                            <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                              {s.level}
+                            </span>
+                          </div>
+                        </div>
+                        <span className={`shrink-0 rounded-md px-2 py-0.5 text-[11px] font-semibold tabular-nums ${
+                          isAdded
+                            ? 'bg-blue-100 dark:bg-blue-500/20 text-blue-700 dark:text-blue-300'
+                            : 'bg-slate-100 dark:bg-[#0d1424] text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700/60'
+                        }`}>
+                          {isAdded ? 'Added' : (subjectCode || s.level)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Search input */}
+                <div className="relative">
+                  <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={subjectSearch}
+                    onChange={(e) => setSubjectSearch(e.target.value)}
+                    placeholder="Search subjects..."
+                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700/80 bg-slate-50 dark:bg-[#0d1424] pl-9 pr-3 py-2 text-xs text-slate-800 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15"
+                  />
                 </div>
               </div>
             </motion.div>
