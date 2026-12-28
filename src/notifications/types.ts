@@ -4,7 +4,8 @@ export type NotificationCategory =
   | 'streak'
   | 'leaderboard'
   | 'level_up'
-  | 'rate_us';
+  | 'rate_us'
+  | 'support_reply';
 
 export type NotificationTone =
   | 'amber'

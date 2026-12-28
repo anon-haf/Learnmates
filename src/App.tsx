@@ -40,6 +40,7 @@ import { GlobalLockInManager } from './components/lock-in/GlobalLockInManager';
 import AiChat from './pages/AiChat';
 import { ReducedMotionProvider } from './context/ReducedMotionContext';
 import { SupportAdSense, SupportNativeBanner } from './components/SupportAds';
+import { SupportChatWidget } from './components/SupportChatWidget';
 function AppContent() {
   // Global XP tracking
   useXP();
@@ -100,6 +101,7 @@ function AppContent() {
       </Routes>
       <SupportAdSense />
       <SupportNativeBanner />
+      <SupportChatWidget />
     </>
   );
 }

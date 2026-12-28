@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
   ArrowLeft,
@@ -121,6 +122,8 @@ function getInitials(name: string): string {
 export default function StaffChat() {
   const { user: authUser } = useAuth();
   const { user: profileUser } = useUser();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const deepLinkConvId = searchParams.get('conv');
 
   const [activeTab, setActiveTab] = useState<SidebarTab>('support');
   const [statusFilter, setStatusFilter] = useState<'all' | TicketStatus>('all');
@@ -213,6 +216,9 @@ export default function StaffChat() {
       setReports(recentReports);
 
       setSelectedConversationId((prev) => {
+        if (deepLinkConvId && convs.some((c) => c.id === deepLinkConvId)) {
+          return deepLinkConvId;
+        }
         if (prev && convs.some((c) => c.id === prev)) return prev;
         return convs[0]?.id ?? null;
       });
@@ -222,7 +228,17 @@ export default function StaffChat() {
     } finally {
       setIsLoadingInitial(false);
     }
-  }, []);
+  }, [deepLinkConvId]);
+
+  useEffect(() => {
+    if (!deepLinkConvId || conversations.length === 0) return;
+    const target = conversations.find((c) => c.id === deepLinkConvId);
+    if (!target) return;
+    setSelectedConversationId(target.id);
+    setActiveTab(target.kind === 'support' ? 'support' : 'staff');
+    setMobileShowChat(true);
+    setSearchParams({}, { replace: true });
+  }, [deepLinkConvId, conversations, setSearchParams]);
 
   useEffect(() => {
     loadWorkspaceData();
@@ -380,6 +396,8 @@ export default function StaffChat() {
       return (
         (r.url || '').toLowerCase().includes(q) ||
         (r.description || '').toLowerCase().includes(q) ||
+        (r.user_name || '').toLowerCase().includes(q) ||
+        (r.user_username || '').toLowerCase().includes(q) ||
         (r.user_id || '').toLowerCase().includes(q)
       );
     });
@@ -910,7 +928,11 @@ export default function StaffChat() {
                       >
                         <div className="flex items-start justify-between gap-2">
                           <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700 dark:bg-slate-700 dark:text-slate-200">
-                            {report.url === 'rating' ? 'Rating / Feedback' : report.url}
+                            {report.url === 'rating'
+                              ? 'Rating / Feedback'
+                              : report.url === 'report'
+                              ? 'Report'
+                              : report.url}
                           </span>
                           <span className="text-[10px] text-gray-400 flex-shrink-0">
                             {formatRelativeTime(report.created_at)}
@@ -920,8 +942,12 @@ export default function StaffChat() {
                           {report.description || 'No description provided.'}
                         </p>
                         <div className="mt-2 flex items-center justify-between text-[11px]">
-                          <span className="text-gray-400 truncate max-w-[140px]">
-                            {report.user_id && report.user_id !== 'Guest'
+                          <span className="text-gray-500 dark:text-gray-400 font-medium truncate max-w-[160px]">
+                            {report.user_name
+                              ? report.user_username
+                                ? `${report.user_name} (@${report.user_username})`
+                                : report.user_name
+                              : report.user_id && report.user_id !== 'Guest'
                               ? `User: ${report.user_id.slice(0, 8)}...`
                               : 'Guest'}
                           </span>
@@ -1052,7 +1078,7 @@ export default function StaffChat() {
                 </div>
 
                 {/* Messages list */}
-                <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4 bg-slate-50/40 dark:bg-gray-950/30">
+                <div className="flex-1 overflow-y-auto px-4 py-4 space-y-1 bg-slate-50/40 dark:bg-gray-950/30">
                   {isLoadingMessages ? (
                     <div className="flex items-center justify-center py-12 text-sm text-gray-500">
                       <Loader2 className="mr-2 h-5 w-5 animate-spin text-blue-500" />
@@ -1073,9 +1099,15 @@ export default function StaffChat() {
                         !prevMsg ||
                         new Date(prevMsg.created_at).toDateString() !==
                           new Date(msg.created_at).toDateString();
+                      const isGroupedWithPrev =
+                        !showDateDivider &&
+                        prevMsg !== null &&
+                        prevMsg.sender_type === msg.sender_type &&
+                        prevMsg.sender_id === msg.sender_id &&
+                        (prevMsg.sender_name || '') === (msg.sender_name || '');
 
                       return (
-                        <div key={msg.id}>
+                        <div key={msg.id} className={isGroupedWithPrev ? 'mt-0.5' : 'mt-4 first:mt-0'}>
                           {showDateDivider && (
                             <div className="my-3 flex items-center justify-center">
                               <span className="rounded-full bg-gray-200/80 px-3 py-0.5 text-[11px] font-medium text-gray-600 dark:bg-gray-800 dark:text-gray-300">
@@ -1095,32 +1127,38 @@ export default function StaffChat() {
                                 : ''
                             }`}
                           >
-                            {/* Avatar */}
-                            <div
-                              className={`mt-1 flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${
-                                isUserReport
-                                  ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/50 dark:text-indigo-300'
-                                  : isMine
-                                  ? 'bg-blue-600 text-white'
-                                  : 'bg-teal-100 text-teal-700 dark:bg-teal-900/50 dark:text-teal-300'
-                              }`}
-                            >
-                              {getInitials(msg.sender_name || (isUserReport ? 'User' : 'Staff'))}
-                            </div>
+                            {/* Avatar (only shown for the first message in a consecutive group) */}
+                            {isGroupedWithPrev ? (
+                              <div className="w-8 flex-shrink-0" aria-hidden="true" />
+                            ) : (
+                              <div
+                                className={`mt-1 flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${
+                                  isUserReport
+                                    ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/50 dark:text-indigo-300'
+                                    : isMine
+                                    ? 'bg-blue-600 text-white'
+                                    : 'bg-teal-100 text-teal-700 dark:bg-teal-900/50 dark:text-teal-300'
+                                }`}
+                              >
+                                {getInitials(msg.sender_name || (isUserReport ? 'User' : 'Staff'))}
+                              </div>
+                            )}
 
                             <div className={`max-w-[78%] sm:max-w-[68%] flex flex-col ${isMine ? 'items-end' : 'items-start'}`}>
-                              {/* Meta row */}
-                              <div className={`mb-1 flex items-center gap-2 text-[11px] text-gray-500 dark:text-gray-400 ${isMine ? 'flex-row-reverse' : ''}`}>
-                                <span className="font-semibold text-gray-700 dark:text-gray-200">
-                                  {msg.sender_name || (isUserReport ? 'User' : 'Staff')}
-                                </span>
-                                {isUserReport && (
-                                  <span className="rounded bg-indigo-100 px-1.5 py-0.2 text-[10px] font-medium text-indigo-700 dark:bg-indigo-900/50 dark:text-indigo-300">
-                                    User report
+                              {/* Meta row (hidden for consecutive messages from same sender) */}
+                              {!isGroupedWithPrev && (
+                                <div className={`mb-1 flex items-center gap-2 text-[11px] text-gray-500 dark:text-gray-400 ${isMine ? 'flex-row-reverse' : ''}`}>
+                                  <span className="font-semibold text-gray-700 dark:text-gray-200">
+                                    {msg.sender_name || (isUserReport ? 'User' : 'Staff')}
                                   </span>
-                                )}
-                                <span>{formatMessageTimestamp(msg.created_at)}</span>
-                              </div>
+                                  {isUserReport && (
+                                    <span className="rounded bg-indigo-100 px-1.5 py-0.2 text-[10px] font-medium text-indigo-700 dark:bg-indigo-900/50 dark:text-indigo-300">
+                                      User report
+                                    </span>
+                                  )}
+                                  <span>{formatMessageTimestamp(msg.created_at)}</span>
+                                </div>
+                              )}
 
                               {/* Bubble + actions */}
                               <div className={`flex items-start gap-1.5 ${isMine ? 'flex-row-reverse' : ''}`}>
@@ -1368,7 +1406,7 @@ export default function StaffChat() {
                           handleSend();
                         }
                       }}
-                      placeholder="Write a message... (Enter to send, Shift+Enter for newline)"
+                      placeholder="Write a message..."
                       className="max-h-36 min-h-[2.5rem] flex-1 resize-none rounded-xl border border-gray-200 bg-slate-50 px-3.5 py-2.5 text-sm text-gray-900 placeholder:text-gray-400 focus:border-blue-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:border-gray-700 dark:bg-gray-800 dark:text-white dark:focus:bg-gray-900"
                     />
 

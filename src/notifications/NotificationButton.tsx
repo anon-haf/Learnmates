@@ -6,6 +6,7 @@ import { useNotifications } from './useNotifications';
 import { CATEGORY_LABELS, formatRelativeTime } from './appearance';
 import { RateUsModal } from './RateUsModal';
 import type { AppNotification } from './types';
+import { openSupportChatWidget, parseSupportConversationId } from '../lib/supportWidgetEvents';
 
 export function NotificationButton() {
   const {
@@ -62,6 +63,12 @@ export function NotificationButton() {
       setRateUsTarget({ notifId: notif.id, initialRating: 0 });
       return;
     }
+    const supportConvId = parseSupportConversationId(notif.href);
+    if (supportConvId || (notif.category === 'support_reply' && !notif.href?.startsWith('/'))) {
+      setOpen(false);
+      openSupportChatWidget(supportConvId);
+      return;
+    }
     if (notif.href) {
       setOpen(false);
       navigate(notif.href);
@@ -73,6 +80,10 @@ export function NotificationButton() {
     setOpen(false);
     setRateUsTarget({ notifId: notif.id, initialRating: star });
   };
+
+  const hasUnreadSupport = notifications.some(
+    (n) => !n.read && (n.category === 'support_reply' || Boolean(parseSupportConversationId(n.href))),
+  );
 
   return (
     <div ref={containerRef} className="relative">
@@ -107,7 +118,11 @@ export function NotificationButton() {
               animate={{ scale: 1 }}
               exit={{ scale: 0 }}
               transition={{ type: 'spring', stiffness: 500, damping: 25 }}
-              className="absolute -top-1 -right-1 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-gray-900 dark:bg-white px-1 text-[10px] font-bold text-white dark:text-gray-900 ring-2 ring-white dark:ring-gray-900 tabular-nums leading-none"
+              className={`absolute -top-1 -right-1 flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1 text-[10px] font-bold text-white ring-2 ring-white dark:ring-gray-900 tabular-nums leading-none ${
+                hasUnreadSupport
+                  ? 'bg-blue-600'
+                  : 'bg-gray-900 dark:bg-white dark:text-gray-900'
+              }`}
             >
               {unreadCount > 99 ? '99+' : unreadCount}
             </motion.span>
@@ -212,7 +227,11 @@ export function NotificationButton() {
                         </span>
                         {!notif.read && (
                           <span
-                            className="h-1.5 w-1.5 rounded-full bg-gray-900 dark:bg-white"
+                            className={`h-2 w-2 rounded-full ${
+                              notif.category === 'support_reply'
+                                ? 'bg-blue-600'
+                                : 'bg-gray-900 dark:bg-white'
+                            }`}
                             aria-label="Unread"
                           />
                         )}

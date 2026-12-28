@@ -7,6 +7,7 @@ import {
   FileText,
   Flame,
   Layers,
+  MessageCircle,
   Star,
   Target,
   Trophy,
@@ -95,6 +96,7 @@ export const CATEGORY_LABELS: Record<NotificationCategory, string> = {
   leaderboard: 'Leaderboard',
   level_up: 'Level Up',
   rate_us: 'Rate Us',
+  support_reply: 'Support Reply',
 };
 
 export function getNotificationIcon(notif: Pick<AppNotification, 'category' | 'action'>) {
@@ -103,6 +105,7 @@ export function getNotificationIcon(notif: Pick<AppNotification, 'category' | 'a
   if (notif.category === 'xp_limit') return Target;
   if (notif.category === 'level_up') return Award;
   if (notif.category === 'rate_us') return Star;
+  if (notif.category === 'support_reply') return MessageCircle;
 
   switch (notif.action) {
     case 'active_time':

@@ -193,6 +193,28 @@ export function pushNotification(input: CreateNotificationInput): AppNotificatio
   return item;
 }
 
+export function upsertIncomingNotification(item: AppNotification, showToast = true): void {
+  if (notifications.some((n) => n.id === item.id)) return;
+  if (item.dedupeKey && recordedDedupeKeys.has(item.dedupeKey)) return;
+
+  if (item.dedupeKey) {
+    recordedDedupeKeys.add(item.dedupeKey);
+  }
+
+  notifications = [item, ...notifications]
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+    .slice(0, MAX_LOCAL_NOTIFICATIONS);
+  if (!item.read) {
+    unreadPulseToken += 1;
+  }
+
+  if (showToast && !item.read) {
+    showToastItem(item, 6000);
+  } else {
+    emit();
+  }
+}
+
 export function markNotificationAsRead(id: string): void {
   let changed = false;
   notifications = notifications.map((n) => {

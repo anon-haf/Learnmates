@@ -110,6 +110,8 @@ export interface ReportItem {
   url: string;
   description: string | null;
   created_at: string;
+  user_name?: string | null;
+  user_username?: string | null;
 }
 
 export function isImageFile(file: File | { type?: string; name?: string }): boolean {
@@ -228,6 +230,15 @@ export async function fetchStaffConversations(): Promise<StaffConversation[]> {
 }
 
 export async function fetchReports(limit = 50): Promise<ReportItem[]> {
+  const { data: rpcData, error: rpcError } = await supabase.rpc('get_reports_with_names', {
+    p_limit: limit,
+  });
+
+  if (!rpcError && Array.isArray(rpcData)) {
+    return rpcData as ReportItem[];
+  }
+
+  // Fallback if the new RPC migration hasn't been applied yet
   const { data, error } = await supabase
     .from('reports')
     .select('id, user_id, url, description, created_at')
@@ -236,6 +247,52 @@ export async function fetchReports(limit = 50): Promise<ReportItem[]> {
 
   if (error) throw error;
   return (data ?? []) as ReportItem[];
+}
+
+export async function fetchMySupportConversations(userId: string): Promise<StaffConversation[]> {
+  const { data, error } = await supabase
+    .from('staff_conversations')
+    .select(
+      `
+      id,
+      kind,
+      title,
+      dm_key,
+      customer_user_id,
+      customer_label,
+      report_id,
+      status,
+      created_by,
+      last_message_at,
+      last_message_preview,
+      created_at,
+      updated_at,
+      members:staff_conversation_members (
+        conversation_id,
+        user_id,
+        last_read_at,
+        joined_at
+      )
+      `,
+    )
+    .eq('kind', 'support')
+    .eq('customer_user_id', userId)
+    .order('last_message_at', { ascending: false });
+
+  if (error) throw error;
+  return (data ?? []) as StaffConversation[];
+}
+
+export async function createUserReportAndThread(
+  description: string,
+  subject = 'Report',
+): Promise<{ report_id: number; conversation_id: string }> {
+  const { data, error } = await supabase.rpc('create_user_report_and_thread', {
+    p_description: description.trim(),
+    p_subject: subject.trim() || 'Report',
+  });
+  if (error) throw error;
+  return data as { report_id: number; conversation_id: string };
 }
 
 export async function getOrCreateStaffDm(otherUserId: string): Promise<string> {
@@ -330,10 +387,11 @@ export async function fetchConversationMessages(conversationId: string): Promise
   return messages;
 }
 
-export async function sendStaffMessage(params: {
+export async function sendChatMessage(params: {
   conversationId: string;
   senderId: string;
   senderName: string;
+  senderType: 'staff' | 'user';
   body: string;
   replyToId?: string | null;
   files: File[];
@@ -357,7 +415,7 @@ export async function sendStaffMessage(params: {
     .insert({
       conversation_id: params.conversationId,
       sender_id: params.senderId,
-      sender_type: 'staff',
+      sender_type: params.senderType,
       sender_name: params.senderName,
       body: trimmedBody || null,
       reply_to_id: params.replyToId || null,
@@ -417,6 +475,28 @@ export async function sendStaffMessage(params: {
     ...(msgRow as Omit<StaffMessage, 'attachments'>),
     attachments: uploadedAttachments,
   };
+}
+
+export async function sendStaffMessage(params: {
+  conversationId: string;
+  senderId: string;
+  senderName: string;
+  body: string;
+  replyToId?: string | null;
+  files: File[];
+}): Promise<StaffMessage> {
+  return sendChatMessage({ ...params, senderType: 'staff' });
+}
+
+export async function sendUserSupportMessage(params: {
+  conversationId: string;
+  senderId: string;
+  senderName: string;
+  body: string;
+  replyToId?: string | null;
+  files: File[];
+}): Promise<StaffMessage> {
+  return sendChatMessage({ ...params, senderType: 'user' });
 }
 
 export async function updateConversationStatus(

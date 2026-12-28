@@ -1,6 +1,13 @@
 import { useEffect, useRef } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { pushNotification, setNotificationUser, triggerXPNotification } from './notificationStore';
+import { supabase } from '../lib/supabaseClient';
+import {
+  pushNotification,
+  setNotificationUser,
+  triggerXPNotification,
+  upsertIncomingNotification,
+} from './notificationStore';
+import type { NotificationCategory, NotificationTone } from './types';
 import {
   buildDailyLimitNotification,
   buildLeaderboardRankNotification,
@@ -108,6 +115,64 @@ export function NotificationWatcher() {
     if (!userId) {
       checkedUserRef.current = null;
     }
+  }, [user?.id, loading]);
+
+  // Listen for live notifications inserted server-side (e.g. support replies)
+  useEffect(() => {
+    if (loading || !user?.id) return;
+
+    const channel = supabase
+      .channel(`user-notifications-${user.id}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'user_notifications',
+          filter: `user_id=eq.${user.id}`,
+        },
+        (payload) => {
+          const row = payload.new as {
+            id?: string;
+            category?: string;
+            title?: string;
+            message?: string;
+            xp_amount?: number | null;
+            action?: string | null;
+            tone?: string;
+            href?: string | null;
+            dedupe_key?: string | null;
+            read?: boolean;
+            hide?: boolean;
+            created_at?: string;
+          };
+
+          if (!row?.id || row.hide) return;
+          if (row.category === 'xp_reward') return;
+
+          upsertIncomingNotification(
+            {
+              id: row.id,
+              category: (row.category as NotificationCategory) || 'support_reply',
+              title: row.title || 'New notification',
+              message: row.message || '',
+              xpAmount: row.xp_amount ?? undefined,
+              action: row.action ?? undefined,
+              tone: (row.tone as NotificationTone) || 'sky',
+              href: row.href ?? undefined,
+              dedupeKey: row.dedupe_key ?? undefined,
+              read: Boolean(row.read),
+              createdAt: row.created_at || new Date().toISOString(),
+            },
+            true,
+          );
+        },
+      )
+      .subscribe();
+
+    return () => {
+      void supabase.removeChannel(channel);
+    };
   }, [user?.id, loading]);
 
   return null;
