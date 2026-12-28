@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useUser } from '../context/UserContext';
+import { useUserRole } from '../hooks/useUserRole';
 import { supabase } from '../lib/supabaseClient';
 import {
   FILE_INPUT_ACCEPT,
@@ -85,6 +86,8 @@ function isSameSenderGroup(prev: StaffMessage | null, curr: StaffMessage): boole
 export function SupportChatWidget() {
   const { user: authUser, loading: authLoading } = useAuth();
   const { user: profileUser } = useUser();
+  const { role: userRole, loading: roleLoading } = useUserRole(authUser?.id);
+  const isStaff = userRole === 'admin' || userRole === 'staff';
   const location = useLocation();
 
   const [isOpen, setIsOpen] = useState(false);
@@ -370,8 +373,14 @@ export function SupportChatWidget() {
     link.remove();
   };
 
-  // Hide on the full staff chat page and when logged out
-  if (authLoading || !authUser || location.pathname.startsWith('/admin/chat')) {
+  // Hide for staff/admins, on the full staff chat page, and when logged out
+  if (
+    authLoading ||
+    roleLoading ||
+    !authUser ||
+    isStaff ||
+    location.pathname.startsWith('/admin/chat')
+  ) {
     return null;
   }
 

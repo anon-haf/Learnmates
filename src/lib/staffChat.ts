@@ -540,3 +540,13 @@ export async function deleteStaffMessage(messageId: string): Promise<void> {
 
   if (error) throw error;
 }
+
+export async function deleteSupportConversation(conversationId: string): Promise<void> {
+  const { error } = await supabase
+    .from('staff_conversations')
+    .delete()
+    .eq('id', conversationId)
+    .eq('kind', 'support');
+
+  if (error) throw error;
+}

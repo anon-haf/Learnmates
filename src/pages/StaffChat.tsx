@@ -35,6 +35,7 @@ import {
   TicketStatus,
   createSignedAttachmentUrl,
   deleteStaffMessage,
+  deleteSupportConversation,
   fetchConversationMessages,
   fetchReports,
   fetchStaffConversations,
@@ -146,6 +147,7 @@ export default function StaffChat() {
   const [isLoadingMessages, setIsLoadingMessages] = useState(false);
   const [isSending, setIsSending] = useState(false);
   const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
+  const [isDeletingConversation, setIsDeletingConversation] = useState(false);
   const [openingReportId, setOpeningReportId] = useState<number | null>(null);
   const [openingStaffId, setOpeningStaffId] = useState<string | null>(null);
 
@@ -451,6 +453,34 @@ export default function StaffChat() {
       setErrorBanner(err instanceof Error ? err.message : 'Failed to update ticket status.');
     } finally {
       setIsUpdatingStatus(false);
+    }
+  };
+
+  const handleDeleteConversation = async () => {
+    if (!selectedConversation || selectedConversation.kind !== 'support' || isDeletingConversation) {
+      return;
+    }
+    const confirmed = window.confirm(
+      `Delete this support chat with "${selectedTitle}"? This will permanently remove all messages and attachments in this thread.`,
+    );
+    if (!confirmed) return;
+
+    setIsDeletingConversation(true);
+    setErrorBanner(null);
+    try {
+      const deletedId = selectedConversation.id;
+      await deleteSupportConversation(deletedId);
+      setConversations((prev) => {
+        const next = prev.filter((c) => c.id !== deletedId);
+        setSelectedConversationId(next[0]?.id ?? null);
+        return next;
+      });
+      setMessages([]);
+      setMobileShowChat(false);
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Failed to delete support chat.');
+    } finally {
+      setIsDeletingConversation(false);
     }
   };
 
@@ -1073,6 +1103,20 @@ export default function StaffChat() {
                         <option value="pending">Pending</option>
                         <option value="resolved">Resolved</option>
                       </select>
+                      <button
+                        type="button"
+                        disabled={isDeletingConversation}
+                        onClick={handleDeleteConversation}
+                        className="rounded-lg p-1.5 text-gray-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-900/30 dark:hover:text-red-400 disabled:opacity-50 transition-colors"
+                        title="Delete support chat"
+                        aria-label="Delete support chat"
+                      >
+                        {isDeletingConversation ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <Trash2 className="h-4 w-4" />
+                        )}
+                      </button>
                     </div>
                   )}
                 </div>
