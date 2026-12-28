@@ -17,6 +17,7 @@ import { generateMergedPDF, MergeItem } from '../utils/pdfMerger';
 import { fetchFullPaperPdfBlob, getFullPaperBaseName } from '../utils/pastpaperFullPdf';
 import { usePreferGeneratedPastpapers } from '../utils/pastpaperPreferences';
 import { commitDownloadAward, logDownload, formatPaperOrTopicalUrl } from '../utils/awardDownloadXP';
+import { runThrottledDownload } from '../utils/downloadThrottle';
 
 import Dropdown from '../components/topical/Dropdown';
 import { getSubjectQualificationCode } from '../data/examTimings';
@@ -814,27 +815,31 @@ const PastpapersPage: React.FC = () => {
 
   const handleDownloadQP = (e: React.MouseEvent, paper: PaperGroup) => {
     e.stopPropagation();
-    downloadPaperQP(
-      paper,
-      paper.subject,
-      selectedLevel,
-      selectedBoard,
-      preferGeneratedPastpapers,
-      () => setDownloadingQP(prev => ({ ...prev, [paper.key]: true })),
-      () => setDownloadingQP(prev => ({ ...prev, [paper.key]: false }))
+    void runThrottledDownload(`pastpaper:qp:${paper.key}`, () =>
+      downloadPaperQP(
+        paper,
+        paper.subject,
+        selectedLevel,
+        selectedBoard,
+        preferGeneratedPastpapers,
+        () => setDownloadingQP(prev => ({ ...prev, [paper.key]: true })),
+        () => setDownloadingQP(prev => ({ ...prev, [paper.key]: false }))
+      )
     );
   };
 
   const handleDownloadMS = (e: React.MouseEvent, paper: PaperGroup) => {
     e.stopPropagation();
-    downloadPaperMS(
-      paper,
-      paper.subject,
-      selectedLevel,
-      selectedBoard,
-      preferGeneratedPastpapers,
-      () => setDownloadingMS(prev => ({ ...prev, [paper.key]: true })),
-      () => setDownloadingMS(prev => ({ ...prev, [paper.key]: false }))
+    void runThrottledDownload(`pastpaper:ms:${paper.key}`, () =>
+      downloadPaperMS(
+        paper,
+        paper.subject,
+        selectedLevel,
+        selectedBoard,
+        preferGeneratedPastpapers,
+        () => setDownloadingMS(prev => ({ ...prev, [paper.key]: true })),
+        () => setDownloadingMS(prev => ({ ...prev, [paper.key]: false }))
+      )
     );
   };
 
@@ -842,29 +847,33 @@ const PastpapersPage: React.FC = () => {
 
   const handleDownloadYearQP = (e: React.MouseEvent, year: number, yearPapers: PaperGroup[]) => {
     e.stopPropagation();
-    downloadYearQPZip(
-      year,
-      yearPapers,
-      selectedSubject,
-      selectedLevel,
-      selectedBoard,
-      preferGeneratedPastpapers,
-      () => setDownloadingYearQP(prev => ({ ...prev, [year]: true })),
-      () => setDownloadingYearQP(prev => ({ ...prev, [year]: false }))
+    void runThrottledDownload(`pastpaper:year-qp:${selectedLevel}:${selectedBoard}:${selectedSubject}:${year}`, () =>
+      downloadYearQPZip(
+        year,
+        yearPapers,
+        selectedSubject,
+        selectedLevel,
+        selectedBoard,
+        preferGeneratedPastpapers,
+        () => setDownloadingYearQP(prev => ({ ...prev, [year]: true })),
+        () => setDownloadingYearQP(prev => ({ ...prev, [year]: false }))
+      )
     );
   };
 
   const handleDownloadYearMS = (e: React.MouseEvent, year: number, yearPapers: PaperGroup[]) => {
     e.stopPropagation();
-    downloadYearMSZip(
-      year,
-      yearPapers,
-      selectedSubject,
-      selectedLevel,
-      selectedBoard,
-      preferGeneratedPastpapers,
-      () => setDownloadingYearMS(prev => ({ ...prev, [year]: true })),
-      () => setDownloadingYearMS(prev => ({ ...prev, [year]: false }))
+    void runThrottledDownload(`pastpaper:year-ms:${selectedLevel}:${selectedBoard}:${selectedSubject}:${year}`, () =>
+      downloadYearMSZip(
+        year,
+        yearPapers,
+        selectedSubject,
+        selectedLevel,
+        selectedBoard,
+        preferGeneratedPastpapers,
+        () => setDownloadingYearMS(prev => ({ ...prev, [year]: true })),
+        () => setDownloadingYearMS(prev => ({ ...prev, [year]: false }))
+      )
     );
   };
 

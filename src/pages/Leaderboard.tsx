@@ -127,6 +127,8 @@ function PodiumSection({ top3 }: { top3: LeaderboardEntry[] }) {
                 <img
                   src={entry.avatar_url}
                   alt={entry.username}
+                  loading="lazy"
+                  decoding="async"
                   className={`object-cover rounded-full shadow-md transition-transform ${isFirst
                     ? 'h-16 w-16 sm:h-20 sm:w-20 lg:h-24 lg:w-24 ring-4 ring-amber-400 dark:ring-amber-500 shadow-amber-500/20'
                     : isSecond
@@ -390,9 +392,6 @@ const Leaderboard: React.FC = () => {
                   {getMateLevel(data.currentUser.total_xp).name}
                 </Badge>
               </div>
-              <p className="border-t border-slate-200/70 dark:border-slate-700/60 bg-white/60 dark:bg-slate-800/40 px-5 py-2 text-[11px] leading-tight text-slate-400 dark:text-slate-500">
-                *During beta, points are temporary and will reset before official release.
-              </p>
             </Card>
           </motion.div>
         )}
@@ -492,6 +491,8 @@ const Leaderboard: React.FC = () => {
                           <img
                             src={entry.avatar_url}
                             alt={entry.username}
+                            loading="lazy"
+                            decoding="async"
                             className="h-10 w-10 shrink-0 rounded-full object-cover border border-slate-200 dark:border-slate-700"
                           />
                         ) : (

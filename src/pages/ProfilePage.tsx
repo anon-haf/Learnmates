@@ -954,9 +954,6 @@ const ProfilePage = () => {
                       className="h-full rounded-full bg-blue-500"
                     />
                   </div>
-                  <p className="mt-2 text-[10px] text-white/50 text-right leading-tight">
-                    *During the beta testing phase, accumulated points are temporary and will be reset prior to official release.
-                  </p>
                 </>
               )}
             </div>
@@ -1054,9 +1051,6 @@ const ProfilePage = () => {
                       className="h-full rounded-full bg-blue-500"
                     />
                   </div>
-                  <p className="mt-2 text-[10px] text-slate-400 text-right leading-tight">
-                    *During the beta testing phase, accumulated points are temporary and will be reset prior to official release.
-                  </p>
                 </>
               )}
             </div>

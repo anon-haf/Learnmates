@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { Suspense, lazy, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Link, useNavigate } from 'react-router-dom';
 import Seo from '../components/Seo';
@@ -19,10 +19,11 @@ import { useAuth } from '../context/AuthContext';
 import { useReducedMotion } from '../context/ReducedMotionContext';
 import { fetchProfile, getProfileUpdateIssues } from '../utils/profileSync';
 import { Button } from '@/components/ui';
-import HomeScrollFeature from '../components/HomeScrollFeature';
-import HomeReferenceShelf from '../components/HomeReferenceShelf';
-import HomeResourceMarquee from '../components/HomeResourceMarquee';
 import NibrasIcon from '../assets/logos/nibras.svg?react';
+
+const HomeScrollFeature = lazy(() => import('../components/HomeScrollFeature'));
+const HomeReferenceShelf = lazy(() => import('../components/HomeReferenceShelf'));
+const HomeResourceMarquee = lazy(() => import('../components/HomeResourceMarquee'));
 
 const EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
 
@@ -471,7 +472,9 @@ const Home: React.FC = () => {
           <GridPattern />
           <div className="relative z-10 mx-auto max-w-7xl px-4 py-16 sm:px-6 sm:py-20 lg:px-8">
           {/* Scroll-jacked feature: MCQ, then past-paper demo */}
-          <HomeScrollFeature />
+          <Suspense fallback={<div className="h-[420px] rounded-2xl bg-slate-100/60 dark:bg-slate-800/40 animate-pulse" />}>
+            <HomeScrollFeature />
+          </Suspense>
 
           {/* Toolkit */}
           <ScrollCrossfade
@@ -615,7 +618,9 @@ const Home: React.FC = () => {
               The periodic table, formula and data sheets sit right beside your work, so you are not
               switching tabs to find them.
             </p>
-            <HomeReferenceShelf />
+            <Suspense fallback={<div className="mt-8 h-48 rounded-2xl bg-slate-100/60 dark:bg-slate-800/40 animate-pulse" />}>
+              <HomeReferenceShelf />
+            </Suspense>
           </ScrollCrossfade>
 
           {/* Resource marquee */}
@@ -634,7 +639,9 @@ const Home: React.FC = () => {
               A Level. Hover to pause a shelf and read a cover.
             </p>
             <div className="mt-8">
-              <HomeResourceMarquee />
+              <Suspense fallback={<div className="h-44 rounded-2xl bg-slate-100/60 dark:bg-slate-800/40 animate-pulse" />}>
+                <HomeResourceMarquee />
+              </Suspense>
             </div>
           </ScrollCrossfade>
 

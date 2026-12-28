@@ -70,6 +70,8 @@ const HomeTopicalDemo: React.FC<HomeTopicalDemoProps> = ({
           <img
             src="/home-demos/mcq-question.png"
             alt="MCQ: a car travelling around a circular track"
+            loading="lazy"
+            decoding="async"
             className={compact ? 'mx-auto block h-auto max-h-[42vh] w-auto' : 'h-auto w-full'}
           />
         </div>

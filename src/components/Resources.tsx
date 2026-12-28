@@ -18,6 +18,7 @@ import {
 import { DoneItem, isDoneItem } from '../utils/doneItems';
 import { useEngagement } from '../context/EngagementContext';
 import { downloadFileWithXP } from '../utils/awardDownloadXP';
+import { useDownloadThrottle } from '../utils/downloadThrottle';
 
 interface Resource {
   id: string;
@@ -86,23 +87,27 @@ const Resources: React.FC<ResourcesProps> = ({
     }
   };
 
+  const { run: runThrottledDownload, isThrottled: isDownloadThrottled } = useDownloadThrottle();
+
   const handleDownload = async (resource: Resource) => {
-    if (topicId) {
-      setEngagementFlag(topicId, resource.id, resource.url, 'downloaded');
-    }
-    const downloadUrl = stripTrackingParams(resource.url);
-    try {
-      await downloadFileWithXP({
-        url: downloadUrl,
-        resourceId: resource.id,
-        resourceName: resource.title,
-        resourceType: 'file',
-        filename: resource.title,
-      });
-    } catch (xpError) {
-      console.warn('Download with XP failed, opening link directly:', xpError);
-      window.open(downloadUrl, '_blank');
-    }
+    await runThrottledDownload(`resource:${resource.id}`, async () => {
+      if (topicId) {
+        setEngagementFlag(topicId, resource.id, resource.url, 'downloaded');
+      }
+      const downloadUrl = stripTrackingParams(resource.url);
+      try {
+        await downloadFileWithXP({
+          url: downloadUrl,
+          resourceId: resource.id,
+          resourceName: resource.title,
+          resourceType: 'file',
+          filename: resource.title,
+        });
+      } catch (xpError) {
+        console.warn('Download with XP failed, opening link directly:', xpError);
+        window.open(downloadUrl, '_blank');
+      }
+    });
   };
 
   const renderActionButtons = (
@@ -206,7 +211,8 @@ const Resources: React.FC<ResourcesProps> = ({
           e.preventDefault();
           handleDownload(resource);
         }}
-        className="p-2 text-green-600 hover:bg-green-50 dark:hover:bg-green-900/30 rounded-lg transition-colors"
+        disabled={isDownloadThrottled(`resource:${resource.id}`)}
+        className="p-2 text-green-600 hover:bg-green-50 dark:hover:bg-green-900/30 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
         title="Download Resource"
       >
         <Download className="w-4 h-4" />

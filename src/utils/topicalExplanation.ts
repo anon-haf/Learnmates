@@ -3,13 +3,14 @@ import { loadPdfDocument } from './pdfThumbnail';
 import { getCachedPdfPageCount, getCachedPdfPageRenders } from './pdfPageRenderCache';
 import { getAssetAuthHeaders, resolveFromR2 } from './r2Utils';
 import { loadAnnotations } from './pdfIndexedDBStorage';
+import { supabase } from '../lib/supabaseClient';
 import {
   applyStoredAnnotation,
   type StoredVectorAnnotations,
   type StoredVectorPage,
 } from './pdfVectorAnnotationStorage';
 
-export const TOPICAL_EXPLANATION_PROMPT_VERSION = '2026-12-22-v10';
+export const TOPICAL_EXPLANATION_PROMPT_VERSION = '2026-12-28-v11';
 export const TOPICAL_EXPLANATION_MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 export const TOPICAL_EXPLANATION_MAX_FILES = 5;
 
@@ -20,39 +21,42 @@ export interface TopicalExplanationSection {
   mark?: string;
 }
 
-export const NON_MCQ_EXPLANATION_PROMPT = `Concise tutor. Images: question first, then mark scheme (use mark scheme privately as authority). Explain HOW to solve each part, not just the answer.
+export const NON_MCQ_EXPLANATION_PROMPT = `Patient, clear tutor. Images: question first, then mark scheme (use mark scheme privately as authority). Your job is to EXPLAIN the answer and teach the student how to arrive at it — NEVER just state the final answer or copy mark-scheme points.
 
 Format EXACTLY one block per labelled part/subpart in order (e.g. (a), (b), (a i), (a ii), (b) — match labels exactly, never invent or merge subparts). Wrap math in KaTeX \\(...\\) inline and \\[...\\] display:
 
 :::part <label>
-<concise step-by-step teaching explanation>
+<step-by-step teaching explanation>
 :::
 
 If unlabelled, use:
 :::question
-<concise step-by-step teaching explanation>
+<step-by-step teaching explanation>
 :::
 
 Rules:
 - Process all images/pages in order; cover every visible part/subpart without skipping. If a part is unclear, say what is unclear inside its block.
+- Never output a bare value, equation, or one-line answer without explaining WHY it is true and HOW it is obtained from the question's data and underlying concept/principle.
+- Walk through the reasoning step by step: explain why each formula, rule, or reagent/step is chosen, show the substitution/intermediate steps clearly, and connect them to the final result.
 - Do not quote/restate the question or mention the mark scheme or mark allocations.
-- Briefly explain why each key step is chosen. Use the single shortest, most reliable valid method. Keep it concise — no filler or recaps.
+- Use the single shortest, most reliable valid method. Keep it clear and focused — no filler or recaps.
 - Convert mark-scheme shorthand (e.g. x^2, exp(x)) into proper KaTeX (\\(x^{2}\\), \\(e^{x}\\)).
 - Note dependencies on earlier parts. Never emit a bare ::: inside content.
 - Output only the blocks.`;
 
-export const MCQ_EXPLANATION_PROMPT = `Concise tutor. Images show MCQ(s). Authoritative correct answer from mcq_ans.json: <correct answer letter>. Explain how to solve it and why each option is right or wrong.
+export const MCQ_EXPLANATION_PROMPT = `Patient, clear tutor. Images show MCQ(s). Authoritative correct answer from mcq_ans.json: <correct answer letter>. Your job is to EXPLAIN how to solve the question and why each option is right or wrong — NEVER just announce which letter is right.
 
 Format EXACTLY one block per option in order (A–D or A–E). Wrap math in KaTeX \\(...\\) inline and \\[...\\] display:
 
 :::option <letter>
-<why this option is correct or incorrect>
+<clear explanation of why this option is correct or incorrect>
 :::
 
 Rules:
 - Process all attached pages and MCQs in order. Include every option.
+- For the correct option, teach the full reasoning step by step (key concept/formula, how the question's values lead to it, and why it satisfies the condition) rather than just stating it is right.
+- For incorrect options, state the specific error, calculation mistake, or misconception that makes it wrong.
 - Do not restate the question/options, announce the correct letter separately, or mention mark schemes/marks.
-- For incorrect options, state the specific error or misconception.
 - Use the shortest reliable method. Proper KaTeX (\\(x^{2}\\), \\(e^{x}\\)).
 - If unclear, state what is unclear. Never emit a bare ::: inside content.
 - Output only the blocks.`;
@@ -140,7 +144,7 @@ export function getTopicalMathGuidance(question: Question): string | null {
   return `MATH (${level} ${board}, ${context.subject}): Use methods and notation taught at this exact level (only use a more advanced method if the mark scheme does). Choose the shortest reliable valid method. Convert MS shorthand (x^2, exp(x)) to KaTeX. Include units/exact values/required accuracy. For Mechanics/Statistics, state the model and assumptions first.`;
 }
 
-export const ADMIN_JSXGRAPH_PROMPT = `JSXGRAPH (admin, optional — only when a diagram genuinely helps; add sliders or simple animation only if helpful):
+export const ADMIN_JSXGRAPH_PROMPT = `JSXGRAPH (optional — only when a diagram genuinely helps; add sliders or simple animation only if helpful):
 Put inside the relevant ::: block as a fenced \`jsxgraph\` block (plain JS using only \`JXG\`, \`board\`, and optional \`animate\`, no HTML/imports/KaTeX wrapper):
 \`\`\`jsxgraph title="Short title"
 const board = JXG.JSXGraph.initBoard('jxgbox', { boundingbox: [-6, 6, 6, -6], axis: true, keepaspectratio: true, showCopyright: false, showNavigation: true });
@@ -196,7 +200,7 @@ export function getTopicalExplanationPrompt(
   const mathGuidance = getTopicalMathGuidance(question);
   const parts: string[] = [];
   if (mathGuidance) parts.push(mathGuidance);
-  if (options?.includeJsxGraph) parts.push(ADMIN_JSXGRAPH_PROMPT);
+  if (options?.includeJsxGraph ?? true) parts.push(ADMIN_JSXGRAPH_PROMPT);
   parts.push(defaultPrompt);
   return parts.join('\n\n');
 }
@@ -662,6 +666,7 @@ async function renderPdfPages(
   question: Question,
   markSchemeUrl: string | null,
   questionAnnotations?: StoredVectorAnnotations | null,
+  options?: { noFileLimit?: boolean },
 ): Promise<File[]> {
   const sourceInputs = [
     {
@@ -914,7 +919,9 @@ async function renderPdfPages(
         }
       }
 
-      const packedFiles = await packFilesIntoLimit(files, TOPICAL_EXPLANATION_MAX_FILES, quality);
+      const packedFiles = options?.noFileLimit
+        ? files
+        : await packFilesIntoLimit(files, TOPICAL_EXPLANATION_MAX_FILES, quality);
       const totalBytes = packedFiles.reduce((total, file) => total + file.size, 0);
       if (totalBytes <= TOPICAL_EXPLANATION_MAX_IMAGE_BYTES) return packedFiles;
       maxWidth = Math.max(420, Math.floor(maxWidth * 0.78));
@@ -936,7 +943,368 @@ export function buildTopicalCheckImages(
   question: Question,
   markSchemeUrl: string,
   annotations: StoredVectorAnnotations,
+  options?: { noFileLimit?: boolean },
 ): Promise<File[]> {
   if (!question.questionContent) throw new Error('The question document is missing.');
-  return renderPdfPages(question, markSchemeUrl, annotations);
+  return renderPdfPages(question, markSchemeUrl, annotations, options);
+}
+
+/**
+ * Renders a single question from a Full Paper along with its annotations (either from
+ * the full-paper merged PDF or its individual question PDF) and its mark scheme.
+ * Never caps the number of image files (`noFileLimit`).
+ */
+export async function buildFullPaperQuestionCheckImages(params: {
+  question: Question;
+  markSchemeUrl: string;
+  fullPaperPdfUrl: string | null;
+  fullPaperAnnotations: StoredVectorAnnotations | null;
+  questionAnnotations: StoredVectorAnnotations | null;
+  questionIndex: number;
+  allQuestionUrls: string[];
+}): Promise<{ files: File[]; usedFullPaperContext: boolean }> {
+  const {
+    question,
+    markSchemeUrl,
+    fullPaperPdfUrl,
+    fullPaperAnnotations,
+    questionAnnotations,
+    questionIndex,
+    allQuestionUrls,
+  } = params;
+
+  // Prefer individual question annotations if present, or if no full-paper annotations exist.
+  if (hasStoredAnnotations(questionAnnotations) || !fullPaperPdfUrl || !hasStoredAnnotations(fullPaperAnnotations)) {
+    const files = await buildTopicalCheckImages(
+      question,
+      markSchemeUrl,
+      questionAnnotations ?? { version: 1, pdfUrl: question.questionContent || '', savedAt: 0, pages: {} },
+      { noFileLimit: true },
+    );
+    return { files, usedFullPaperContext: false };
+  }
+
+  // Try to map the question's exact page range inside the merged full-paper PDF.
+  let fullPdf: Awaited<ReturnType<typeof loadPdfDocument>> | null = null;
+  let msPdf: Awaited<ReturnType<typeof loadPdfDocument>> | null = null;
+  const individualPdfs: Array<Awaited<ReturnType<typeof loadPdfDocument>> | null> = [];
+
+  try {
+    fullPdf = await loadPdfDocument(fullPaperPdfUrl);
+    msPdf = await loadPdfDocument(markSchemeUrl);
+
+    const pageCounts: number[] = [];
+    for (const url of allQuestionUrls) {
+      const cachedCount = getCachedPdfPageCount(url);
+      if (cachedCount) {
+        pageCounts.push(cachedCount);
+      } else {
+        const doc = await loadPdfDocument(url);
+        individualPdfs.push(doc);
+        pageCounts.push(doc.numPages);
+      }
+    }
+
+    const totalIndividualPages = pageCounts.reduce((sum, count) => sum + count, 0);
+    const matchesExactPageLayout = fullPdf.numPages === totalIndividualPages;
+    const startPage = matchesExactPageLayout
+      ? pageCounts.slice(0, questionIndex).reduce((sum, count) => sum + count, 0) + 1
+      : 1;
+    const endPage = matchesExactPageLayout
+      ? startPage + (pageCounts[questionIndex] || 1) - 1
+      : fullPdf.numPages;
+
+    const annotatedExtraPages = fullPaperAnnotations?.pages
+      ? collectExtraBlankPageNumbers(fullPaperAnnotations.pages, fullPdf.numPages)
+      : [];
+
+    const questionPageNumbers: number[] = [];
+    for (let pageNum = startPage; pageNum <= endPage; pageNum += 1) {
+      if (matchesExactPageLayout) {
+        questionPageNumbers.push(pageNum);
+      } else {
+        // For prebuilt papers whose cover/page count differs, include only annotated pages
+        // from the full paper so we don't blow up the 4.4MB request limit.
+        const hasCenter = hasPageContent(fullPaperAnnotations?.pages[String(pageNum)]);
+        const hasLeft = hasPageContent(fullPaperAnnotations?.pages[String(-(pageNum * 2))]);
+        const hasRight = hasPageContent(fullPaperAnnotations?.pages[String(-(pageNum * 2 + 1))]);
+        if (hasCenter || hasLeft || hasRight) {
+          questionPageNumbers.push(pageNum);
+        }
+      }
+    }
+
+    const totalPages = questionPageNumbers.length + annotatedExtraPages.length + msPdf.numPages;
+    let maxWidth = Math.min(1400, Math.max(620, Math.floor(2200 / Math.sqrt(Math.max(1, totalPages)))));
+    let quality = 0.65;
+
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const files: File[] = [];
+
+      // If prebuilt layout didn't match 1:1, include the clean individual question PDF first.
+      if (!matchesExactPageLayout && question.questionContent) {
+        const qDoc = await loadPdfDocument(question.questionContent);
+        try {
+          for (let p = 1; p <= qDoc.numPages; p += 1) {
+            const page = await qDoc.getPage(p);
+            const unscaled = page.getViewport({ scale: 1 });
+            const scale = Math.min(1.5, maxWidth / unscaled.width);
+            const viewport = page.getViewport({ scale });
+            const canvas = document.createElement('canvas');
+            const ctx = canvas.getContext('2d');
+            if (!ctx) throw new Error('Your browser could not prepare PDF page images.');
+            canvas.width = Math.max(1, Math.floor(viewport.width));
+            canvas.height = Math.max(1, Math.floor(viewport.height));
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            await page.render({ canvas, canvasContext: ctx, viewport }).promise;
+            const blob = await canvasToJpeg(canvas, quality);
+            canvas.width = 0;
+            canvas.height = 0;
+            page.cleanup();
+            files.push(blobToFile(blob, `question-clean-${String(p).padStart(3, '0')}.jpg`));
+          }
+        } finally {
+          await qDoc.destroy();
+        }
+      }
+
+      for (const pageNumber of questionPageNumbers) {
+        const leftSidePage = fullPaperAnnotations?.pages[String(-(pageNumber * 2))];
+        if (hasPageContent(leftSidePage)) {
+          files.push(await renderBlankAnnotatedPage(
+            leftSidePage,
+            maxWidth,
+            quality,
+            `question-page-${String(pageNumber).padStart(3, '0')}-left-blank.jpg`,
+          ));
+        }
+        const storedPage = fullPaperAnnotations?.pages[String(pageNumber)];
+        const page = await fullPdf.getPage(pageNumber);
+        const unscaled = page.getViewport({ scale: 1 });
+        const scale = Math.min(1.5, maxWidth / unscaled.width);
+        const viewport = page.getViewport({ scale });
+        const canvas = document.createElement('canvas');
+        const ctx = canvas.getContext('2d');
+        if (!ctx) throw new Error('Your browser could not prepare PDF page images.');
+        canvas.width = Math.max(1, Math.floor(viewport.width));
+        canvas.height = Math.max(1, Math.floor(viewport.height));
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        await page.render({ canvas, canvasContext: ctx, viewport }).promise;
+        const blob = storedPage
+          ? await compositeAnnotationOntoCanvas(canvas, storedPage, quality)
+          : await canvasToJpeg(canvas, quality);
+        canvas.width = 0;
+        canvas.height = 0;
+        page.cleanup();
+        files.push(blobToFile(blob, `question-page-${String(pageNumber).padStart(3, '0')}.jpg`));
+
+        const rightSidePage = fullPaperAnnotations?.pages[String(-(pageNumber * 2 + 1))];
+        if (hasPageContent(rightSidePage)) {
+          files.push(await renderBlankAnnotatedPage(
+            rightSidePage,
+            maxWidth,
+            quality,
+            `question-page-${String(pageNumber).padStart(3, '0')}-right-blank.jpg`,
+          ));
+        }
+      }
+
+      for (const pageNumber of annotatedExtraPages) {
+        const leftSidePage = fullPaperAnnotations?.pages[String(-(pageNumber * 2))];
+        if (hasPageContent(leftSidePage)) {
+          files.push(await renderBlankAnnotatedPage(
+            leftSidePage,
+            maxWidth,
+            quality,
+            `question-blank-${String(pageNumber).padStart(3, '0')}-left-blank.jpg`,
+          ));
+        }
+        const storedPage = fullPaperAnnotations?.pages[String(pageNumber)];
+        if (hasPageContent(storedPage)) {
+          files.push(await renderBlankAnnotatedPage(
+            storedPage,
+            maxWidth,
+            quality,
+            `question-blank-${String(pageNumber).padStart(3, '0')}.jpg`,
+          ));
+        }
+        const rightSidePage = fullPaperAnnotations?.pages[String(-(pageNumber * 2 + 1))];
+        if (hasPageContent(rightSidePage)) {
+          files.push(await renderBlankAnnotatedPage(
+            rightSidePage,
+            maxWidth,
+            quality,
+            `question-blank-${String(pageNumber).padStart(3, '0')}-right-blank.jpg`,
+          ));
+        }
+      }
+
+      for (let pageNumber = 1; pageNumber <= msPdf.numPages; pageNumber += 1) {
+        const page = await msPdf.getPage(pageNumber);
+        const unscaled = page.getViewport({ scale: 1 });
+        const scale = Math.min(1.5, maxWidth / unscaled.width);
+        const viewport = page.getViewport({ scale });
+        const canvas = document.createElement('canvas');
+        const ctx = canvas.getContext('2d');
+        if (!ctx) throw new Error('Your browser could not prepare PDF page images.');
+        canvas.width = Math.max(1, Math.floor(viewport.width));
+        canvas.height = Math.max(1, Math.floor(viewport.height));
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        await page.render({ canvas, canvasContext: ctx, viewport }).promise;
+        const blob = await canvasToJpeg(canvas, quality);
+        canvas.width = 0;
+        canvas.height = 0;
+        page.cleanup();
+        files.push(blobToFile(blob, `mark-scheme-page-${String(pageNumber).padStart(3, '0')}.jpg`));
+      }
+
+      const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
+      if (totalBytes <= TOPICAL_EXPLANATION_MAX_IMAGE_BYTES) {
+        return { files, usedFullPaperContext: !matchesExactPageLayout };
+      }
+      maxWidth = Math.max(420, Math.floor(maxWidth * 0.78));
+      quality = Math.max(0.35, quality * 0.82);
+    }
+
+    throw new Error('These documents are too large to send together. Please use shorter PDFs or smaller image files.');
+  } finally {
+    await Promise.all([
+      fullPdf?.destroy(),
+      msPdf?.destroy(),
+      ...individualPdfs.map(doc => doc?.destroy()),
+    ]);
+  }
+}
+
+export function buildMcqCheckResult(
+  selectedOption: string | null | undefined,
+  correctOption: string,
+): string {
+  const correct = correctOption.trim().toUpperCase();
+  const selected = selectedOption?.trim().toUpperCase();
+  if (!selected) {
+    return `:::question [0/1]\nNo answer was selected. The correct answer is **${correct}**.\n:::`;
+  }
+  if (selected === correct) {
+    return `:::question [1/1]\nCorrect! You selected **${selected}**.\n:::`;
+  }
+  return `:::question [0/1]\nIncorrect. You selected **${selected}**, but the correct answer is **${correct}**.\n:::`;
+}
+
+export function readAllCheckResults(storageKey: string): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(storageKey);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const result: Record<string, string> = {};
+    for (const [key, value] of Object.entries(parsed)) {
+      if (typeof value === 'string' && value.trim()) {
+        result[key] = value;
+      }
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+export function readCachedCheckResult(storageKey: string, questionId: string): string | null {
+  const all = readAllCheckResults(storageKey);
+  return all[questionId] ?? null;
+}
+
+export function writeCachedCheckResult(
+  storageKey: string,
+  questionId: string,
+  answer: string,
+): Record<string, string> {
+  const all = readAllCheckResults(storageKey);
+  all[questionId] = answer;
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(all));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('learnmates:check-results-updated', { detail: { storageKey } }));
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return all;
+}
+
+export async function requestTopicalCheck(
+  question: Question,
+  prompt: string,
+  files: File[],
+  options?: { action?: 'generate' | 'followup'; cacheKey?: string },
+): Promise<string> {
+  const { data: { session } } = await supabase.auth.getSession();
+  if (!session?.access_token) {
+    throw new Error('Sign in to use AI tools.');
+  }
+  const imageBytes = files.reduce((total, file) => total + file.size, 0);
+  if (imageBytes > TOPICAL_EXPLANATION_MAX_IMAGE_BYTES) {
+    throw new Error('The question and mark-scheme images are too large to send. Please use shorter PDFs.');
+  }
+
+  const formData = new FormData();
+  formData.append('subject', getTopicalAiSubject(question) || '');
+  formData.append('question', prompt);
+  files.forEach(file => formData.append('files', file, file.name));
+
+  const action = options?.action ?? 'followup';
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${session.access_token}`,
+    'X-Learnmates-Feature': 'topical-explanation',
+    'X-Learnmates-Topical-Action': action,
+  };
+  if (action === 'generate' && options?.cacheKey) {
+    headers['X-Learnmates-Topical-Cache-Key'] = options.cacheKey;
+    if (question.questionContent) {
+      headers['X-Learnmates-Topical-Question-Url'] = question.questionContent;
+    }
+  }
+
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), 60_000);
+  let response: Response;
+  try {
+    response = await fetch('/api/ask', {
+      method: 'POST',
+      body: formData,
+      headers,
+      signal: controller.signal,
+    });
+  } catch (error: unknown) {
+    if (controller.signal.aborted) throw new Error('The check request timed out. Please try again.');
+    throw error;
+  } finally {
+    window.clearTimeout(timeoutId);
+  }
+
+  const responseText = await response.text();
+  let responsePayload: unknown = null;
+  try {
+    responsePayload = JSON.parse(responseText);
+  } catch {
+    responsePayload = null;
+  }
+  const responseObject = typeof responsePayload === 'object' && responsePayload !== null
+    ? responsePayload as { answer?: unknown; detail?: unknown }
+    : null;
+  const detail = typeof responseObject?.detail === 'string' ? responseObject.detail : null;
+  if (!response.ok) {
+    if (response.status === 413) throw new Error('The question and mark-scheme images are too large to send.');
+    if (response.status === 429) {
+      throw new Error(detail || 'The tutor is receiving too many requests. Please wait a moment and try again.');
+    }
+    throw new Error(detail || 'The AI tutor could not respond. Please try again.');
+  }
+  if (typeof responseObject?.answer !== 'string' || !responseObject.answer.trim()) {
+    throw new Error('The AI tutor returned an empty or unexpected response. Please try again.');
+  }
+  return responseObject.answer;
 }

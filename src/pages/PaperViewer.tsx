@@ -4,7 +4,7 @@ import Seo from '../components/Seo';
 import { getPaperCodes } from '../utils/pastpaperCodes';
 import { motion } from 'framer-motion';
 import { createPortal } from 'react-dom';
-import { Bookmark, Check, Download, Flag, Maximize2, X, ChevronLeft, ChevronRight, ChevronDown, PanelRight, Table, FileText, Settings, Info } from 'lucide-react';
+import { Bookmark, Check, Download, Flag, Maximize2, X, ChevronLeft, ChevronRight, ChevronDown, PanelRight, Table, FileText, Settings, Info, Sparkles } from 'lucide-react';
 import {
   BOOKMARKED_QUESTIONS_UPDATED_EVENT,
   COMPLETED_QUESTIONS_UPDATED_EVENT,
@@ -29,6 +29,7 @@ import { generateMergedPDF, MergeItem } from '../utils/pdfMerger';
 import { fetchFullPaperPdfBlob, getFullPaperBaseName } from '../utils/pastpaperFullPdf';
 import { usePreferGeneratedPastpapers } from '../utils/pastpaperPreferences';
 import { commitDownloadAward, logDownload, formatPaperOrTopicalUrl } from '../utils/awardDownloadXP';
+import { useDownloadThrottle } from '../utils/downloadThrottle';
 import { getYearFromFileName, getMonthFromFileName, getPaperNumberFromFileName, getVariantFromFileName, getPaperKeyFromFileName, isCambridgeScienceMcqSubject, usesRawPaperName, getRawPaperBaseName } from '../utils/topicalHelpers';
 import { useShortcutPreferences } from '../hooks/useShortcutPreferences';
 import { ShortcutKey } from '../components/ui/ShortcutKey';
@@ -39,6 +40,24 @@ import { PERIODIC_TABLE_URL, shouldAppendPeriodicTable, getMathFormulaSheetUrl, 
 import { shouldPrependCambridgeChemSectionB } from '../utils/cambridgeChemSectionB';
 import { getExamTiming, getSubjectQualificationCode } from '../data/examTimings';
 import { useAuth } from '../context/AuthContext';
+import { useUserRole } from '../hooks/useUserRole';
+import { supabase } from '../lib/supabaseClient';
+import FullPaperCheckPanel from '../components/FullPaperCheckPanel';
+import {
+  buildFullPaperQuestionCheckImages,
+  buildMcqCheckResult,
+  buildTopicalExplanationImages,
+  createTopicalExplanationCacheKey,
+  getTopicalAiSubject,
+  getTopicalCheckPrompt,
+  getTopicalExplanationPrompt,
+  loadStoredQuestionAnnotations,
+  parseTopicalCheck,
+  readAllCheckResults,
+  readCachedCheckResult,
+  requestTopicalCheck,
+  writeCachedCheckResult,
+} from '../utils/topicalExplanation';
 import { getBranchFromMathUnit, isUnifiedMathLabel, readBranchFromHash } from '../utils/unifiedMathSubject';
 
 interface PaperEntry {
@@ -277,6 +296,67 @@ const LargeViewPanelResizer: React.FC<{
   );
 };
 
+const LargeViewColumnResizer: React.FC<{
+  value: number;
+  onChange: (value: number) => void;
+  panelLabel: string;
+}> = ({ value, onChange, panelLabel }) => {
+  const dragStateRef = useRef<{ startX: number; startWidth: number; containerWidth: number } | null>(null);
+  const adjustWidth = (delta: number) => onChange(Math.max(20, Math.min(80, value + delta)));
+
+  return (
+    <div
+      role="separator"
+      aria-orientation="vertical"
+      aria-label={`Resize ${panelLabel} width`}
+      aria-valuemin={20}
+      aria-valuemax={80}
+      aria-valuenow={Math.round(value)}
+      tabIndex={0}
+      onPointerDown={event => {
+        const container = event.currentTarget.parentElement;
+        if (!container) return;
+        const containerWidth = container.getBoundingClientRect().width;
+        if (containerWidth === 0) return;
+        event.preventDefault();
+        event.currentTarget.setPointerCapture(event.pointerId);
+        dragStateRef.current = { startX: event.clientX, startWidth: value, containerWidth };
+      }}
+      onPointerMove={event => {
+        const state = dragStateRef.current;
+        if (!state || event.buttons !== 1) return;
+        const deltaPct = ((state.startX - event.clientX) / state.containerWidth) * 100;
+        onChange(Math.max(20, Math.min(80, state.startWidth + deltaPct)));
+      }}
+      onPointerUp={event => {
+        if (dragStateRef.current) {
+          dragStateRef.current = null;
+          if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+            event.currentTarget.releasePointerCapture(event.pointerId);
+          }
+        }
+      }}
+      onPointerCancel={() => {
+        dragStateRef.current = null;
+      }}
+      onDoubleClick={() => onChange(50)}
+      onKeyDown={event => {
+        if (event.key === 'ArrowLeft') {
+          event.preventDefault();
+          adjustWidth(5);
+        } else if (event.key === 'ArrowRight') {
+          event.preventDefault();
+          adjustWidth(-5);
+        }
+      }}
+      className="hidden lg:flex w-2.5 h-full shrink-0 touch-none select-none cursor-col-resize items-center justify-center bg-[#0a1628] border-x border-[#1a2d47] hover:bg-[#132238] active:bg-blue-900/40 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-400 group"
+      title={`Drag to resize ${panelLabel.toLowerCase()} (double-click to reset)`}
+    >
+      <span className="h-10 w-1 rounded-full bg-gray-500/80 transition-colors group-hover:bg-blue-300 group-active:bg-blue-300" />
+    </div>
+  );
+};
+
 const PaperViewerPage: React.FC = () => {
   const shortcutPreferences = useShortcutPreferences();
   const base = useRouteBase();
@@ -289,6 +369,9 @@ const PaperViewerPage: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const { user: authUser } = useAuth();
+  const { role: userRole } = useUserRole(authUser?.id);
+  const isAdmin = userRole === 'admin';
+  const isAdminOrStaff = userRole === 'admin' || userRole === 'staff';
   const canBookmark = Boolean(authUser);
   const { preferGeneratedPastpapers, setPreferGeneratedPastpapers } = usePreferGeneratedPastpapers();
   const [paperSettingsOpen, setPaperSettingsOpen] = useState(false);
@@ -361,6 +444,276 @@ const PaperViewerPage: React.FC = () => {
   const fullPaperExtraBlankPages = fullPaperBlankPagesByKey[fullPaperStorageKey] ?? 0;
   const fullPaperSideBlankPages = fullPaperSideBlankPagesByKey[fullPaperStorageKey] ?? {};
 
+  const paperCheckStorageKey = useMemo(
+    () => `quiz_check_results_paper_${fullPaperStorageKey}`,
+    [fullPaperStorageKey],
+  );
+  const [fullCheckResults, setFullCheckResults] = useState<Record<string, string>>(() =>
+    readAllCheckResults(`quiz_check_results_paper_${[level || '', board || '', dataSubject || '', year || '', unit || '', paperKey || ''].join('/')}`),
+  );
+  const [fullCheckErrors, setFullCheckErrors] = useState<Record<string, string>>({});
+  const [checkingQuestionIds, setCheckingQuestionIds] = useState<Set<string>>(new Set());
+  const [isCheckingAll, setIsCheckingAll] = useState(false);
+  const [checkResultsVersion, setCheckResultsVersion] = useState(0);
+  const [fullCheckPanelOpen, setFullCheckPanelOpen] = useState(false);
+  const [fullExplanations, setFullExplanations] = useState<Record<string, string>>({});
+  const [fullExplanationErrors, setFullExplanationErrors] = useState<Record<string, string>>({});
+  const [explainingPaperQuestionId, setExplainingPaperQuestionId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setFullCheckResults(readAllCheckResults(paperCheckStorageKey));
+    setFullCheckErrors({});
+    setFullExplanations({});
+    setFullExplanationErrors({});
+  }, [paperCheckStorageKey]);
+
+  useEffect(() => {
+    const syncCheckResults = (event: Event) => {
+      const detail = (event as CustomEvent<{ storageKey?: string }>).detail;
+      if (!detail?.storageKey || detail.storageKey === paperCheckStorageKey) {
+        setFullCheckResults(readAllCheckResults(paperCheckStorageKey));
+      }
+    };
+    window.addEventListener('learnmates:check-results-updated', syncCheckResults);
+    return () => window.removeEventListener('learnmates:check-results-updated', syncCheckResults);
+  }, [paperCheckStorageKey]);
+
+  const totalPaperMark = useMemo(() => {
+    let gained = 0;
+    let total = 0;
+    let hasAny = false;
+    for (const entry of papers) {
+      const answer = fullCheckResults[entry.pdfUrl];
+      if (!answer) continue;
+      const parsed = parseTopicalCheck(answer);
+      for (const section of parsed.sections) {
+        if (!section.mark) continue;
+        const match = section.mark.match(/(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)/);
+        if (!match) continue;
+        gained += Number(match[1]);
+        total += Number(match[2]);
+        hasAny = true;
+      }
+    }
+    if (!hasAny) return null;
+    const fmt = (n: number) => (Number.isInteger(n) ? String(n) : String(Number(n.toFixed(2))));
+    const badgeClass = total > 0 && gained >= total
+      ? 'bg-green-100 text-green-800 border-green-300 dark:bg-green-900/60 dark:text-green-200 dark:border-green-700'
+      : gained > 0
+        ? 'bg-amber-100 text-amber-800 border-amber-300 dark:bg-amber-900/60 dark:text-amber-200 dark:border-amber-700'
+        : 'bg-red-100 text-red-800 border-red-300 dark:bg-red-900/60 dark:text-red-200 dark:border-red-700';
+    return { text: `${fmt(gained)} / ${fmt(total)}`, badgeClass };
+  }, [fullCheckResults, papers]);
+
+  const toQuestionPayload = useCallback((entry: PaperEntry): Question => ({
+    id: entry.pdfUrl,
+    title: entry.fileName,
+    questionContent: entry.pdfUrl,
+    questionContentType: 'pdf',
+    markScheme: entry.msUrl,
+    markSchemeType: entry.msUrl ? 'pdf' : undefined,
+    topicMatches: entry.topicMatches,
+    unit: entry.unit,
+    isMcq: Boolean(entry.mcqAnswer),
+    mcqAnswer: entry.mcqAnswer,
+  }), []);
+
+  const [fullMcqSelections, setFullMcqSelections] = useState<Record<number, string>>({});
+
+  const checkSinglePaperQuestion = useCallback(async (
+    entry: PaperEntry,
+    index: number,
+    options?: { force?: boolean },
+  ) => {
+    if (!isAdminOrStaff) return;
+
+    if (entry.mcqAnswer) {
+      const qNum = entry.questionNumber || 0;
+      const selected = fullMcqSelections[qNum];
+      const mcqResult = buildMcqCheckResult(selected, entry.mcqAnswer);
+      const updated = writeCachedCheckResult(paperCheckStorageKey, entry.pdfUrl, mcqResult);
+      setFullCheckResults(updated);
+      setFullCheckErrors(prev => {
+        if (!prev[entry.pdfUrl]) return prev;
+        const next = { ...prev };
+        delete next[entry.pdfUrl];
+        return next;
+      });
+      return;
+    }
+
+    if (!options?.force) {
+      const cached = readCachedCheckResult(paperCheckStorageKey, entry.pdfUrl);
+      if (cached) {
+        setFullCheckResults(prev => (prev[entry.pdfUrl] === cached ? prev : { ...prev, [entry.pdfUrl]: cached }));
+        return;
+      }
+    }
+
+    if (!entry.msUrl) {
+      setFullCheckErrors(prev => ({
+        ...prev,
+        [entry.pdfUrl]: 'This question is missing its mark scheme.',
+      }));
+      return;
+    }
+
+    const questionObj = toQuestionPayload(entry);
+    if (!getTopicalAiSubject(questionObj)) {
+      setFullCheckErrors(prev => ({
+        ...prev,
+        [entry.pdfUrl]: "AI checking is unavailable because this question's subject could not be identified.",
+      }));
+      return;
+    }
+
+    setCheckingQuestionIds(prev => new Set(prev).add(entry.pdfUrl));
+    setFullCheckErrors(prev => {
+      if (!prev[entry.pdfUrl]) return prev;
+      const next = { ...prev };
+      delete next[entry.pdfUrl];
+      return next;
+    });
+
+    try {
+      const [questionAnnotations, fullPaperAnnotations] = await Promise.all([
+        loadStoredQuestionAnnotations(entry.pdfUrl),
+        fullPaperPdfUrl ? loadStoredQuestionAnnotations(fullPaperPdfUrl) : Promise.resolve(null),
+      ]);
+
+      if (!questionAnnotations && !fullPaperAnnotations) {
+        setFullCheckErrors(prev => ({
+          ...prev,
+          [entry.pdfUrl]: 'No annotations found. Please write your working on the paper before checking.',
+        }));
+        return;
+      }
+
+      const { files, usedFullPaperContext } = await buildFullPaperQuestionCheckImages({
+        question: questionObj,
+        markSchemeUrl: entry.msUrl,
+        fullPaperPdfUrl,
+        fullPaperAnnotations,
+        questionAnnotations,
+        questionIndex: index,
+        allQuestionUrls: papers.map(p => p.pdfUrl),
+      });
+
+      const basePrompt = getTopicalCheckPrompt(questionObj, { includeJsxGraph: isAdmin });
+      const prompt = usedFullPaperContext
+        ? `Note: The student's full-paper working pages are attached. Grade ONLY Question ${entry.questionNumber || index + 1} against the attached mark scheme.\n\n${basePrompt}`
+        : basePrompt;
+
+      const answer = await requestTopicalCheck(questionObj, prompt, files);
+      const updated = writeCachedCheckResult(paperCheckStorageKey, entry.pdfUrl, answer);
+      setFullCheckResults(updated);
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : 'Could not check this question.';
+      setFullCheckErrors(prev => ({ ...prev, [entry.pdfUrl]: message }));
+    } finally {
+      setCheckingQuestionIds(prev => {
+        const next = new Set(prev);
+        next.delete(entry.pdfUrl);
+        return next;
+      });
+    }
+  }, [fullMcqSelections, fullPaperPdfUrl, isAdmin, isAdminOrStaff, paperCheckStorageKey, papers, toQuestionPayload]);
+
+  const explainSinglePaperQuestion = useCallback(async (entry: PaperEntry) => {
+    if (explainingPaperQuestionId) return;
+    const isMcq = Boolean(entry.mcqAnswer);
+    const correctAnswer = entry.mcqAnswer?.trim().toUpperCase();
+    const markSchemeUrl = isMcq ? null : entry.msUrl || null;
+    if (!entry.pdfUrl || (!isMcq && !markSchemeUrl)) {
+      setFullExplanationErrors(prev => ({
+        ...prev,
+        [entry.pdfUrl]: 'This question is missing its question paper or mark scheme.',
+      }));
+      return;
+    }
+    const questionObj = toQuestionPayload(entry);
+    if (!getTopicalAiSubject(questionObj)) {
+      setFullExplanationErrors(prev => ({
+        ...prev,
+        [entry.pdfUrl]: "AI explanations are unavailable because this question's subject could not be identified.",
+      }));
+      return;
+    }
+
+    setExplainingPaperQuestionId(entry.pdfUrl);
+    setFullExplanationErrors(prev => {
+      if (!prev[entry.pdfUrl]) return prev;
+      const next = { ...prev };
+      delete next[entry.pdfUrl];
+      return next;
+    });
+
+    try {
+      const cacheKey = await createTopicalExplanationCacheKey(entry.pdfUrl, markSchemeUrl, isMcq, correctAnswer);
+      const { data: sharedExplanation, error: sharedError } = await supabase
+        .from('topical_explanations')
+        .select('answer')
+        .eq('cache_key', cacheKey)
+        .maybeSingle();
+      if (sharedError) throw new Error(sharedError.message);
+      if (sharedExplanation?.answer) {
+        setFullExplanations(prev => ({ ...prev, [entry.pdfUrl]: sharedExplanation.answer }));
+        return;
+      }
+
+      const files = await buildTopicalExplanationImages(questionObj, markSchemeUrl);
+      const prompt = getTopicalExplanationPrompt(questionObj, isMcq, correctAnswer);
+      const answer = await requestTopicalCheck(questionObj, prompt, files, { action: 'generate', cacheKey });
+      setFullExplanations(prev => ({ ...prev, [entry.pdfUrl]: answer }));
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : 'Could not generate an explanation.';
+      setFullExplanationErrors(prev => ({ ...prev, [entry.pdfUrl]: message }));
+    } finally {
+      setExplainingPaperQuestionId(null);
+    }
+  }, [explainingPaperQuestionId, isAdmin, toQuestionPayload]);
+
+  const handleCheckAllPaperQuestions = useCallback(async () => {
+    if (!isAdminOrStaff || isCheckingAll || papers.length === 0) return;
+    setFullCheckPanelOpen(true);
+    setIsCheckingAll(true);
+
+    try {
+      // 1. Grade all MCQs immediately in code without any AI request.
+      const nonMcqQueue: Array<{ entry: PaperEntry; index: number }> = [];
+      for (let i = 0; i < papers.length; i += 1) {
+        const entry = papers[i];
+        if (entry.mcqAnswer) {
+          const selected = fullMcqSelections[entry.questionNumber || 0];
+          const mcqResult = buildMcqCheckResult(selected, entry.mcqAnswer);
+          writeCachedCheckResult(paperCheckStorageKey, entry.pdfUrl, mcqResult);
+        } else if (!readCachedCheckResult(paperCheckStorageKey, entry.pdfUrl)) {
+          nonMcqQueue.push({ entry, index: i });
+        }
+      }
+      setFullCheckResults(readAllCheckResults(paperCheckStorageKey));
+      setCheckResultsVersion(v => v + 1);
+
+      // 2. Check written/non-MCQ questions per-question with bounded concurrency.
+      let cursor = 0;
+      const concurrency = Math.min(2, nonMcqQueue.length);
+      const workers = Array.from({ length: concurrency }, async () => {
+        while (cursor < nonMcqQueue.length) {
+          const currentIdx = cursor;
+          cursor += 1;
+          const item = nonMcqQueue[currentIdx];
+          if (item) {
+            await checkSinglePaperQuestion(item.entry, item.index);
+            setCheckResultsVersion(v => v + 1);
+          }
+        }
+      });
+      await Promise.all(workers);
+    } finally {
+      setIsCheckingAll(false);
+    }
+  }, [checkSinglePaperQuestion, fullMcqSelections, isAdminOrStaff, isCheckingAll, paperCheckStorageKey, papers]);
+
   const updateFullPaperBlankPagesForKey = useCallback((key: string, delta: number) => {
     setFullPaperBlankPagesByKey(prev => {
       const current = prev[key] ?? 0;
@@ -409,6 +762,8 @@ const PaperViewerPage: React.FC = () => {
       return next;
     });
   }, []);
+
+  const { run: runThrottledDownload, isThrottled: isDownloadThrottled } = useDownloadThrottle();
 
   const updateFullPaperExtraBlankPages = useCallback(
     (delta: number) => updateFullPaperBlankPagesForKey(fullPaperStorageKey, delta),
@@ -477,7 +832,6 @@ const PaperViewerPage: React.FC = () => {
   const [isAnswerChecked, setIsAnswerChecked] = useState(false);
 
   // Full Paper MCQ states
-  const [fullMcqSelections, setFullMcqSelections] = useState<Record<number, string>>({});
   const [fullMcqChecked, setFullMcqChecked] = useState(false);
 
   const [isReportModalOpen, setIsReportModalOpen] = useState(false);
@@ -487,6 +841,7 @@ const PaperViewerPage: React.FC = () => {
   const [showDataSheetPopup, setShowDataSheetPopup] = useState(false);
   const [showMathFormulaSheetPopup, setShowMathFormulaSheetPopup] = useState(false);
   const [largeViewPanelHeight, setLargeViewPanelHeight] = useState(40);
+  const [largeViewPanelWidth, setLargeViewPanelWidth] = useState(50);
   const [nonMcqSidebarOpen, setNonMcqSidebarOpen] = useState(true);
   const [liveMcqCheckEnabled, setLiveMcqCheckEnabled] = useState(true);
   const [explainButtonTarget, setExplainButtonTarget] = useState<HTMLDivElement | null>(null);
@@ -863,12 +1218,24 @@ const PaperViewerPage: React.FC = () => {
   }, [markSchemeOpen]);
 
   const toggleFullMarkScheme = useCallback(() => {
+    setFullCheckPanelOpen(false);
     if (papers.some(paper => paper.mcqAnswer)) {
       setMcqPanelOpenFull(open => !open);
     } else {
       setMarkSchemeOpenFull(open => !open);
     }
   }, [papers]);
+
+  const toggleFullAiTools = useCallback(() => {
+    setFullCheckPanelOpen(open => {
+      const next = !open;
+      if (next) {
+        setMarkSchemeOpenFull(false);
+        setMcqPanelOpenFull(false);
+      }
+      return next;
+    });
+  }, []);
 
   const jumpToQuestion = useCallback((event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -1194,6 +1561,25 @@ const PaperViewerPage: React.FC = () => {
             <p className="text-gray-600 dark:text-gray-400 mt-1">{papers.length} questions</p>
           </div>
           <div className="flex flex-wrap items-center justify-end gap-2">
+            {isAdminOrStaff && papers.length > 0 && (
+              <div className="inline-flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleCheckAllPaperQuestions()}
+                  disabled={isCheckingAll}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60 shadow-sm"
+                  title={`Check all ${papers.length} questions in this paper`}
+                >
+                  <Check className="h-4 w-4" />
+                  <span>{isCheckingAll ? 'Checking All…' : `Check All (${papers.length})`}</span>
+                </button>
+                {totalPaperMark && (
+                  <span className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${totalPaperMark.badgeClass}`}>
+                    Total: {totalPaperMark.text}
+                  </span>
+                )}
+              </div>
+            )}
             <div className="flex bg-gray-100 dark:bg-gray-800 p-1 rounded-lg border border-gray-200 dark:border-gray-700">
               <button
                 onClick={() => setViewMode('full')}
@@ -1405,6 +1791,11 @@ const PaperViewerPage: React.FC = () => {
 
               <TopicalQuiz
                 explanationOnly
+                isPastPaper
+                quizId={`paper_${fullPaperStorageKey}`}
+                onCheckAll={() => void handleCheckAllPaperQuestions()}
+                isCheckingAll={isCheckingAll}
+                checkResultsVersion={checkResultsVersion}
                 largeViewActive={showLargeView}
                 title={`${paperDisplayName} Question ${currentPdf.questionNumber || questionIndex + 1}`}
                 questions={[{
@@ -1466,6 +1857,22 @@ const PaperViewerPage: React.FC = () => {
                 <Maximize2 className="w-4 h-4" />
                 <span className="hidden sm:inline">Zoom</span>
               </button>
+              {papers.length > 0 && (
+                <button
+                  type="button"
+                  onClick={toggleFullAiTools}
+                  aria-pressed={fullCheckPanelOpen}
+                  title={fullCheckPanelOpen ? 'Close AI Tools' : 'Open AI Tools (Check & Explain)'}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs sm:text-sm font-semibold transition-colors border ${
+                    fullCheckPanelOpen
+                      ? 'bg-blue-600 text-white border-blue-500'
+                      : 'bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-200 border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700'
+                  }`}
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span>AI Tools</span>
+                </button>
+              )}
               {(fullPaperPdfUrl || fullPaperMsUrl) && (
                 <details className="group relative">
                   <summary className="flex cursor-pointer list-none items-center gap-2 rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 transition-colors hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700 [&::-webkit-details-marker]:hidden">
@@ -1479,26 +1886,28 @@ const PaperViewerPage: React.FC = () => {
                         type="button"
                         onClick={async event => {
                           event.currentTarget.closest('details')?.removeAttribute('open');
-                          const filename = `${unit ? `${unit} ` : ''}${paperDisplayName} - Questions.pdf`;
-                          await commitDownloadAward({
-                            resourceId: `${paperKey}_questions`,
-                            resourceName: filename,
-                            resourceType: 'paper',
+                          await runThrottledDownload(`paper:${paperKey}:questions`, async () => {
+                            const filename = `${unit ? `${unit} ` : ''}${paperDisplayName} - Questions.pdf`;
+                            await commitDownloadAward({
+                              resourceId: `${paperKey}_questions`,
+                              resourceName: filename,
+                              resourceType: 'paper',
+                            });
+                            await logDownload({
+                              action: 'past_paper_download',
+                              url: formatPaperOrTopicalUrl(board || '', level || '', subject || '', filename),
+                            });
+                            const a = document.createElement('a');
+                            a.href = fullPaperPdfUrl;
+                            a.download = filename;
+                            document.body.appendChild(a);
+                            a.click();
+                            document.body.removeChild(a);
                           });
-                          await logDownload({
-                            action: 'past_paper_download',
-                            url: formatPaperOrTopicalUrl(board || '', level || '', subject || '', filename),
-                          });
-                          const a = document.createElement('a');
-                          a.href = fullPaperPdfUrl;
-                          a.download = filename;
-                          document.body.appendChild(a);
-                          a.click();
-                          document.body.removeChild(a);
                         }}
                         className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm text-blue-600 transition-colors hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50 dark:text-blue-400 dark:hover:bg-gray-700"
                         title="Download all question papers as merged PDF"
-                        disabled={isMerging}
+                        disabled={isMerging || isDownloadThrottled(`paper:${paperKey}:questions`)}
                       >
                         <Download className="h-4 w-4" aria-hidden="true" />
                         <span>Download Question Paper</span>
@@ -1509,26 +1918,28 @@ const PaperViewerPage: React.FC = () => {
                         type="button"
                         onClick={async event => {
                           event.currentTarget.closest('details')?.removeAttribute('open');
-                          const filename = `${unit ? `${unit} ` : ''}${paperDisplayName} - Mark Scheme.pdf`;
-                          await commitDownloadAward({
-                            resourceId: `${paperKey}_markschemes`,
-                            resourceName: filename,
-                            resourceType: 'paper',
+                          await runThrottledDownload(`paper:${paperKey}:markschemes`, async () => {
+                            const filename = `${unit ? `${unit} ` : ''}${paperDisplayName} - Mark Scheme.pdf`;
+                            await commitDownloadAward({
+                              resourceId: `${paperKey}_markschemes`,
+                              resourceName: filename,
+                              resourceType: 'paper',
+                            });
+                            await logDownload({
+                              action: 'past_paper_download',
+                              url: formatPaperOrTopicalUrl(board || '', level || '', subject || '', filename),
+                            });
+                            const a = document.createElement('a');
+                            a.href = fullPaperMsUrl;
+                            a.download = filename;
+                            document.body.appendChild(a);
+                            a.click();
+                            document.body.removeChild(a);
                           });
-                          await logDownload({
-                            action: 'past_paper_download',
-                            url: formatPaperOrTopicalUrl(board || '', level || '', subject || '', filename),
-                          });
-                          const a = document.createElement('a');
-                          a.href = fullPaperMsUrl;
-                          a.download = filename;
-                          document.body.appendChild(a);
-                          a.click();
-                          document.body.removeChild(a);
                         }}
                         className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm text-orange-600 transition-colors hover:bg-orange-50 disabled:cursor-not-allowed disabled:opacity-50 dark:text-orange-400 dark:hover:bg-gray-700"
                         title="Download all mark schemes as merged PDF"
-                        disabled={isMergingMs}
+                        disabled={isMergingMs || isDownloadThrottled(`paper:${paperKey}:markschemes`)}
                       >
                         <Download className="h-4 w-4" aria-hidden="true" />
                         <span>Download Mark Scheme</span>
@@ -1719,6 +2130,37 @@ const PaperViewerPage: React.FC = () => {
                     </div>
                   </div>
                 )}
+                {fullCheckPanelOpen && (
+                  <div className="w-full lg:w-96 bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 shadow-xl lg:shadow-none flex flex-col shrink-0 min-h-0 overflow-hidden h-[40vh] lg:h-auto" style={{ maxHeight: 'min(calc(100cqw * 4 / 3), 85vh)' }}>
+                    <FullPaperCheckPanel
+                      questions={papers.map(p => ({
+                        id: p.pdfUrl,
+                        questionNumber: p.questionNumber,
+                        isMcq: Boolean(p.mcqAnswer),
+                        hasMarkScheme: Boolean(p.msUrl),
+                      }))}
+                      canCheck={isAdminOrStaff}
+                      results={fullCheckResults}
+                      errors={fullCheckErrors}
+                      checkingIds={checkingQuestionIds}
+                      isCheckingAll={isCheckingAll}
+                      onCheckAll={() => void handleCheckAllPaperQuestions()}
+                      onCheckOne={(_id, idx, force) => {
+                        const entry = papers[idx];
+                        if (entry) void checkSinglePaperQuestion(entry, idx, { force });
+                      }}
+                      explanations={fullExplanations}
+                      explanationErrors={fullExplanationErrors}
+                      explainingId={explainingPaperQuestionId}
+                      onExplainOne={(_id, idx) => {
+                        const entry = papers[idx];
+                        if (entry) void explainSinglePaperQuestion(entry);
+                      }}
+                      onClose={() => setFullCheckPanelOpen(false)}
+                      surface="light"
+                    />
+                  </div>
+                )}
               </div>
             ) : null}
           </div>
@@ -1756,6 +2198,25 @@ const PaperViewerPage: React.FC = () => {
             )}
 
             <div className="col-start-2 row-start-1 ml-auto flex flex-wrap items-center justify-end gap-2 sm:col-start-3 sm:row-start-1 sm:gap-4">
+              {isAdminOrStaff && papers.length > 0 && (
+                <div className="inline-flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void handleCheckAllPaperQuestions()}
+                    disabled={isCheckingAll}
+                    className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
+                    title={`Check all ${papers.length} questions in this paper`}
+                  >
+                    <Check className="h-3.5 w-3.5" />
+                    <span>{isCheckingAll ? 'Checking…' : 'Check All'}</span>
+                  </button>
+                  {totalPaperMark && (
+                    <span className={`rounded-md border px-2 py-1 text-xs font-semibold ${totalPaperMark.badgeClass}`}>
+                      Total: {totalPaperMark.text}
+                    </span>
+                  )}
+                </div>
+              )}
               {renderPeriodicTableButton(true)}
               {renderDataSheetButton(true)}
               {renderMathFormulaSheetButton(true)}
@@ -1797,6 +2258,22 @@ const PaperViewerPage: React.FC = () => {
                     </>
                   )}
                   <ShortcutKey className="ml-1">{formatShortcut(shortcutPreferences.toggleMarkScheme)}</ShortcutKey>
+                </button>
+              )}
+              {viewMode === 'full' && papers.length > 0 && (
+                <button
+                  type="button"
+                  onClick={toggleFullAiTools}
+                  aria-pressed={fullCheckPanelOpen}
+                  title={fullCheckPanelOpen ? 'Close AI Tools' : 'Open AI Tools (Check & Explain)'}
+                  className={`inline-flex items-center gap-1.5 rounded-md px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm font-semibold transition-colors border ${
+                    fullCheckPanelOpen
+                      ? 'bg-blue-600 text-white border-blue-500'
+                      : 'bg-gray-800/80 text-gray-200 border-gray-700 hover:bg-gray-700'
+                  }`}
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>AI Tools</span>
                 </button>
               )}
               {viewMode === 'full' && (
@@ -1903,7 +2380,7 @@ const PaperViewerPage: React.FC = () => {
               (viewMode === 'single' && (
                 (markSchemeOpen && currentPdf?.msUrl && !largeViewExplanationOpen) || currentPdf?.mcqAnswer || largeViewExplanationOpen
               )) ||
-              (viewMode === 'full' && markSchemeOpenFull && fullPaperMsUrl)
+              (viewMode === 'full' && ((markSchemeOpenFull && fullPaperMsUrl) || fullCheckPanelOpen))
             ) && (
               <LargeViewPanelResizer
                 value={largeViewPanelHeight}
@@ -1911,63 +2388,97 @@ const PaperViewerPage: React.FC = () => {
                 panelLabel={
                   viewMode === 'single' && largeViewExplanationOpen
                     ? 'Explanation'
-                    : (viewMode === 'single' && currentPdf?.mcqAnswer) ||
-                      (viewMode === 'full' && papers.some(paper => paper.mcqAnswer) && mcqPanelOpenFull)
-                      ? 'MCQ checker'
-                      : 'Mark scheme'
+                    : viewMode === 'full' && fullCheckPanelOpen
+                      ? 'AI Tools'
+                      : (viewMode === 'single' && currentPdf?.mcqAnswer) ||
+                        (viewMode === 'full' && papers.some(paper => paper.mcqAnswer) && mcqPanelOpenFull)
+                        ? 'MCQ checker'
+                        : 'Mark scheme'
                 }
               />
             )}
 
             {viewMode === 'single' && markSchemeOpen && currentPdf?.msUrl && !largeViewExplanationOpen && (
-              <div
-                className="flex-[0_0_var(--expanded-panel-height)] lg:flex-1 relative bg-[#0a1628] flex flex-col min-h-0 min-w-0 border-t lg:border-t-0 lg:border-l border-[#1a2d47]"
-                style={{ '--expanded-panel-height': `${largeViewPanelHeight}%` } as React.CSSProperties}
-              >
-                <div className="flex-1 relative min-h-0">
-                  <UniversalDocumentViewer
-                    key={currentPdf.msUrl}
-                    mode="inline"
-                    surface="light"
-                    pdfUrl={currentPdf.msUrl}
-                    type="pdf"
-                    savedAnnotation={msAnnotations[currentPdf.msUrl]}
-                    onSaveAnnotation={(data) => setMsAnnotations(prev => ({ ...prev, [currentPdf.msUrl!]: data }))}
-                  />
+              <>
+                <LargeViewColumnResizer
+                  value={largeViewPanelWidth}
+                  onChange={setLargeViewPanelWidth}
+                  panelLabel="Mark scheme"
+                />
+                <div
+                  className="flex-[0_0_var(--expanded-panel-height)] lg:flex-[0_0_var(--expanded-panel-width)] relative bg-[#0a1628] flex flex-col min-h-0 min-w-0 border-t lg:border-t-0 border-[#1a2d47]"
+                  style={{
+                    '--expanded-panel-height': `${largeViewPanelHeight}%`,
+                    '--expanded-panel-width': `${largeViewPanelWidth}%`,
+                  } as React.CSSProperties}
+                >
+                  <div className="flex-1 relative min-h-0">
+                    <UniversalDocumentViewer
+                      key={currentPdf.msUrl}
+                      mode="inline"
+                      surface="light"
+                      pdfUrl={currentPdf.msUrl}
+                      type="pdf"
+                      savedAnnotation={msAnnotations[currentPdf.msUrl]}
+                      onSaveAnnotation={(data) => setMsAnnotations(prev => ({ ...prev, [currentPdf.msUrl!]: data }))}
+                    />
+                  </div>
                 </div>
-              </div>
+              </>
             )}
 
             {viewMode === 'single' && (
-              <div
-                ref={setLargeViewExplanationTarget}
-                className={
-                  largeViewExplanationOpen
-                    ? 'flex-[0_0_var(--expanded-panel-height)] lg:flex-1 relative bg-[#0a1628] text-gray-100 flex flex-col min-h-0 min-w-0 border-t lg:border-t-0 lg:border-l border-blue-400/30 lg:border-[#1a2d47] overflow-hidden'
-                    : 'hidden'
-                }
-                style={{ '--expanded-panel-height': `${largeViewPanelHeight}%` } as React.CSSProperties}
-              />
+              <>
+                {largeViewExplanationOpen && (
+                  <LargeViewColumnResizer
+                    value={largeViewPanelWidth}
+                    onChange={setLargeViewPanelWidth}
+                    panelLabel="AI Tools"
+                  />
+                )}
+                <div
+                  ref={setLargeViewExplanationTarget}
+                  className={
+                    largeViewExplanationOpen
+                      ? 'flex-[0_0_var(--expanded-panel-height)] lg:flex-[0_0_var(--expanded-panel-width)] relative bg-[#0a1628] text-gray-100 flex flex-col min-h-0 min-w-0 border-t lg:border-t-0 lg:border-l border-blue-400/30 lg:border-[#1a2d47] overflow-hidden'
+                      : 'hidden'
+                  }
+                  style={{
+                    '--expanded-panel-height': `${largeViewPanelHeight}%`,
+                    '--expanded-panel-width': `${largeViewPanelWidth}%`,
+                  } as React.CSSProperties}
+                />
+              </>
             )}
 
-            {viewMode === 'full' && markSchemeOpenFull && fullPaperMsUrl && (
-              <div
-                className="flex-[0_0_var(--expanded-panel-height)] lg:flex-1 relative bg-[#0a1628] flex flex-col min-h-0 min-w-0 border-t-4 lg:border-t-0 lg:border-l-4 border-blue-800/90 shadow-[0_-4px_12px_rgba(15,23,42,0.32)] lg:shadow-[-4px_0_12px_rgba(15,23,42,0.32)]"
-                style={{ '--expanded-panel-height': `${largeViewPanelHeight}%` } as React.CSSProperties}
-              >
-                <div className="flex-1 relative min-h-0">
-                  <UniversalDocumentViewer
-                    key={fullPaperMsUrl}
-                    mode="inline"
-                    surface="light"
-                    pageBorder
-                    pdfUrl={fullPaperMsUrl}
-                    type="pdf"
-                    savedAnnotation={msAnnotations[fullPaperMsUrl]}
-                    onSaveAnnotation={(data) => setMsAnnotations(prev => ({ ...prev, [fullPaperMsUrl]: data }))}
-                  />
+            {viewMode === 'full' && !fullCheckPanelOpen && markSchemeOpenFull && fullPaperMsUrl && (
+              <>
+                <LargeViewColumnResizer
+                  value={largeViewPanelWidth}
+                  onChange={setLargeViewPanelWidth}
+                  panelLabel="Mark scheme"
+                />
+                <div
+                  className="flex-[0_0_var(--expanded-panel-height)] lg:flex-[0_0_var(--expanded-panel-width)] relative bg-[#0a1628] flex flex-col min-h-0 min-w-0"
+                  style={{
+                    '--expanded-panel-height': `${largeViewPanelHeight}%`,
+                    '--expanded-panel-width': `${largeViewPanelWidth}%`,
+                  } as React.CSSProperties}
+                >
+                  <div className="flex-1 relative min-h-0">
+                    <UniversalDocumentViewer
+                      key={fullPaperMsUrl}
+                      mode="inline"
+                      surface="light"
+                      pageBorder
+                      pdfUrl={fullPaperMsUrl}
+                      type="pdf"
+                      savedAnnotation={msAnnotations[fullPaperMsUrl]}
+                      onSaveAnnotation={(data) => setMsAnnotations(prev => ({ ...prev, [fullPaperMsUrl]: data }))}
+                    />
+                  </div>
                 </div>
-              </div>
+              </>
             )}
 
             {/* Non-MCQ overlay sidebar (single view only) */}
@@ -2203,6 +2714,51 @@ const PaperViewerPage: React.FC = () => {
                   })}
                 </div>
               </div>
+            )}
+
+            {viewMode === 'full' && fullCheckPanelOpen && (
+              <>
+                <LargeViewColumnResizer
+                  value={largeViewPanelWidth}
+                  onChange={setLargeViewPanelWidth}
+                  panelLabel="AI Tools"
+                />
+                <div
+                  className="flex-[0_0_var(--expanded-panel-height)] lg:flex-[0_0_var(--expanded-panel-width)] relative bg-[#0a1628] flex flex-col min-h-0 min-w-0 border-t lg:border-t-0 lg:border-l border-[#1a2d47]"
+                  style={{
+                    '--expanded-panel-height': `${largeViewPanelHeight}%`,
+                    '--expanded-panel-width': `${largeViewPanelWidth}%`,
+                  } as React.CSSProperties}
+                >
+                  <FullPaperCheckPanel
+                    questions={papers.map(p => ({
+                      id: p.pdfUrl,
+                      questionNumber: p.questionNumber,
+                      isMcq: Boolean(p.mcqAnswer),
+                      hasMarkScheme: Boolean(p.msUrl),
+                    }))}
+                    canCheck={isAdminOrStaff}
+                    results={fullCheckResults}
+                    errors={fullCheckErrors}
+                    checkingIds={checkingQuestionIds}
+                    isCheckingAll={isCheckingAll}
+                    onCheckAll={() => void handleCheckAllPaperQuestions()}
+                    onCheckOne={(_id, idx, force) => {
+                      const entry = papers[idx];
+                      if (entry) void checkSinglePaperQuestion(entry, idx, { force });
+                    }}
+                    explanations={fullExplanations}
+                    explanationErrors={fullExplanationErrors}
+                    explainingId={explainingPaperQuestionId}
+                    onExplainOne={(_id, idx) => {
+                      const entry = papers[idx];
+                      if (entry) void explainSinglePaperQuestion(entry);
+                    }}
+                    onClose={() => setFullCheckPanelOpen(false)}
+                    surface="dark"
+                  />
+                </div>
+              </>
             )}
 
           </div>

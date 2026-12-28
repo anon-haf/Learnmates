@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { runThrottledDownload } from '../utils/downloadThrottle';
 import {
   AlertCircle,
   ArrowLeft,
@@ -17,6 +18,7 @@ import {
   Search,
   Send,
   Shield,
+  SmilePlus,
   Trash2,
   User as UserIcon,
   Users,
@@ -28,6 +30,7 @@ import { useUser } from '../context/UserContext';
 import {
   FILE_INPUT_ACCEPT,
   MAX_ATTACHMENTS_PER_MESSAGE,
+  QUICK_REACTION_EMOJIS,
   ReportItem,
   StaffConversation,
   StaffMember,
@@ -44,10 +47,13 @@ import {
   getConversationDisplayName,
   getOrCreateReportThread,
   getOrCreateStaffDm,
+  groupReactions,
   isConversationUnread,
   isImageFile,
   markConversationRead,
+  parseMentionParts,
   sendStaffMessage,
+  toggleMessageReaction,
   updateConversationStatus,
   validateAttachmentFile,
 } from '../lib/staffChat';
@@ -137,9 +143,13 @@ export default function StaffChat() {
   const [selectedConversationId, setSelectedConversationId] = useState<string | null>(null);
   const [messages, setMessages] = useState<StaffMessage[]>([]);
   const [replyTo, setReplyTo] = useState<StaffMessage | null>(null);
+  const [reactionPickerMsgId, setReactionPickerMsgId] = useState<string | null>(null);
   const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
 
   const [draft, setDraft] = useState('');
+  const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  const [mentionStartIndex, setMentionStartIndex] = useState<number>(-1);
+  const [mentionActiveIdx, setMentionActiveIdx] = useState<number>(0);
   const [stagedFiles, setStagedFiles] = useState<StagedFile[]>([]);
   const [isDragging, setIsDragging] = useState(false);
 
@@ -204,6 +214,117 @@ export default function StaffChat() {
     }
     return map;
   }, [conversations]);
+
+  const reportById = useMemo(() => {
+    const map = new Map<number, ReportItem>();
+    for (const report of reports) {
+      map.set(report.id, report);
+    }
+    return map;
+  }, [reports]);
+
+  const allMentionUsers = useMemo(() => {
+    const list: Array<{ id: string; username: string; name: string; badge: string }> = [];
+    const seen = new Set<string>();
+
+  // In a support thread, always include the customer so staff can tag them
+  if (selectedConversation?.kind === 'support') {
+    const report =
+      selectedConversation.report_id !== null
+        ? reportById.get(selectedConversation.report_id)
+        : undefined;
+    const customerUsername = report?.user_username || null;
+    const customerName =
+      report?.user_name || selectedConversation.customer_label || customerUsername || null;
+
+    if (customerUsername || customerName) {
+      const effectiveUsername = customerUsername || customerName!;
+      const key = effectiveUsername.toLowerCase();
+      seen.add(key);
+      list.push({
+        id: `customer-${selectedConversation.id}`,
+        username: effectiveUsername,
+        name: customerName || effectiveUsername,
+        badge: 'User',
+      });
+    }
+  }
+
+    for (const member of staffDirectory) {
+      if (!member.username) continue;
+      if (member.user_id === authUser?.id) continue;
+      const key = member.username.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      list.push({
+        id: member.user_id,
+        username: member.username,
+        name: member.name,
+        badge: member.role,
+      });
+    }
+
+    return list;
+  }, [selectedConversation, reportById, staffDirectory, authUser?.id]);
+
+  const mentionCandidates = useMemo(() => {
+    if (mentionQuery === null) return [] as Array<{ id: string; username: string; name: string; badge: string }>;
+    const q = mentionQuery.toLowerCase();
+    return allMentionUsers
+      .filter(
+        (item) =>
+          !q ||
+          item.username.toLowerCase().includes(q) ||
+          item.name.toLowerCase().includes(q),
+      )
+      .slice(0, 8);
+  }, [mentionQuery, allMentionUsers]);
+
+  const normalizeMentionsToUsernames = (text: string): string => {
+    if (!text.includes('@') || allMentionUsers.length === 0) return text;
+    let normalized = text;
+    // Match longer display names first so partial prefixes don't collide
+    const sorted = [...allMentionUsers].sort((a, b) => b.name.length - a.name.length);
+    for (const user of sorted) {
+      if (!user.name || user.name.toLowerCase() === user.username.toLowerCase()) continue;
+      const escaped = user.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const regex = new RegExp(`@${escaped}(?=\\s|$|[.,!?;:])`, 'gi');
+      normalized = normalized.replace(regex, `@${user.username}`);
+    }
+    return normalized;
+  };
+
+  const updateMentionState = (value: string, cursorPos: number | null) => {
+    const pos = cursorPos ?? value.length;
+    const beforeCursor = value.slice(0, pos);
+    const match = beforeCursor.match(/(?:^|\s)@([a-zA-Z0-9_.-]*)$/);
+    if (match) {
+      const query = match[1];
+      const atIdx = beforeCursor.length - query.length - 1;
+      setMentionStartIndex(atIdx);
+      setMentionQuery(query);
+      setMentionActiveIdx(0);
+    } else {
+      setMentionQuery(null);
+      setMentionStartIndex(-1);
+    }
+  };
+
+  const insertMention = (username: string) => {
+    if (mentionStartIndex < 0 || mentionQuery === null) return;
+    const replaceEnd = mentionStartIndex + 1 + mentionQuery.length;
+    const nextDraft = `${draft.slice(0, mentionStartIndex)}@${username} ${draft.slice(replaceEnd)}`;
+    const nextCursor = mentionStartIndex + username.length + 2;
+    setDraft(nextDraft);
+    setMentionQuery(null);
+    setMentionStartIndex(-1);
+    window.requestAnimationFrame(() => {
+      if (textareaRef.current) {
+        textareaRef.current.focus();
+        textareaRef.current.setSelectionRange(nextCursor, nextCursor);
+      }
+    });
+  };
 
   const loadWorkspaceData = useCallback(async () => {
     try {
@@ -336,6 +457,18 @@ export default function StaffChat() {
                   : m,
               ),
             );
+          }
+        },
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'staff_message_reactions' },
+        (payload) => {
+          const row = (payload.new || payload.old) as { conversation_id?: string };
+          if (row?.conversation_id && row.conversation_id === selectedConversationId) {
+            fetchConversationMessages(row.conversation_id)
+              .then(setMessages)
+              .catch(() => {});
           }
         },
       )
@@ -535,17 +668,20 @@ export default function StaffChat() {
     setIsSending(true);
     setComposerError(null);
     try {
+      const normalizedBody = normalizeMentionsToUsernames(draft);
       const sent = await sendStaffMessage({
         conversationId: selectedConversationId,
         senderId: authUser.id,
         senderName: currentSenderName,
-        body: draft,
+        body: normalizedBody,
         replyToId: replyTo?.id ?? null,
         files: stagedFiles.map((s) => s.file),
       });
 
       setMessages((prev) => (prev.some((m) => m.id === sent.id) ? prev : [...prev, sent]));
       setDraft('');
+      setMentionQuery(null);
+      setMentionStartIndex(-1);
       setReplyTo(null);
       for (const item of stagedFiles) {
         if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
@@ -578,6 +714,62 @@ export default function StaffChat() {
     }
   };
 
+  const handleToggleReaction = async (msg: StaffMessage, emoji: string) => {
+    if (!authUser?.id || !selectedConversationId) return;
+    setReactionPickerMsgId(null);
+
+    const existing = (msg.reactions ?? []).find(
+      (r) => r.emoji === emoji && r.user_id === authUser.id,
+    );
+    const currentlyReacted = Boolean(existing);
+
+    // Optimistic update
+    setMessages((prev) =>
+      prev.map((m) => {
+        if (m.id !== msg.id) return m;
+        const current = m.reactions ?? [];
+        if (currentlyReacted) {
+          return {
+            ...m,
+            reactions: current.filter(
+              (r) => !(r.emoji === emoji && r.user_id === authUser.id),
+            ),
+          };
+        }
+        return {
+          ...m,
+          reactions: [
+            ...current,
+            {
+              id: `temp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              message_id: msg.id,
+              conversation_id: selectedConversationId,
+              user_id: authUser.id,
+              emoji,
+              created_at: new Date().toISOString(),
+            },
+          ],
+        };
+      }),
+    );
+
+    try {
+      await toggleMessageReaction({
+        messageId: msg.id,
+        conversationId: selectedConversationId,
+        userId: authUser.id,
+        emoji,
+        currentlyReacted,
+      });
+    } catch (err) {
+      // Revert on failure
+      setComposerError(err instanceof Error ? err.message : 'Failed to update reaction.');
+      fetchConversationMessages(selectedConversationId)
+        .then(setMessages)
+        .catch(() => {});
+    }
+  };
+
   const scrollToMessage = (messageId: string) => {
     const el = messageRefs.current.get(messageId);
     if (!el) return;
@@ -587,16 +779,18 @@ export default function StaffChat() {
   };
 
   const handleDownloadAttachment = async (storagePath: string, fileName: string, currentUrl?: string) => {
-    const url = currentUrl || (await createSignedAttachmentUrl(storagePath));
-    if (!url) return;
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = fileName;
-    link.target = '_blank';
-    link.rel = 'noopener noreferrer';
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
+    await runThrottledDownload(`staffchat:${storagePath}`, async () => {
+      const url = currentUrl || (await createSignedAttachmentUrl(storagePath));
+      if (!url) return;
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = fileName;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    });
   };
 
   const openSupportCount = useMemo(
@@ -973,12 +1167,16 @@ export default function StaffChat() {
                         </p>
                         <div className="mt-2 flex items-center justify-between text-[11px]">
                           <span className="text-gray-500 dark:text-gray-400 font-medium truncate max-w-[160px]">
-                            {report.user_name
-                              ? report.user_username
-                                ? `${report.user_name} (@${report.user_username})`
-                                : report.user_name
+                            {report.user_name && report.user_name !== 'Student'
+                              ? report.user_name
+                              : existingThread?.customer_label && existingThread.customer_label !== 'Student'
+                              ? existingThread.customer_label
+                              : report.user_username
+                              ? `@${report.user_username}`
+                              : report.user_name
+                              ? report.user_name
                               : report.user_id && report.user_id !== 'Guest'
-                              ? `User: ${report.user_id.slice(0, 8)}...`
+                              ? 'Student'
                               : 'Guest'}
                           </span>
                           <span className="inline-flex items-center gap-1 font-medium text-blue-600 dark:text-blue-400">
@@ -1245,7 +1443,22 @@ export default function StaffChat() {
                                   ) : (
                                     msg.body && (
                                       <p className="whitespace-pre-wrap break-words leading-relaxed">
-                                        {msg.body}
+                                        {parseMentionParts(msg.body).map((part, partIdx) =>
+                                          part.isMention ? (
+                                            <span
+                                              key={partIdx}
+                                              className={`inline-block rounded px-1 font-semibold ${
+                                                isMine
+                                                  ? 'bg-white/20 text-white'
+                                                  : 'bg-blue-100 text-blue-700 dark:bg-blue-900/50 dark:text-blue-300'
+                                              }`}
+                                            >
+                                              {part.text}
+                                            </span>
+                                          ) : (
+                                            <span key={partIdx}>{part.text}</span>
+                                          ),
+                                        )}
                                       </p>
                                     )
                                   )}
@@ -1306,7 +1519,20 @@ export default function StaffChat() {
 
                                 {/* Hover actions */}
                                 {!isDeleted && (
-                                  <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                                  <div className="relative flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setReactionPickerMsgId((prev) =>
+                                          prev === msg.id ? null : msg.id,
+                                        )
+                                      }
+                                      className="rounded-lg p-1.5 text-gray-400 hover:bg-gray-200/80 hover:text-gray-700 dark:hover:bg-gray-800 dark:hover:text-gray-200"
+                                      title="Add reaction"
+                                      aria-label="Add reaction"
+                                    >
+                                      <SmilePlus className="h-3.5 w-3.5" />
+                                    </button>
                                     <button
                                       type="button"
                                       onClick={() => {
@@ -1330,9 +1556,54 @@ export default function StaffChat() {
                                         <Trash2 className="h-3.5 w-3.5" />
                                       </button>
                                     )}
+
+                                    {reactionPickerMsgId === msg.id && (
+                                      <div
+                                        className={`absolute bottom-full z-30 mb-1.5 flex items-center gap-0.5 rounded-full border border-gray-200 bg-white px-1.5 py-1 shadow-lg dark:border-gray-700 dark:bg-gray-800 ${
+                                          isMine ? 'right-0' : 'left-0'
+                                        }`}
+                                      >
+                                        {QUICK_REACTION_EMOJIS.map((emoji) => (
+                                          <button
+                                            key={emoji}
+                                            type="button"
+                                            onClick={() => void handleToggleReaction(msg, emoji)}
+                                            className="flex h-7 w-7 items-center justify-center rounded-full text-sm hover:bg-gray-100 hover:scale-110 dark:hover:bg-gray-700 transition-transform"
+                                            aria-label={`React with ${emoji}`}
+                                          >
+                                            {emoji}
+                                          </button>
+                                        ))}
+                                      </div>
+                                    )}
                                   </div>
                                 )}
                               </div>
+
+                              {/* Reaction pills */}
+                              {!isDeleted && (() => {
+                                const groupedReactions = groupReactions(msg.reactions, authUser?.id);
+                                if (groupedReactions.length === 0) return null;
+                                return (
+                                  <div className={`mt-1 flex flex-wrap gap-1 ${isMine ? 'justify-end' : 'justify-start'}`}>
+                                    {groupedReactions.map((r) => (
+                                      <button
+                                        key={r.emoji}
+                                        type="button"
+                                        onClick={() => void handleToggleReaction(msg, r.emoji)}
+                                        className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                                          r.reactedByMe
+                                            ? 'border-blue-400 bg-blue-50 text-blue-700 dark:border-blue-600 dark:bg-blue-900/40 dark:text-blue-200'
+                                            : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700'
+                                        }`}
+                                      >
+                                        <span>{r.emoji}</span>
+                                        <span className="tabular-nums">{r.count}</span>
+                                      </button>
+                                    ))}
+                                  </div>
+                                );
+                              })()}
                             </div>
                           </div>
                         </div>
@@ -1411,7 +1682,39 @@ export default function StaffChat() {
                   )}
 
                   {/* Input row */}
-                  <div className="flex items-end gap-2">
+                  <div className="relative flex items-end gap-2">
+                    {mentionQuery !== null && mentionCandidates.length > 0 && (
+                      <div className="absolute bottom-full left-12 right-0 z-30 mb-2 max-h-52 overflow-y-auto rounded-xl border border-gray-200 bg-white p-1.5 shadow-xl dark:border-gray-700 dark:bg-gray-900">
+                        <p className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-gray-400">
+                          Mention user
+                        </p>
+                        {mentionCandidates.map((candidate, cIdx) => (
+                          <button
+                            key={candidate.id}
+                            type="button"
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              insertMention(candidate.username);
+                            }}
+                            className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
+                              cIdx === mentionActiveIdx
+                                ? 'bg-blue-50 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300'
+                                : 'text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-800'
+                            }`}
+                          >
+                            <div className="min-w-0 truncate">
+                              <span className="font-semibold">{candidate.name}</span>
+                              {candidate.username && (
+                                <span className="ml-1.5 text-gray-400">@{candidate.username}</span>
+                              )}
+                            </div>
+                            <span className="rounded-full bg-gray-100 px-1.5 py-0.5 text-[10px] capitalize text-gray-500 dark:bg-gray-800 dark:text-gray-400">
+                              {candidate.badge}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
                     <input
                       ref={fileInputRef}
                       type="file"
@@ -1437,7 +1740,14 @@ export default function StaffChat() {
                       ref={textareaRef}
                       rows={1}
                       value={draft}
-                      onChange={(e) => setDraft(e.target.value)}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setDraft(val);
+                        updateMentionState(val, e.target.selectionStart);
+                      }}
+                      onClick={(e) => {
+                        updateMentionState(draft, e.currentTarget.selectionStart);
+                      }}
                       onPaste={(e) => {
                         const files = e.clipboardData?.files;
                         if (files && files.length > 0) {
@@ -1445,12 +1755,36 @@ export default function StaffChat() {
                         }
                       }}
                       onKeyDown={(e) => {
+                        if (mentionQuery !== null && mentionCandidates.length > 0) {
+                          if (e.key === 'ArrowDown') {
+                            e.preventDefault();
+                            setMentionActiveIdx((prev) => (prev + 1) % mentionCandidates.length);
+                            return;
+                          }
+                          if (e.key === 'ArrowUp') {
+                            e.preventDefault();
+                            setMentionActiveIdx((prev) =>
+                              (prev - 1 + mentionCandidates.length) % mentionCandidates.length,
+                            );
+                            return;
+                          }
+                          if (e.key === 'Enter' || e.key === 'Tab') {
+                            e.preventDefault();
+                            insertMention(mentionCandidates[mentionActiveIdx].username);
+                            return;
+                          }
+                          if (e.key === 'Escape') {
+                            e.preventDefault();
+                            setMentionQuery(null);
+                            return;
+                          }
+                        }
                         if (e.key === 'Enter' && !e.shiftKey) {
                           e.preventDefault();
                           handleSend();
                         }
                       }}
-                      placeholder="Write a message..."
+                      placeholder="Write a message... (type @ to tag someone)"
                       className="max-h-36 min-h-[2.5rem] flex-1 resize-none rounded-xl border border-gray-200 bg-slate-50 px-3.5 py-2.5 text-sm text-gray-900 placeholder:text-gray-400 focus:border-blue-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:border-gray-700 dark:bg-gray-800 dark:text-white dark:focus:bg-gray-900"
                     />
 

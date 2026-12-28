@@ -6,6 +6,7 @@ import { pdfDocumentOptions } from '../utils/pdfjsConfig';
 import 'react-pdf/dist/Page/AnnotationLayer.css';
 import 'react-pdf/dist/Page/TextLayer.css';
 import { X, Download } from 'lucide-react';
+import { runThrottledDownload } from '../utils/downloadThrottle';
 
 interface ReferencePopupProps {
   open: boolean;
@@ -69,24 +70,26 @@ export const ReferencePopup: React.FC<ReferencePopupProps> = ({ open, onClose, u
   })();
 
   const handleDownload = async () => {
-    setDownloading(true);
-    try {
-      const response = await fetch(url);
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const blob = await response.blob();
-      const objectUrl = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = objectUrl;
-      link.download = fileName;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      URL.revokeObjectURL(objectUrl);
-    } catch (error) {
-      console.warn('Failed to download reference document:', error);
-    } finally {
-      setDownloading(false);
-    }
+    await runThrottledDownload(`reference:${url}`, async () => {
+      setDownloading(true);
+      try {
+        const response = await fetch(url);
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const blob = await response.blob();
+        const objectUrl = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = objectUrl;
+        link.download = fileName;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        URL.revokeObjectURL(objectUrl);
+      } catch (error) {
+        console.warn('Failed to download reference document:', error);
+      } finally {
+        setDownloading(false);
+      }
+    });
   };
 
   return createPortal(

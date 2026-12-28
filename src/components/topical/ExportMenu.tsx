@@ -2,6 +2,7 @@ import React, { useRef, useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { btnSecondary, dropdownPanel, dropdownItem } from './ui';
 import TopicalCheckbox from './Checkbox';
+import { useDownloadThrottle } from '../../utils/downloadThrottle';
 
 interface ExportMenuProps {
   onExport: (
@@ -486,56 +487,63 @@ const ExportMenu: React.FC<ExportMenuProps> = ({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
+  const { run: runThrottledExport, isThrottled: isExportThrottled } = useDownloadThrottle();
+  const isExportLocked = isExportThrottled('export:questions') || isExportThrottled('export:markschemes');
+
   const handleExportQuestions = () => {
-    if (isDefaultActive) {
-      onExport('questions', {
-        defaultFormat: true,
-        worksheet: true,
-        headerPage: true,
-        headerSize: 25,
-        interleaveMs: false,
-        extraPage: false,
-        headerSeparatePage: false,
-      });
-    } else {
-      onExport('questions', {
-        defaultFormat: false,
-        worksheet: worksheetEnabled,
-        headerPage: headerPageEnabled,
-        headerSize: headerSize || 25,
-        interleaveMs: interleaveMsEnabled,
-        extraPage: extraPageEnabled,
-        headerSeparatePage: !worksheetEnabled && headerPageEnabled ? headerSeparatePageEnabled : false,
-      });
-    }
-    setOpen(false);
-    setAdvancedOpen(false);
+    void runThrottledExport('export:questions', () => {
+      if (isDefaultActive) {
+        onExport('questions', {
+          defaultFormat: true,
+          worksheet: true,
+          headerPage: true,
+          headerSize: 25,
+          interleaveMs: false,
+          extraPage: false,
+          headerSeparatePage: false,
+        });
+      } else {
+        onExport('questions', {
+          defaultFormat: false,
+          worksheet: worksheetEnabled,
+          headerPage: headerPageEnabled,
+          headerSize: headerSize || 25,
+          interleaveMs: interleaveMsEnabled,
+          extraPage: extraPageEnabled,
+          headerSeparatePage: !worksheetEnabled && headerPageEnabled ? headerSeparatePageEnabled : false,
+        });
+      }
+      setOpen(false);
+      setAdvancedOpen(false);
+    });
   };
 
   const handleExportMarkschemes = () => {
-    if (isDefaultActive) {
-      onExport('markschemes', {
-        defaultFormat: true,
-        worksheet: true,
-        headerPage: true,
-        headerSize: 25,
-        interleaveMs: false,
-        extraPage: false,
-        headerSeparatePage: false,
-      });
-    } else {
-      onExport('markschemes', {
-        defaultFormat: false,
-        worksheet: worksheetEnabled,
-        headerPage: headerPageEnabled,
-        headerSize: headerSize || 25,
-        interleaveMs: false,
-        extraPage: false,
-        headerSeparatePage: !worksheetEnabled && headerPageEnabled ? headerSeparatePageEnabled : false,
-      });
-    }
-    setOpen(false);
-    setAdvancedOpen(false);
+    void runThrottledExport('export:markschemes', () => {
+      if (isDefaultActive) {
+        onExport('markschemes', {
+          defaultFormat: true,
+          worksheet: true,
+          headerPage: true,
+          headerSize: 25,
+          interleaveMs: false,
+          extraPage: false,
+          headerSeparatePage: false,
+        });
+      } else {
+        onExport('markschemes', {
+          defaultFormat: false,
+          worksheet: worksheetEnabled,
+          headerPage: headerPageEnabled,
+          headerSize: headerSize || 25,
+          interleaveMs: false,
+          extraPage: false,
+          headerSeparatePage: !worksheetEnabled && headerPageEnabled ? headerSeparatePageEnabled : false,
+        });
+      }
+      setOpen(false);
+      setAdvancedOpen(false);
+    });
   };
 
   return (
@@ -576,7 +584,8 @@ const ExportMenu: React.FC<ExportMenuProps> = ({
           <div className="space-y-1">
             <button
               onClick={handleExportQuestions}
-              className={`${dropdownItem} font-medium group transition-colors hover:bg-blue-50 dark:hover:bg-blue-900/30`}
+              disabled={isExportLocked}
+              className={`${dropdownItem} font-medium group transition-colors hover:bg-blue-50 dark:hover:bg-blue-900/30 disabled:opacity-50 disabled:cursor-not-allowed`}
             >
               <span className="text-base text-blue-500">📄</span>
               <div className="flex-1 text-left">
@@ -588,7 +597,8 @@ const ExportMenu: React.FC<ExportMenuProps> = ({
             </button>
             <button
               onClick={handleExportMarkschemes}
-              className={`${dropdownItem} font-medium group transition-colors hover:bg-green-50 dark:hover:bg-green-900/30`}
+              disabled={isExportLocked}
+              className={`${dropdownItem} font-medium group transition-colors hover:bg-green-50 dark:hover:bg-green-900/30 disabled:opacity-50 disabled:cursor-not-allowed`}
             >
               <span className="text-base text-green-500">📝</span>
               <div className="flex-1 text-left">

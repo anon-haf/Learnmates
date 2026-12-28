@@ -12,8 +12,8 @@ import React, {
 } from 'react';
 import { Document } from 'react-pdf';
 import { pdfDocumentOptions } from '../utils/pdfjsConfig';
-import { resolveFromR2, getAssetAuthHeaders } from '../utils/r2Utils';
-import { prependCambridgeChemSectionBToPdfBytes } from '../utils/cambridgeChemSectionB';
+import { resolveFromR2 } from '../utils/r2Utils';
+import { getCachedPdfBytes, fetchAndCachePdfBytes } from '../utils/pdfBytesCache';
 import 'react-pdf/dist/Page/AnnotationLayer.css';
 import 'react-pdf/dist/Page/TextLayer.css';
 import { Link } from 'react-router-dom';
@@ -78,6 +78,7 @@ import {
 import { useMeaningfulReadTracker } from '../hooks/useMeaningfulReadTracker';
 import { useEngagement } from '../context/EngagementContext';
 import { downloadFileWithXP, logDownload, formatResourceUrl } from '../utils/awardDownloadXP';
+import { useDownloadThrottle } from '../utils/downloadThrottle';
 import { useShortcutPreferences } from '../hooks/useShortcutPreferences';
 import { formatShortcut, getAriaShortcut, matchesShortcut } from '../utils/shortcutPreferences';
 import {
@@ -1335,6 +1336,18 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
   useEffect(() => {
     let cancelled = false;
 
+    const cachedData = getCachedPdfBytes(pdfUrl, prependCambridgeChemSectionB);
+    if (cachedData) {
+      setPdfDoc(null);
+      setFetchError(null);
+      setPdfNumPages(0);
+      setCurrentPage(1);
+      pageAspectRatiosRef.current = {};
+      setPageAspectRatios({});
+      setPdfFile({ data: cachedData });
+      return;
+    }
+
     const loadPdf = async () => {
       setPdfFile(null);
       setPdfDoc(null);
@@ -1345,28 +1358,7 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
       setPageAspectRatios({});
 
       try {
-        const resolvedUrl = (await resolveFromR2(pdfUrl)) || pdfUrl;
-        const absoluteUrl = resolvedUrl.startsWith('http') || resolvedUrl.startsWith('blob:')
-          ? resolvedUrl
-          : new URL(resolvedUrl, window.location.origin).href;
-
-        const response = await fetch(absoluteUrl, {
-          headers: getAssetAuthHeaders(),
-        });
-
-        if (!response.ok) {
-          throw new Error(`Failed to fetch PDF (${response.status})`);
-        }
-
-        const contentType = (response.headers.get('content-type') || '').toLowerCase();
-        if (contentType.includes('text/html') || contentType.includes('application/json')) {
-          throw new Error('Received HTML/JSON instead of PDF document');
-        }
-
-        const rawData = new Uint8Array(await response.arrayBuffer());
-        const data = prependCambridgeChemSectionB
-          ? await prependCambridgeChemSectionBToPdfBytes(rawData)
-          : rawData;
+        const data = await fetchAndCachePdfBytes(pdfUrl, prependCambridgeChemSectionB);
         if (!cancelled) {
           setPdfFile({ data });
         }
@@ -1844,38 +1836,42 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
     };
   }, [applyZoomAtPoint, drawingEnabled, touchScrollInDrawMode]);
 
+  const { run: runThrottledDownload, isThrottled: isDownloadThrottled } = useDownloadThrottle();
+
   const handleDownload = async () => {
-    if (!engagementRecordedRef.current.downloaded) {
-      engagementRecordedRef.current.downloaded = true;
-      if (engagementContext && setEngagementFlag) {
-        setEngagementFlag(engagementContext.topicId, engagementContext.resourceId, pdfUrl, 'downloaded');
-      }
+    await runThrottledDownload(`doc-viewer:${pdfUrl}`, async () => {
+      if (!engagementRecordedRef.current.downloaded) {
+        engagementRecordedRef.current.downloaded = true;
+        if (engagementContext && setEngagementFlag) {
+          setEngagementFlag(engagementContext.topicId, engagementContext.resourceId, pdfUrl, 'downloaded');
+        }
 
-      try {
-        await downloadFileWithXP({
-          url: pdfUrl,
-          resourceId: engagementContext?.resourceId || pdfUrl,
-          resourceName: fileName,
-          resourceType: 'file',
-          filename: fileName,
+        try {
+          await downloadFileWithXP({
+            url: pdfUrl,
+            resourceId: engagementContext?.resourceId || pdfUrl,
+            resourceName: fileName,
+            resourceType: 'file',
+            filename: fileName,
+          });
+          return;
+        } catch (xpError) {
+          console.warn('Download with XP failed, falling back to direct download:', xpError);
+        }
+      } else {
+        await logDownload({
+          action: 'resource_download',
+          url: formatResourceUrl(pdfUrl),
         });
-        return;
-      } catch (xpError) {
-        console.warn('Download with XP failed, falling back to direct download:', xpError);
       }
-    } else {
-      await logDownload({
-        action: 'resource_download',
-        url: formatResourceUrl(pdfUrl),
-      });
-    }
 
-    const link = document.createElement('a');
-    link.href = pdfUrl;
-    link.download = fileName;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+      const link = document.createElement('a');
+      link.href = pdfUrl;
+      link.download = fileName;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    });
   };
 
   const setPageRef = (page: number) => (el: HTMLDivElement | null) => {
@@ -2394,7 +2390,8 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
 
               <button
                 onClick={handleDownload}
-                className={`${iconBtn} ${iconBtnIdle}`}
+                disabled={isDownloadThrottled(`doc-viewer:${pdfUrl}`)}
+                className={`${iconBtn} ${iconBtnIdle} disabled:opacity-50 disabled:cursor-not-allowed`}
                 title="Download PDF"
               >
                 <Download className={toolbarIconSize} />

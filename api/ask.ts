@@ -222,7 +222,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         && responseAnswer
         && auth.supabase
         && auth.user
-        && auth.role !== 'admin'
       ) {
         try {
           const { error: cacheError } = await auth.supabase

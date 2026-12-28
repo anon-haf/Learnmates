@@ -162,6 +162,7 @@ const ResourcePreviewThumbnail: React.FC<ResourcePreviewThumbnailProps> = ({
           src={driveThumbnail}
           alt={title}
           className="absolute inset-0 w-full h-full object-cover"
+          loading="lazy"
           decoding="async"
           onError={() => {
             setError(true);
@@ -179,7 +180,7 @@ const ResourcePreviewThumbnail: React.FC<ResourcePreviewThumbnailProps> = ({
   if (isLocalPdf(url) && pdfThumbnail && !error) {
     return (
       <div className={`relative bg-gray-100 dark:bg-gray-700 overflow-hidden ${className}`}>
-        <img src={pdfThumbnail} alt={title} className="absolute inset-0 w-full h-full object-cover" decoding="async" />
+        <img src={pdfThumbnail} alt={title} className="absolute inset-0 w-full h-full object-cover" loading="lazy" decoding="async" />
       </div>
     );
   }

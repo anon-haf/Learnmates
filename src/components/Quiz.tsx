@@ -7,6 +7,7 @@ import { QuestionViewTracker } from './QuestionViewTracker';
 import { PDFDocument, rgb, StandardFonts } from 'pdf-lib';
 import { resolveFromR2, getAssetAuthHeaders } from '../utils/r2Utils';
 import { commitDownloadAward, logDownload, normalizePaperOrTopicalUrl } from '../utils/awardDownloadXP';
+import { useDownloadThrottle } from '../utils/downloadThrottle';
 
 export interface Question {
   id: string;
@@ -86,8 +87,11 @@ const Quiz: React.FC<QuizComponentProps> = (props) => {
     });
   };
 
+  const { run: runThrottledDownload, isThrottled: isDownloadThrottled } = useDownloadThrottle();
+
   // Shared download functions
   const handleDownload = async (url: string, filename: string) => {
+    await runThrottledDownload(`quiz-file:${url}`, async () => {
     try {
       const resolvedUrl = await resolveAssetUrl(url);
       const absoluteUrl = resolvedUrl.startsWith('http') || resolvedUrl.startsWith('blob:')
@@ -146,6 +150,7 @@ const Quiz: React.FC<QuizComponentProps> = (props) => {
       console.error('Error downloading file:', error);
       alert('Failed to download file. Please try again.');
     }
+    });
   };
 
   const getFilenameFromUrl = (url: string, defaultName: string): string => {
@@ -477,6 +482,7 @@ const Quiz: React.FC<QuizComponentProps> = (props) => {
     type: 'questions' | 'markschemes',
     loadedQuestions: Question[]
   ) => {
+    await runThrottledDownload(`quiz-merged:${quiz.id}:${type}`, async () => {
     try {
       // If questions aren't loaded yet, try to load them
       let questions = loadedQuestions;
@@ -572,6 +578,7 @@ const Quiz: React.FC<QuizComponentProps> = (props) => {
       console.error('Error merging PDFs:', error);
       alert('Failed to merge PDFs. Please try again.');
     }
+    });
   };
 
   // If quizzes prop exists, show menu
@@ -703,7 +710,8 @@ const Quiz: React.FC<QuizComponentProps> = (props) => {
                               getFilenameFromUrl(firstQuestion.questionContent!, `Question_Paper.${firstQuestion.questionContentType === 'pdf' ? 'pdf' : 'png'}`)
                             );
                           }}
-                          className="flex items-center justify-center gap-2 px-3 py-2 text-xs bg-white dark:bg-gray-800 text-blue-600 dark:text-blue-400 rounded-lg hover:bg-blue-50 dark:hover:bg-gray-700 transition-colors"
+                          disabled={isDownloadThrottled(`quiz-file:${firstQuestion.questionContent}`)}
+                          className="flex items-center justify-center gap-2 px-3 py-2 text-xs bg-white dark:bg-gray-800 text-blue-600 dark:text-blue-400 rounded-lg hover:bg-blue-50 dark:hover:bg-gray-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                           <Download className="w-3 h-3" />
                           <span>Download Question</span>
@@ -718,7 +726,8 @@ const Quiz: React.FC<QuizComponentProps> = (props) => {
                               getFilenameFromUrl(firstQuestion.markScheme!, `Mark_Scheme.${firstQuestion.markSchemeType === 'pdf' ? 'pdf' : 'png'}`)
                             );
                           }}
-                          className="flex items-center justify-center gap-2 px-3 py-2 text-xs bg-white dark:bg-gray-800 text-orange-600 dark:text-orange-400 rounded-lg hover:bg-orange-50 dark:hover:bg-gray-700 transition-colors"
+                          disabled={isDownloadThrottled(`quiz-file:${firstQuestion.markScheme}`)}
+                          className="flex items-center justify-center gap-2 px-3 py-2 text-xs bg-white dark:bg-gray-800 text-orange-600 dark:text-orange-400 rounded-lg hover:bg-orange-50 dark:hover:bg-gray-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                           <Download className="w-3 h-3" />
                           <span>Download Mark Scheme</span>
@@ -763,9 +772,9 @@ const Quiz: React.FC<QuizComponentProps> = (props) => {
                           e.stopPropagation();
                           handleDownloadMergedPDFs(q, 'questions', allQuestions);
                         }}
-                        className="flex items-center justify-center gap-2 px-3 py-2 text-xs bg-white dark:bg-gray-800 text-blue-600 dark:text-blue-400 rounded-lg hover:bg-blue-50 dark:hover:bg-gray-700 transition-colors disabled:opacity-50"
+                        className="flex items-center justify-center gap-2 px-3 py-2 text-xs bg-white dark:bg-gray-800 text-blue-600 dark:text-blue-400 rounded-lg hover:bg-blue-50 dark:hover:bg-gray-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                         title="Download all question papers as merged PDF"
-                        disabled={isLoading}
+                        disabled={isLoading || isDownloadThrottled(`quiz-merged:${q.id}:questions`)}
                       >
                         <Download className="w-3 h-3" />
                         <span>All Questions PDF</span>
@@ -775,9 +784,9 @@ const Quiz: React.FC<QuizComponentProps> = (props) => {
                           e.stopPropagation();
                           handleDownloadMergedPDFs(q, 'markschemes', allQuestions);
                         }}
-                        className="flex items-center justify-center gap-2 px-3 py-2 text-xs bg-white dark:bg-gray-800 text-orange-600 dark:text-orange-400 rounded-lg hover:bg-orange-50 dark:hover:bg-gray-700 transition-colors disabled:opacity-50"
+                        className="flex items-center justify-center gap-2 px-3 py-2 text-xs bg-white dark:bg-gray-800 text-orange-600 dark:text-orange-400 rounded-lg hover:bg-orange-50 dark:hover:bg-gray-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                         title="Download all mark schemes as merged PDF"
-                        disabled={isLoading}
+                        disabled={isLoading || isDownloadThrottled(`quiz-merged:${q.id}:markschemes`)}
                       >
                         <Download className="w-3 h-3" />
                         <span>All Mark Schemes PDF</span>
@@ -1078,7 +1087,8 @@ const Quiz: React.FC<QuizComponentProps> = (props) => {
                   currentQ.questionContent!,
                   getFilenameFromUrl(currentQ.questionContent!, `Question_Paper.${currentQ.questionContentType === 'pdf' ? 'pdf' : 'png'}`)
                 )}
-                className="flex items-center gap-3 px-8 py-4 bg-gradient-to-r from-blue-500 to-blue-600 dark:from-blue-600 dark:to-blue-700 text-white rounded-lg hover:from-blue-600 hover:to-blue-700 dark:hover:from-blue-700 dark:hover:to-blue-800 transition-all duration-200 shadow-lg hover:shadow-xl transform hover:scale-105 min-w-[200px] justify-center"
+                disabled={isDownloadThrottled(`quiz-file:${currentQ.questionContent}`)}
+                className="flex items-center gap-3 px-8 py-4 bg-gradient-to-r from-blue-500 to-blue-600 dark:from-blue-600 dark:to-blue-700 text-white rounded-lg hover:from-blue-600 hover:to-blue-700 dark:hover:from-blue-700 dark:hover:to-blue-800 transition-all duration-200 shadow-lg hover:shadow-xl transform hover:scale-105 min-w-[200px] justify-center disabled:opacity-50 disabled:cursor-not-allowed disabled:transform-none"
                 title="Download question paper"
               >
                 <Download className="w-5 h-5" />
@@ -1091,7 +1101,8 @@ const Quiz: React.FC<QuizComponentProps> = (props) => {
                   currentQ.markScheme!,
                   getFilenameFromUrl(currentQ.markScheme!, `Mark_Scheme.${currentQ.markSchemeType === 'pdf' ? 'pdf' : 'png'}`)
                 )}
-                className="flex items-center gap-3 px-8 py-4 bg-gradient-to-r from-orange-500 to-orange-600 dark:from-orange-600 dark:to-orange-700 text-white rounded-lg hover:from-orange-600 hover:to-orange-700 dark:hover:from-orange-700 dark:hover:to-orange-800 transition-all duration-200 shadow-lg hover:shadow-xl transform hover:scale-105 min-w-[200px] justify-center"
+                disabled={isDownloadThrottled(`quiz-file:${currentQ.markScheme}`)}
+                className="flex items-center gap-3 px-8 py-4 bg-gradient-to-r from-orange-500 to-orange-600 dark:from-orange-600 dark:to-orange-700 text-white rounded-lg hover:from-orange-600 hover:to-orange-700 dark:hover:from-orange-700 dark:hover:to-orange-800 transition-all duration-200 shadow-lg hover:shadow-xl transform hover:scale-105 min-w-[200px] justify-center disabled:opacity-50 disabled:cursor-not-allowed disabled:transform-none"
                 title="Download mark scheme"
               >
                 <Download className="w-5 h-5" />

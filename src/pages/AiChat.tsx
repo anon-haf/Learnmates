@@ -1239,9 +1239,7 @@ const AiChat: React.FC = () => {
     const questionBody = conversationContext
       ? `Earlier conversation for context:\n${conversationContext}\n\nCurrent request:\n${question || 'Please help with the attached files.'}`
       : question;
-    const requestQuestion = isAdminOrStaff
-      ? `${ADMIN_JSXGRAPH_PROMPT}\n\n${questionBody}`
-      : questionBody;
+    const requestQuestion = `${ADMIN_JSXGRAPH_PROMPT}\n\n${questionBody}`;
     formData.append('question', requestQuestion);
     files.forEach(file => formData.append('files', file, file.name));
 

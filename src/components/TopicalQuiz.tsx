@@ -36,6 +36,7 @@ import {
   isIalMath,
 } from '../utils/referenceSheets';
 import { shouldPrependCambridgeChemSectionB } from '../utils/cambridgeChemSectionB';
+import { prefetchPdfTargets, type PdfPrefetchTarget } from '../utils/pdfBytesCache';
 import { useAuth } from '../context/AuthContext';
 import { useNibrasUsage } from '../hooks/useNibrasUsage';
 import { useUserRole } from '../hooks/useUserRole';
@@ -45,9 +46,11 @@ import { PDFDocument, rgb, StandardFonts } from 'pdf-lib';
 import { fetchR2AsBlobUrl, resolveFromR2, getAssetAuthHeaders } from '../utils/r2Utils';
 import { generateMergedPDF, MergeItem } from '../utils/pdfMerger';
 import { commitDownloadAward, downloadFileWithXP, logDownload, normalizePaperOrTopicalUrl } from '../utils/awardDownloadXP';
+import { useDownloadThrottle } from '../utils/downloadThrottle';
 import { formatCompactQuestionTitle, formatDifficultyLabel, getDifficultyBadgeClass, getDifficultyDotClass } from '../utils/topicalHelpers';
 import {
   ADMIN_JSXGRAPH_PROMPT,
+  buildMcqCheckResult,
   buildTopicalCheckImages,
   buildTopicalExplanationImages,
   createTopicalExplanationCacheKey,
@@ -58,7 +61,10 @@ import {
   loadStoredQuestionAnnotations,
   parseTopicalCheck,
   parseTopicalExplanation,
+  readCachedCheckResult as readStoredCheckResult,
+  requestTopicalCheck,
   TOPICAL_EXPLANATION_MAX_IMAGE_BYTES,
+  writeCachedCheckResult as writeStoredCheckResult,
 } from '../utils/topicalExplanation';
 
 export interface Question {
@@ -169,6 +175,10 @@ interface SingleQuizProps {
   onOpenPastPaper?: (question: Question) => void;
   largeViewActions?: React.ReactNode;
   largeViewStatus?: React.ReactNode;
+  isPastPaper?: boolean;
+  onCheckAll?: () => void;
+  isCheckingAll?: boolean;
+  checkResultsVersion?: number;
 }
 
 interface MultiQuiz {
@@ -386,6 +396,8 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
   } | null>(null);
   const [checkError, setCheckError] = useState<{ questionId: string; message: string } | null>(null);
   const [checkingQuestionId, setCheckingQuestionId] = useState<string | null>(null);
+  const [activeAiTab, setActiveAiTab] = useState<'explain' | 'check'>('explain');
+  const [inlineAiToolsOpen, setInlineAiToolsOpen] = useState(false);
   const [followUpInput, setFollowUpInput] = useState('');
   const [followUpAnswer, setFollowUpAnswer] = useState<string | null>(null);
   const [followUpError, setFollowUpError] = useState<string | null>(null);
@@ -558,11 +570,14 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
     );
   };
 
+  const { run: runThrottledDownload, isThrottled: isDownloadThrottled } = useDownloadThrottle();
+
   const handleDownloadMergedPDFs = async (
     quiz: MultiQuiz,
     type: 'questions' | 'markschemes',
     loadedQuestions: Question[]
   ) => {
+    await runThrottledDownload(`topical-merged:${quiz.id}:${type}`, async () => {
     try {
       // If questions aren't loaded yet, try to load them
       let questions = loadedQuestions;
@@ -667,6 +682,7 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
       console.error('Error merging PDFs:', error);
       alert('Failed to merge PDFs. Please try again.');
     }
+    });
   };
 
   const questionsWithMarkSchemes = useMemo(
@@ -1063,18 +1079,20 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
   };
 
   const handleDownload = async (url: string, filename: string, resourceName: string) => {
-    try {
-      await downloadFileWithXP({
-        url,
-        resourceId: url,
-        resourceName,
-        resourceType: 'topical_paper',
-        filename,
-      });
-    } catch (xpError) {
-      console.warn('Download with XP failed, opening link directly:', xpError);
-      window.open(url, '_blank');
-    }
+    await runThrottledDownload(`topical-file:${url}`, async () => {
+      try {
+        await downloadFileWithXP({
+          url,
+          resourceId: url,
+          resourceName,
+          resourceType: 'topical_paper',
+          filename,
+        });
+      } catch (xpError) {
+        console.warn('Download with XP failed, opening link directly:', xpError);
+        window.open(url, '_blank');
+      }
+    });
   };
 
   const submitTopicalPrompt = async (
@@ -1222,22 +1240,20 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
     }
     try {
       const cacheKey = await createTopicalExplanationCacheKey(questionUrl, markSchemeUrl, isMcq, correctAnswer);
-      if (!isAdmin) {
-        const { data: sharedExplanation, error: sharedCacheError } = await supabase
-          .from('topical_explanations')
-          .select('answer')
-          .eq('cache_key', cacheKey)
-          .maybeSingle();
-        if (sharedCacheError) {
-          throw new Error(`Could not check pre-explained answers: ${sharedCacheError.message}`);
-        }
-        if (sharedExplanation?.answer) {
-          setExplanation({ questionId: question.id, answer: sharedExplanation.answer });
-          return;
-        }
+      const { data: sharedExplanation, error: sharedCacheError } = await supabase
+        .from('topical_explanations')
+        .select('answer')
+        .eq('cache_key', cacheKey)
+        .maybeSingle();
+      if (sharedCacheError) {
+        throw new Error(`Could not check pre-explained answers: ${sharedCacheError.message}`);
+      }
+      if (sharedExplanation?.answer) {
+        setExplanation({ questionId: question.id, answer: sharedExplanation.answer });
+        return;
       }
 
-      const prompt = getTopicalExplanationPrompt(question, isMcq, correctAnswer, { includeJsxGraph: isAdmin });
+      const prompt = getTopicalExplanationPrompt(question, isMcq, correctAnswer);
       const answer = await submitTopicalPrompt(question, markSchemeUrl, prompt, 'generate', cacheKey);
       setExplanation({ questionId: question.id, answer });
     } catch (error: unknown) {
@@ -1250,35 +1266,33 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
 
   const getCheckCacheStorageKey = () => `quiz_check_results_${quizId || 'default'}`;
 
-  const readCachedCheckResult = (questionId: string): string | null => {
-    try {
-      const raw = localStorage.getItem(getCheckCacheStorageKey());
-      if (!raw) return null;
-      const parsed = JSON.parse(raw) as Record<string, string>;
-      const cached = parsed?.[questionId];
-      return typeof cached === 'string' && cached.trim() ? cached : null;
-    } catch {
-      return null;
-    }
-  };
-
-  const writeCachedCheckResult = (questionId: string, answer: string): void => {
-    try {
-      const key = getCheckCacheStorageKey();
-      const raw = localStorage.getItem(key);
-      const parsed = raw ? (JSON.parse(raw) as Record<string, string>) : {};
-      parsed[questionId] = answer;
-      localStorage.setItem(key, JSON.stringify(parsed));
-    } catch {
-      // ignore storage errors
-    }
-  };
-
   const handleCheck = async (question: Question) => {
     if (!isAdminOrStaff || checkingQuestionId) return;
     setCheckError(null);
 
-    const cachedAnswer = readCachedCheckResult(question.id);
+    const storageKey = getCheckCacheStorageKey();
+    const isMcq = question.isMcq ?? Boolean(question.mcqAnswer);
+    if (isMcq) {
+      const correctAnswer = question.mcqAnswer?.trim().toUpperCase();
+      if (!correctAnswer) {
+        setCheckError({
+          questionId: question.id,
+          message: 'The MCQ answer key is missing for this question.',
+        });
+        return;
+      }
+      const mcqResult = buildMcqCheckResult(selectedMcqOption, correctAnswer);
+      writeStoredCheckResult(storageKey, question.id, mcqResult);
+      setCheckResult({ questionId: question.id, answer: mcqResult });
+      if (!isLargeViewActive) {
+        window.requestAnimationFrame(() => {
+          explanationPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        });
+      }
+      return;
+    }
+
+    const cachedAnswer = readStoredCheckResult(storageKey, question.id);
     if (cachedAnswer) {
       setCheckResult({ questionId: question.id, answer: cachedAnswer });
       if (!isLargeViewActive) {
@@ -1290,15 +1304,6 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
     }
 
     const questionUrl = question.questionContent;
-    const isMcq = question.isMcq ?? Boolean(question.mcqAnswer);
-    if (isMcq) {
-      setCheckError({
-        questionId: question.id,
-        message: 'Checking annotations is not available for multiple-choice questions.',
-      });
-      return;
-    }
-
     const markSchemeUrl = question.markScheme || deriveMarkSchemeUrl(question.questionContent);
     if (!questionUrl || !markSchemeUrl) {
       setCheckError({
@@ -1336,10 +1341,14 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
         return;
       }
 
-      const files = await buildTopicalCheckImages(question, markSchemeUrl, annotations);
+      const isPastPaperMode = !isQuizMenu && 'isPastPaper' in props && Boolean(props.isPastPaper);
+      const files = await buildTopicalCheckImages(question, markSchemeUrl, annotations, {
+        noFileLimit: isPastPaperMode,
+      });
       const prompt = getTopicalCheckPrompt(question, { includeJsxGraph: isAdmin });
-      const answer = await submitTopicalPrompt(question, markSchemeUrl, prompt, 'followup', undefined, files);
-      writeCachedCheckResult(question.id, answer);
+      const answer = await requestTopicalCheck(question, prompt, files);
+      void nibrasUsage.refresh();
+      writeStoredCheckResult(storageKey, question.id, answer);
       setCheckResult({ questionId: question.id, answer });
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : 'Could not check your annotated work. Please try again.';
@@ -1365,7 +1374,7 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
       const mathGuidance = getTopicalMathGuidance(question);
       const followUpSections: string[] = [];
       if (mathGuidance) followUpSections.push(mathGuidance);
-      if (isAdmin) followUpSections.push(ADMIN_JSXGRAPH_PROMPT);
+      followUpSections.push(ADMIN_JSXGRAPH_PROMPT);
       followUpSections.push(`You are the same experienced tutor who wrote the prior topical explanation. Answer the student's follow-up directly and clearly. Use the previous explanation as context, and the attached question and mark-scheme images for accuracy. Do not repeat the whole explanation unless needed. Preserve LaTeX and wrap math in \\(...\\) or \\[...\\].\n\nPREVIOUS EXPLANATION:\n${previousExplanation}\n\nSTUDENT FOLLOW-UP:\n${followUp}`);
       const answer = await submitTopicalPrompt(
         question,
@@ -1384,6 +1393,21 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
 
   const validCurrentQuestion = Math.min(currentQuestion, Math.max(0, questions.length - 1));
   const currentQ = questionsWithMarkSchemes[validCurrentQuestion];
+
+  const checkResultsVersion = !isQuizMenu && 'checkResultsVersion' in props ? props.checkResultsVersion : undefined;
+  const onCheckAllProp = !isQuizMenu && 'onCheckAll' in props ? props.onCheckAll : undefined;
+  const isCheckingAllProp = !isQuizMenu && 'isCheckingAll' in props ? Boolean(props.isCheckingAll) : false;
+
+  useEffect(() => {
+    if (!currentQ?.id) return;
+    const cached = readStoredCheckResult(`quiz_check_results_${quizId || 'default'}`, currentQ.id);
+    if (cached) {
+      setCheckResult({ questionId: currentQ.id, answer: cached });
+      setCheckError(null);
+    } else {
+      setCheckResult(prev => (prev?.questionId === currentQ.id ? prev : null));
+    }
+  }, [currentQ?.id, quizId, checkResultsVersion]);
   const aiSubject = currentQ ? getTopicalAiSubject(currentQ) : null;
   const topicalContext = getLevelBoardSubjectFromUrl(currentQ?.questionContent);
   const showPeriodicTable = aiSubject === 'IG_Chem' || aiSubject === 'A_Chem';
@@ -1406,6 +1430,59 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
       fullPaperOnly: false,
     });
   }, [currentQ, topicalContext]);
+
+  // Prefetch and cache the current question and 5 questions before/after (plus their mark schemes)
+  // so moving between topical questions renders immediately.
+  useEffect(() => {
+    if (questions.length === 0) return;
+
+    let cancelled = false;
+    const offsets = [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5];
+    const questionTargets: PdfPrefetchTarget[] = [];
+    const markSchemeTargets: PdfPrefetchTarget[] = [];
+    const seen = new Set<string>();
+
+    for (const offset of offsets) {
+      const idx = currentQuestion + offset;
+      if (idx < 0 || idx >= questions.length) continue;
+      const q = questions[idx];
+      if (!q) continue;
+
+      if (q.questionContent && (q.questionContentType || 'pdf') === 'pdf') {
+        const prependSecB = shouldPrependCambridgeChemSectionB({
+          level: topicalContext?.level,
+          board: topicalContext?.board,
+          subject: topicalContext?.subject,
+          fileNameOrUrl: q.questionContent || q.title || q.id,
+          fullPaperOnly: false,
+        });
+        const dedupKey = `${prependSecB ? 'secB|' : ''}${q.questionContent}`;
+        if (!seen.has(dedupKey)) {
+          seen.add(dedupKey);
+          questionTargets.push({
+            url: q.questionContent,
+            prependCambridgeChemSectionB: prependSecB,
+          });
+        }
+      }
+
+      if (q.markScheme && (q.markSchemeType || q.questionContentType || 'pdf') === 'pdf') {
+        if (!seen.has(q.markScheme)) {
+          seen.add(q.markScheme);
+          markSchemeTargets.push({
+            url: q.markScheme,
+            prependCambridgeChemSectionB: false,
+          });
+        }
+      }
+    }
+
+    void prefetchPdfTargets([...questionTargets, ...markSchemeTargets], () => cancelled);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentQuestion, questions, topicalContext]);
   const currentQuestionIsMcq = currentQ && (currentQ.isMcq ?? Boolean(currentQ.mcqAnswer));
   const currentQuestionMarkSchemeUrl = currentQ && !currentQuestionIsMcq
     ? currentQ.markScheme || deriveMarkSchemeUrl(currentQ.questionContent)
@@ -1462,126 +1539,252 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
     (currentQ.isMcq || currentQ.mcqAnswer || currentQ.markScheme) &&
     getTopicalAiSubject(currentQ)
   );
-  const renderExplanationContent = (idSuffix: string) => currentQ && (
-    <>
-      {canExplainTopical && (
-        <NibrasUsageIndicator
-          usage={nibrasUsage.usage}
-          loading={nibrasUsage.loading}
-          error={nibrasUsage.error}
-          onRetry={() => void nibrasUsage.refresh()}
-          compact
-        />
-      )}
-      {checkingQuestionId === currentQ.id && (
-        <div role="status" className="mt-3 flex items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-4 text-sm text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200">
-          <NibrasAnimatedMark className="h-7 w-7 text-emerald-600 dark:text-emerald-400" />
-          <span>Checking your annotated work…</span>
-        </div>
-      )}
-      {currentCheckError && (
-        <p role="alert" className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">
-          {currentCheckError}
-        </p>
-      )}
-      {currentCheckResult && checkSections && (
-        <div>
-          {!checkSections.isStructured && (
-            <p role="status" className="mt-3 text-xs text-amber-700 dark:text-amber-300">
-              The checker response did not use the requested section format, so it is shown as one expandable section.
-            </p>
-          )}
-          <TopicalExplanationSections
-            key={`${currentQ.id}-check-${currentCheckResult.answer}-${idSuffix}`}
-            sections={checkSections.sections}
-            isMcq={false}
-            variant="check"
-            title="Check Result"
-          />
-        </div>
-      )}
-      {(explainingQuestionId === currentQ.id || isAskingFollowUp) && (
-        <div role="status" className="mt-3 flex items-center gap-3 rounded-xl border border-blue-200 bg-blue-50 px-4 py-4 text-sm text-blue-800 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-200">
-          <NibrasAnimatedMark className="h-7 w-7 text-blue-600 dark:text-blue-400" />
-          <span>
-            {isAskingFollowUp
-              ? 'Nibras is answering your follow-up…'
-              : 'Preparing your explanation…'}
-          </span>
-        </div>
-      )}
-      {currentExplanationError && (
-        <p role="alert" className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">
-          {currentExplanationError}
-        </p>
-      )}
-      {currentExplanation && explanationSections && (
-        <div>
-          {currentExplanation.warning && (
-            <p role="status" className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
-              {currentExplanation.warning}
-            </p>
-          )}
-          {!explanationSections.isStructured && (
-            <p role="status" className="mt-3 text-xs text-amber-700 dark:text-amber-300">
-              The tutor response did not use the requested section format, so it is shown as one expandable section.
-            </p>
-          )}
-          <TopicalExplanationSections
-            key={`${currentQ.id}-${currentExplanation.answer}-${idSuffix}`}
-            sections={explanationSections.sections}
-            isMcq={currentQ.isMcq ?? Boolean(currentQ.mcqAnswer)}
-            correctOption={currentQ.mcqAnswer}
-            selectedOption={selectedMcqOption}
-          />
-          {canExplainTopical && (
-            <div className="mt-3 flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => setActiveExplanationTool(activeExplanationTool === 'followup' ? null : 'followup')}
-                className="rounded-lg border border-blue-200 bg-white px-3 py-2 text-sm font-semibold text-blue-700 hover:bg-blue-50 dark:border-blue-800 dark:bg-gray-900 dark:text-blue-300 dark:hover:bg-gray-800"
-              >
-                Ask follow-up
-              </button>
-            </div>
-          )}
-          {activeExplanationTool === 'followup' && canExplainTopical && (
-            <div className="mt-3 rounded-xl border border-gray-200 bg-white p-3 dark:border-gray-700 dark:bg-gray-900">
-              <label htmlFor={`topical-follow-up-${currentQ.id}-${idSuffix}`} className="mb-2 block text-sm font-semibold text-gray-800 dark:text-gray-100">
-                What would you like to ask?
-              </label>
-              <textarea
-                id={`topical-follow-up-${currentQ.id}-${idSuffix}`}
-                value={followUpInput}
-                onChange={event => setFollowUpInput(event.target.value)}
-                rows={3}
-                maxLength={2000}
-                placeholder="Ask about a step, idea, or alternative method…"
-                className="w-full resize-y rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-200 dark:border-gray-700 dark:bg-gray-950 dark:text-gray-100"
-              />
-              {followUpError && <p role="alert" className="mt-2 text-sm text-red-600 dark:text-red-300">{followUpError}</p>}
-              <button
-                type="button"
-                disabled={!followUpInput.trim() || isAskingFollowUp || explainingQuestionId !== null}
-                onClick={() => void handleAskFollowUp(currentQ, currentExplanation.answer)}
-                className="mt-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {isAskingFollowUp ? 'Sending…' : 'Send follow-up'}
-              </button>
-              {followUpAnswer && (
-                <div className="mt-3">
-                  <TopicalExplanationSections
-                    sections={[{ kind: 'answer', label: 'Follow-up answer', content: followUpAnswer }]}
-                    isMcq={false}
-                  />
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-      )}
-    </>
+  const canCheckThisQuestion = Boolean(
+    isAdminOrStaff && currentQ && (
+      (currentQuestionIsMcq && Boolean(currentQ.mcqAnswer))
+      || (!currentQuestionIsMcq && Boolean(currentQuestionMarkSchemeUrl))
+    )
   );
+
+  const renderAiToolsTabs = (compact = false) => {
+    if (!currentQ) return null;
+    const isExplaining = explainingQuestionId !== null;
+    const isChecking = checkingQuestionId !== null;
+    return (
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-gray-200 pb-2 dark:border-[#1a2d47]">
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setActiveAiTab('explain')}
+            className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
+              activeAiTab === 'explain'
+                ? 'bg-blue-600 text-white'
+                : 'text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800'
+            }`}
+          >
+            <NibrasIcon className="h-3.5 w-3.5" />
+            <span>Explain</span>
+          </button>
+          {canCheckThisQuestion && (
+            <button
+              type="button"
+              onClick={() => setActiveAiTab('check')}
+              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
+                activeAiTab === 'check'
+                  ? 'bg-emerald-600 text-white'
+                  : 'text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800'
+              }`}
+            >
+              <Check className="h-3.5 w-3.5" />
+              <span>Check</span>
+            </button>
+          )}
+          <button
+            type="button"
+            disabled
+            title="Chat with AI about this question (coming soon)"
+            className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-gray-400 opacity-60 cursor-not-allowed"
+          >
+            <span>Chat</span>
+            <span className="rounded bg-gray-500/20 px-1 text-[9px] uppercase">Soon</span>
+          </button>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          {activeAiTab === 'explain' && !currentExplanation && (
+            <button
+              type="button"
+              disabled={isExplaining}
+              onClick={() => void handleExplain(currentQ)}
+              className="inline-flex items-center gap-1 rounded-md bg-blue-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              <NibrasIcon className="h-3.5 w-3.5 text-white" />
+              <span>{explainingQuestionId === currentQ.id ? 'Explaining…' : 'Explain'}</span>
+            </button>
+          )}
+          {activeAiTab === 'check' && canCheckThisQuestion && (
+            <>
+              <button
+                type="button"
+                disabled={isChecking}
+                onClick={() => void handleCheck(currentQ)}
+                className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <Check className="h-3.5 w-3.5" />
+                <span>{checkingQuestionId === currentQ.id ? 'Checking…' : currentCheckResult ? 'Re-check' : 'Check'}</span>
+              </button>
+              {onCheckAllProp && !compact && (
+                <button
+                  type="button"
+                  disabled={isCheckingAllProp}
+                  onClick={onCheckAllProp}
+                  className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-600/15 px-2.5 py-1 text-xs font-semibold text-emerald-700 hover:bg-emerald-600/25 disabled:cursor-not-allowed disabled:opacity-60 dark:text-emerald-300"
+                >
+                  <span>{isCheckingAllProp ? 'Checking All…' : 'Check All'}</span>
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  const renderExplanationContent = (idSuffix: string) => {
+    if (!currentQ) return null;
+    const isInline = idSuffix === 'inline';
+    const hasInlineContent = Boolean(
+      inlineAiToolsOpen
+      || explainingQuestionId === currentQ.id
+      || checkingQuestionId === currentQ.id
+      || isAskingFollowUp
+      || currentExplanation
+      || currentExplanationError
+      || currentCheckResult
+      || currentCheckError
+    );
+    if (isInline && !hasInlineContent) return null;
+
+    return (
+      <div className={isInline ? 'mt-3 rounded-xl border border-gray-200 bg-white p-3 dark:border-[#1a2d47] dark:bg-[#0a1628]' : ''}>
+        {renderAiToolsTabs(isInline)}
+        {canExplainTopical && (
+          <NibrasUsageIndicator
+            usage={nibrasUsage.usage}
+            loading={nibrasUsage.loading}
+            error={nibrasUsage.error}
+            onRetry={() => void nibrasUsage.refresh()}
+            compact
+          />
+        )}
+        {activeAiTab === 'check' && (
+          <>
+            {checkingQuestionId === currentQ.id && (
+              <div role="status" className="mt-3 flex items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-4 text-sm text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200">
+                <NibrasAnimatedMark className="h-7 w-7 text-emerald-600 dark:text-emerald-400" />
+                <span>Checking your annotated work…</span>
+              </div>
+            )}
+            {currentCheckError && (
+              <p role="alert" className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">
+                {currentCheckError}
+              </p>
+            )}
+            {currentCheckResult && checkSections && (
+              <div>
+                {!checkSections.isStructured && (
+                  <p role="status" className="mt-3 text-xs text-amber-700 dark:text-amber-300">
+                    The checker response did not use the requested section format, so it is shown as one expandable section.
+                  </p>
+                )}
+                <TopicalExplanationSections
+                  key={`${currentQ.id}-check-${currentCheckResult.answer}-${idSuffix}`}
+                  sections={checkSections.sections}
+                  isMcq={false}
+                  variant="check"
+                  title="Check Result"
+                />
+              </div>
+            )}
+            {!checkingQuestionId && !currentCheckError && !currentCheckResult && (
+              <p className="mt-3 text-sm text-gray-500 dark:text-gray-400">
+                Click Check above to grade your work on this question.
+              </p>
+            )}
+          </>
+        )}
+        {activeAiTab === 'explain' && (
+          <>
+            {(explainingQuestionId === currentQ.id || isAskingFollowUp) && (
+              <div role="status" className="mt-3 flex items-center gap-3 rounded-xl border border-blue-200 bg-blue-50 px-4 py-4 text-sm text-blue-800 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-200">
+                <NibrasAnimatedMark className="h-7 w-7 text-blue-600 dark:text-blue-400" />
+                <span>
+                  {isAskingFollowUp
+                    ? 'Nibras is answering your follow-up…'
+                    : 'Preparing your explanation…'}
+                </span>
+              </div>
+            )}
+            {currentExplanationError && (
+              <p role="alert" className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">
+                {currentExplanationError}
+              </p>
+            )}
+            {currentExplanation && explanationSections && (
+              <div>
+                {currentExplanation.warning && (
+                  <p role="status" className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+                    {currentExplanation.warning}
+                  </p>
+                )}
+                {!explanationSections.isStructured && (
+                  <p role="status" className="mt-3 text-xs text-amber-700 dark:text-amber-300">
+                    The tutor response did not use the requested section format, so it is shown as one expandable section.
+                  </p>
+                )}
+                <TopicalExplanationSections
+                  key={`${currentQ.id}-${currentExplanation.answer}-${idSuffix}`}
+                  sections={explanationSections.sections}
+                  isMcq={currentQ.isMcq ?? Boolean(currentQ.mcqAnswer)}
+                  correctOption={currentQ.mcqAnswer}
+                  selectedOption={selectedMcqOption}
+                />
+                {canExplainTopical && (
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setActiveExplanationTool(activeExplanationTool === 'followup' ? null : 'followup')}
+                      className="rounded-lg border border-blue-200 bg-white px-3 py-2 text-sm font-semibold text-blue-700 hover:bg-blue-50 dark:border-blue-800 dark:bg-gray-900 dark:text-blue-300 dark:hover:bg-gray-800"
+                    >
+                      Ask follow-up
+                    </button>
+                  </div>
+                )}
+                {activeExplanationTool === 'followup' && canExplainTopical && (
+                  <div className="mt-3 rounded-xl border border-gray-200 bg-white p-3 dark:border-gray-700 dark:bg-gray-900">
+                    <label htmlFor={`topical-follow-up-${currentQ.id}-${idSuffix}`} className="mb-2 block text-sm font-semibold text-gray-800 dark:text-gray-100">
+                      What would you like to ask?
+                    </label>
+                    <textarea
+                      id={`topical-follow-up-${currentQ.id}-${idSuffix}`}
+                      value={followUpInput}
+                      onChange={event => setFollowUpInput(event.target.value)}
+                      rows={3}
+                      maxLength={2000}
+                      placeholder="Ask about a step, idea, or alternative method…"
+                      className="w-full resize-y rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-200 dark:border-gray-700 dark:bg-gray-950 dark:text-gray-100"
+                    />
+                    {followUpError && <p role="alert" className="mt-2 text-sm text-red-600 dark:text-red-300">{followUpError}</p>}
+                    <button
+                      type="button"
+                      disabled={!followUpInput.trim() || isAskingFollowUp || explainingQuestionId !== null}
+                      onClick={() => void handleAskFollowUp(currentQ, currentExplanation.answer)}
+                      className="mt-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {isAskingFollowUp ? 'Sending…' : 'Send follow-up'}
+                    </button>
+                    {followUpAnswer && (
+                      <div className="mt-3">
+                        <TopicalExplanationSections
+                          sections={[{ kind: 'answer', label: 'Follow-up answer', content: followUpAnswer }]}
+                          isMcq={false}
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+            {!explainingQuestionId && !isAskingFollowUp && !currentExplanation && !currentExplanationError && (
+              <p className="mt-3 text-sm text-gray-500 dark:text-gray-400">
+                Click Explain above to get a step-by-step explanation.
+              </p>
+            )}
+          </>
+        )}
+      </div>
+    );
+  };
   const largeViewExplainButtonTarget = !isQuizMenu && 'largeViewExplainButtonTarget' in props
     ? props.largeViewExplainButtonTarget
     : null;
@@ -1605,61 +1808,30 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
     };
   }, [onLargeViewExplanationOpenChange]);
   const renderExplainButton = (openExplanationSheet = false) => {
-    const isExplaining = explainingQuestionId !== null;
-    const isChecking = checkingQuestionId !== null;
-    const canCheckThisQuestion = isAdminOrStaff && !currentQuestionIsMcq && Boolean(currentQuestionMarkSchemeUrl);
-    const explainButton = (
+    const isOpen = openExplanationSheet ? explanationSheetOpen : inlineAiToolsOpen;
+    return (
       <button
         type="button"
         onClick={() => {
           if (openExplanationSheet) {
-            setExplanationSheetOpen(true);
+            setExplanationSheetOpen(prev => !prev);
             setExplanationSheetMinimized(false);
             setNonMcqSidebarOpen(false);
-            if (currentQ && !currentExplanation && explainingQuestionId !== currentQ.id) {
-              void handleExplain(currentQ);
-            }
-          } else if (currentQ) {
-            void handleExplain(currentQ);
+          } else {
+            setInlineAiToolsOpen(prev => !prev);
           }
         }}
-        disabled={!openExplanationSheet && isExplaining}
-        className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60 sm:text-sm"
-        title={openExplanationSheet ? 'Open the question explanation' : 'Explain this question with Nibras'}
-        aria-expanded={openExplanationSheet ? explanationSheetOpen : undefined}
+        className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors sm:text-sm ${
+          isOpen
+            ? 'bg-blue-700 text-white ring-2 ring-blue-400/40'
+            : 'bg-blue-600 text-white hover:bg-blue-700'
+        }`}
+        title={isOpen ? 'Hide AI Tools' : 'Open AI Tools (Explain & Check)'}
+        aria-expanded={isOpen}
       >
         <NibrasIcon className="h-4 w-4 text-white" />
-        <span>{openExplanationSheet ? 'Explanation' : 'Explain'}</span>
+        <span>AI Tools</span>
       </button>
-    );
-
-    if (!isAdminOrStaff) return explainButton;
-
-    return (
-      <div className="inline-flex items-center gap-1 rounded-lg border border-blue-500/80 bg-blue-500/10 p-0.5">
-        {explainButton}
-        {canCheckThisQuestion && (
-          <button
-            type="button"
-            onClick={() => {
-              if (openExplanationSheet) {
-                setExplanationSheetOpen(true);
-                setExplanationSheetMinimized(false);
-                setNonMcqSidebarOpen(false);
-              }
-              if (currentQ) {
-                void handleCheck(currentQ);
-              }
-            }}
-            disabled={isChecking}
-            className="inline-flex items-center gap-1 rounded-md border border-blue-400/50 bg-white px-2.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-60 dark:border-blue-400/40 dark:bg-blue-950/60 dark:text-blue-200 dark:hover:bg-blue-900/60 sm:text-sm"
-            title="Check your annotated work against the mark scheme"
-          >
-            <Check className="h-3.5 w-3.5" />
-            <span>{checkingQuestionId === currentQ?.id ? 'Checking…' : 'Check'}</span>
-          </button>
-        )}
-      </div>
     );
   };
   const handleSheetResizePointerDown = (event: React.PointerEvent<HTMLElement>) => {
@@ -1725,12 +1897,7 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
           className="flex shrink-0 touch-none cursor-row-resize lg:cursor-default items-center justify-between border-b border-[#1a2d47] px-4 py-2.5"
         >
           <h2 className="text-sm font-semibold text-gray-100">
-            {(currentCheckResult || currentCheckError || checkingQuestionId === currentQ.id) &&
-              (currentExplanation || currentExplanationError || explainingQuestionId === currentQ.id)
-              ? 'Explanation & Check'
-              : (currentCheckResult || currentCheckError || checkingQuestionId === currentQ.id)
-                ? 'Check Result'
-                : 'Explanation'}
+            AI Tools
           </h2>
           <div className="flex items-center gap-2">
             <button
@@ -1758,9 +1925,6 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
         {!explanationSheetMinimized && (
           <div className="lm-scrollbar-dark flex-1 min-h-0 overflow-y-auto p-4">
             {renderExplanationContent('zoomed')}
-            {!explainingQuestionId && !checkingQuestionId && !isAskingFollowUp && !currentExplanation && !currentExplanationError && !currentCheckResult && !currentCheckError && (
-              <p className="text-sm text-gray-400">Use Explanation in the side panel to get a step-by-step answer.</p>
-            )}
           </div>
         )}
       </>
@@ -1900,7 +2064,8 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
                               `${q.title} - Question Paper`
                             );
                           }}
-                          className="flex items-center justify-center gap-2 px-3 py-2 text-xs bg-white dark:bg-gray-800 text-blue-600 dark:text-blue-400 rounded-lg hover:bg-blue-50 dark:hover:bg-gray-700 transition-colors"
+                          disabled={isDownloadThrottled(`topical-file:${firstQuestion.questionContent}`)}
+                          className="flex items-center justify-center gap-2 px-3 py-2 text-xs bg-white dark:bg-gray-800 text-blue-600 dark:text-blue-400 rounded-lg hover:bg-blue-50 dark:hover:bg-gray-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                           <Download className="w-3 h-3" />
                           <span>Download Question</span>
@@ -1916,7 +2081,8 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
                               `${q.title} - Mark Scheme`
                             );
                           }}
-                          className="flex items-center justify-center gap-2 px-3 py-2 text-xs bg-white dark:bg-gray-800 text-orange-600 dark:text-orange-400 rounded-lg hover:bg-orange-50 dark:hover:bg-gray-700 transition-colors"
+                          disabled={isDownloadThrottled(`topical-file:${firstQuestion.markScheme}`)}
+                          className="flex items-center justify-center gap-2 px-3 py-2 text-xs bg-white dark:bg-gray-800 text-orange-600 dark:text-orange-400 rounded-lg hover:bg-orange-50 dark:hover:bg-gray-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                           <Download className="w-3 h-3" />
                           <span>Download Mark Scheme</span>
@@ -1957,9 +2123,9 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
                           e.stopPropagation();
                           handleDownloadMergedPDFs(q, 'questions', allQuestions);
                         }}
-                        className="flex items-center justify-center gap-2 px-3 py-2 text-xs bg-white dark:bg-gray-800 text-blue-600 dark:text-blue-400 rounded-lg hover:bg-blue-50 dark:hover:bg-gray-700 transition-colors disabled:opacity-50"
+                        className="flex items-center justify-center gap-2 px-3 py-2 text-xs bg-white dark:bg-gray-800 text-blue-600 dark:text-blue-400 rounded-lg hover:bg-blue-50 dark:hover:bg-gray-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                         title="Download all question papers as merged PDF"
-                        disabled={isLoading}
+                        disabled={isLoading || isDownloadThrottled(`topical-merged:${q.id}:questions`)}
                       >
                         <Download className="w-3 h-3" />
                         <span>All Questions PDF</span>
@@ -1969,9 +2135,9 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
                           e.stopPropagation();
                           handleDownloadMergedPDFs(q, 'markschemes', allQuestions);
                         }}
-                        className="flex items-center justify-center gap-2 px-3 py-2 text-xs bg-white dark:bg-gray-800 text-orange-600 dark:text-orange-400 rounded-lg hover:bg-orange-50 dark:hover:bg-gray-700 transition-colors disabled:opacity-50"
+                        className="flex items-center justify-center gap-2 px-3 py-2 text-xs bg-white dark:bg-gray-800 text-orange-600 dark:text-orange-400 rounded-lg hover:bg-orange-50 dark:hover:bg-gray-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                         title="Download all mark schemes as merged PDF"
-                        disabled={isLoading}
+                        disabled={isLoading || isDownloadThrottled(`topical-merged:${q.id}:markschemes`)}
                       >
                         <Download className="w-3 h-3" />
                         <span>All Mark Schemes PDF</span>
@@ -2107,7 +2273,8 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
                     `${currentQ.title || 'Download'} - Question Paper`
                   );
                 }}
-                className="flex items-center gap-3 px-8 py-4 bg-gradient-to-r from-blue-500 to-blue-600 dark:from-blue-600 dark:to-blue-700 text-white rounded-lg hover:from-blue-600 hover:to-blue-700 dark:hover:from-blue-700 dark:hover:to-blue-800 transition-all duration-200 shadow-lg hover:shadow-xl transform hover:scale-105 min-w-[200px] justify-center"
+                disabled={isDownloadThrottled(`topical-file:${currentQ.questionContent}`)}
+                className="flex items-center gap-3 px-8 py-4 bg-gradient-to-r from-blue-500 to-blue-600 dark:from-blue-600 dark:to-blue-700 text-white rounded-lg hover:from-blue-600 hover:to-blue-700 dark:hover:from-blue-700 dark:hover:to-blue-800 transition-all duration-200 shadow-lg hover:shadow-xl transform hover:scale-105 min-w-[200px] justify-center disabled:opacity-50 disabled:cursor-not-allowed disabled:transform-none"
                 title="Download question paper"
               >
                 <Download className="w-5 h-5" />
@@ -2123,7 +2290,8 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
                     `${currentQ.title || 'Download'} - Mark Scheme`
                   );
                 }}
-                className="flex items-center gap-3 px-8 py-4 bg-gradient-to-r from-orange-500 to-orange-600 dark:from-orange-600 dark:to-orange-700 text-white rounded-lg hover:from-orange-600 hover:to-orange-700 dark:hover:from-orange-700 dark:hover:to-orange-800 transition-all duration-200 shadow-lg hover:shadow-xl transform hover:scale-105 min-w-[200px] justify-center"
+                disabled={isDownloadThrottled(`topical-file:${currentQ.markScheme}`)}
+                className="flex items-center gap-3 px-8 py-4 bg-gradient-to-r from-orange-500 to-orange-600 dark:from-orange-600 dark:to-orange-700 text-white rounded-lg hover:from-orange-600 hover:to-orange-700 dark:hover:from-orange-700 dark:hover:to-orange-800 transition-all duration-200 shadow-lg hover:shadow-xl transform hover:scale-105 min-w-[200px] justify-center disabled:opacity-50 disabled:cursor-not-allowed disabled:transform-none"
                 title="Download mark scheme"
               >
                 <Download className="w-5 h-5" />

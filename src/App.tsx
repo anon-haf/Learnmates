@@ -1,46 +1,59 @@
 import { AuthProvider } from './context/AuthContext';
 import { AdsProvider } from './context/AdsContext';
-import React from 'react';
+import { Suspense, lazy } from 'react';
 import { BrowserRouter as Router, Routes, Route, Outlet, Navigate } from 'react-router-dom';
 import { AuthLayout } from './components/AuthLayout';
-import { PublicLayout } from './components/PublicLayout';
-import Home from './pages/Home';
-import About from './pages/About';
-// import Team from './pages/Team';
-import Contribute from './pages/Contribute';
-import Donate from './pages/Donate';
-import ContactUs from './pages/ContactUs';
-import PrivacyPolicy from './pages/PrivacyPolicy';
-import TermsOfService from './pages/TermsOfService';
-import Copyright from './pages/Copyright';
-import Curriculum from './pages/Curriculum';
-import CurriculumPage from './pages/CurriculumPage';
-import TopicPage from './pages/TopicPage';
-import CurriculumPdfViewerPage from './pages/CurriculumPdfViewerPage';
-import TopicalPages from './pages/TopicalPages';
-import Pastpapers from './pages/Pastpapers';
-import PaperViewer from './pages/PaperViewer';
 import { UserProvider } from './context/UserContext';
 import { DarkModeProvider } from './context/DarkModeContext';
 import { EngagementProvider } from './context/EngagementContext';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { StaffRoute } from './components/StaffRoute';
-import StaffChat from './pages/StaffChat';
-import { LoginPage } from './pages/LoginPage';
-import { ResetPasswordPage } from './pages/ResetPasswordPage';
-import Dashboard from './pages/Dashboard';
-import ProfilePage from './pages/ProfilePage';
-import LockIn from './pages/LockIn';
-import Leaderboard from './pages/Leaderboard';
-import { DashboardShell } from './layouts/DashboardShell';
 import { useXP } from './hooks/useXP';
 import { NotificationToast, NotificationWatcher } from './notifications';
 import { LockInProvider } from './components/lock-in/LockInContext';
 import { GlobalLockInManager } from './components/lock-in/GlobalLockInManager';
-import AiChat from './pages/AiChat';
 import { ReducedMotionProvider } from './context/ReducedMotionContext';
 import { SupportAdSense, SupportNativeBanner } from './components/SupportAds';
-import { SupportChatWidget } from './components/SupportChatWidget';
+
+const Home = lazy(() => import('./pages/Home'));
+const About = lazy(() => import('./pages/About'));
+const Contribute = lazy(() => import('./pages/Contribute'));
+const Donate = lazy(() => import('./pages/Donate'));
+const ContactUs = lazy(() => import('./pages/ContactUs'));
+const PrivacyPolicy = lazy(() => import('./pages/PrivacyPolicy'));
+const TermsOfService = lazy(() => import('./pages/TermsOfService'));
+const Copyright = lazy(() => import('./pages/Copyright'));
+const Curriculum = lazy(() => import('./pages/Curriculum'));
+const CurriculumPage = lazy(() => import('./pages/CurriculumPage'));
+const TopicPage = lazy(() => import('./pages/TopicPage'));
+const CurriculumPdfViewerPage = lazy(() => import('./pages/CurriculumPdfViewerPage'));
+const TopicalPages = lazy(() => import('./pages/TopicalPages'));
+const Pastpapers = lazy(() => import('./pages/Pastpapers'));
+const PaperViewer = lazy(() => import('./pages/PaperViewer'));
+const StaffChat = lazy(() => import('./pages/StaffChat'));
+const LoginPage = lazy(() => import('./pages/LoginPage').then((m) => ({ default: m.LoginPage })));
+const ResetPasswordPage = lazy(() =>
+  import('./pages/ResetPasswordPage').then((m) => ({ default: m.ResetPasswordPage }))
+);
+const Dashboard = lazy(() => import('./pages/Dashboard'));
+const ProfilePage = lazy(() => import('./pages/ProfilePage'));
+const LockIn = lazy(() => import('./pages/LockIn'));
+const Leaderboard = lazy(() => import('./pages/Leaderboard'));
+const AiChat = lazy(() => import('./pages/AiChat'));
+const SupportChatWidget = lazy(() =>
+  import('./components/SupportChatWidget').then((m) => ({ default: m.SupportChatWidget }))
+);
+
+function RouteFallback() {
+  return (
+    <div className="min-h-[60vh] flex items-center justify-center">
+      <div className="flex flex-col items-center gap-3">
+        <div className="h-9 w-9 rounded-full border-2 border-primary-600 border-t-transparent animate-spin" />
+        <p className="text-sm text-gray-500 dark:text-gray-400">Loading page...</p>
+      </div>
+    </div>
+  );
+}
 function AppContent() {
   // Global XP tracking
   useXP();
@@ -48,7 +61,8 @@ function AppContent() {
     <>
       <NotificationWatcher />
       <NotificationToast />
-      <Routes>
+      <Suspense fallback={<RouteFallback />}>
+        <Routes>
 
         <Route element={<AuthLayout />}> 
         {/* Public routes - rendered inside AuthLayout's PublicLayout */}
@@ -98,10 +112,13 @@ function AppContent() {
           <Route path="/pastpapers/:level/:board/:subject/:year/:paperKey/:unit" element={<PaperViewer />} />
         </Route>
         </Route>
-      </Routes>
+        </Routes>
+      </Suspense>
       <SupportAdSense />
       <SupportNativeBanner />
-      <SupportChatWidget />
+      <Suspense fallback={null}>
+        <SupportChatWidget />
+      </Suspense>
     </>
   );
 }

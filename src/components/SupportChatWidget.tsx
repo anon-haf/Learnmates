@@ -11,15 +11,18 @@ import {
   Plus,
   Reply,
   Send,
+  SmilePlus,
   X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useUser } from '../context/UserContext';
 import { useUserRole } from '../hooks/useUserRole';
 import { supabase } from '../lib/supabaseClient';
+import { runThrottledDownload } from '../utils/downloadThrottle';
 import {
   FILE_INPUT_ACCEPT,
   MAX_ATTACHMENTS_PER_MESSAGE,
+  QUICK_REACTION_EMOJIS,
   StaffConversation,
   StaffMessage,
   createSignedAttachmentUrl,
@@ -27,10 +30,13 @@ import {
   fetchConversationMessages,
   fetchMySupportConversations,
   formatFileSize,
+  groupReactions,
   isConversationUnread,
   isImageFile,
   markConversationRead,
+  parseMentionParts,
   sendUserSupportMessage,
+  toggleMessageReaction,
   validateAttachmentFile,
 } from '../lib/staffChat';
 import { subscribeSupportChatOpen } from '../lib/supportWidgetEvents';
@@ -97,6 +103,7 @@ export function SupportChatWidget() {
   const [selectedConvId, setSelectedConvId] = useState<string | null>(null);
   const [messages, setMessages] = useState<StaffMessage[]>([]);
   const [replyTo, setReplyTo] = useState<StaffMessage | null>(null);
+  const [reactionPickerMsgId, setReactionPickerMsgId] = useState<string | null>(null);
 
   const [draft, setDraft] = useState('');
   const [stagedFiles, setStagedFiles] = useState<StagedFile[]>([]);
@@ -249,6 +256,20 @@ export function SupportChatWidget() {
           }
         },
       )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'staff_message_reactions',
+        },
+        (payload) => {
+          const row = (payload.new || payload.old) as { conversation_id?: string };
+          if (isOpen && view === 'chat' && row?.conversation_id && row.conversation_id === selectedConvId) {
+            void loadMessages(row.conversation_id);
+          }
+        },
+      )
       .subscribe();
 
     return () => {
@@ -360,17 +381,71 @@ export function SupportChatWidget() {
     }
   };
 
+  const handleToggleReaction = async (msg: StaffMessage, emoji: string) => {
+    if (!authUser?.id || !selectedConvId) return;
+    setReactionPickerMsgId(null);
+
+    const existing = (msg.reactions ?? []).find(
+      (r) => r.emoji === emoji && r.user_id === authUser.id,
+    );
+    const currentlyReacted = Boolean(existing);
+
+    setMessages((prev) =>
+      prev.map((m) => {
+        if (m.id !== msg.id) return m;
+        const current = m.reactions ?? [];
+        if (currentlyReacted) {
+          return {
+            ...m,
+            reactions: current.filter(
+              (r) => !(r.emoji === emoji && r.user_id === authUser.id),
+            ),
+          };
+        }
+        return {
+          ...m,
+          reactions: [
+            ...current,
+            {
+              id: `temp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              message_id: msg.id,
+              conversation_id: selectedConvId,
+              user_id: authUser.id,
+              emoji,
+              created_at: new Date().toISOString(),
+            },
+          ],
+        };
+      }),
+    );
+
+    try {
+      await toggleMessageReaction({
+        messageId: msg.id,
+        conversationId: selectedConvId,
+        userId: authUser.id,
+        emoji,
+        currentlyReacted,
+      });
+    } catch (err) {
+      setErrorText(err instanceof Error ? err.message : 'Failed to update reaction.');
+      void loadMessages(selectedConvId);
+    }
+  };
+
   const handleDownload = async (storagePath: string, fileName: string, currentUrl?: string) => {
-    const url = currentUrl || (await createSignedAttachmentUrl(storagePath));
-    if (!url) return;
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = fileName;
-    link.target = '_blank';
-    link.rel = 'noopener noreferrer';
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
+    await runThrottledDownload(`supportchat:${storagePath}`, async () => {
+      const url = currentUrl || (await createSignedAttachmentUrl(storagePath));
+      if (!url) return;
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = fileName;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    });
   };
 
   // Hide for staff/admins, on the full staff chat page, and when logged out
@@ -649,7 +724,22 @@ export function SupportChatWidget() {
                               ) : (
                                 msg.body && (
                                   <p className="whitespace-pre-wrap break-words leading-relaxed">
-                                    {msg.body}
+                                    {parseMentionParts(msg.body).map((part, partIdx) =>
+                                      part.isMention ? (
+                                        <span
+                                          key={partIdx}
+                                          className={`inline-block rounded px-1 font-semibold ${
+                                            isMine
+                                              ? 'bg-white/20 text-white'
+                                              : 'bg-blue-100 text-blue-700 dark:bg-blue-900/50 dark:text-blue-300'
+                                          }`}
+                                        >
+                                          {part.text}
+                                        </span>
+                                      ) : (
+                                        <span key={partIdx}>{part.text}</span>
+                                      ),
+                                    )}
                                   </p>
                                 )
                               )}
@@ -696,16 +786,73 @@ export function SupportChatWidget() {
                             </div>
 
                             {!isDeleted && (
-                              <button
-                                type="button"
-                                onClick={() => setReplyTo(msg)}
-                                className="rounded p-1 text-gray-400 opacity-0 group-hover:opacity-100 hover:bg-gray-200/80 hover:text-gray-700 dark:hover:bg-gray-800 dark:hover:text-gray-200 transition-opacity"
-                                aria-label="Reply"
-                              >
-                                <Reply className="h-3 w-3" />
-                              </button>
+                              <div className="relative flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setReactionPickerMsgId((prev) =>
+                                      prev === msg.id ? null : msg.id,
+                                    )
+                                  }
+                                  className="rounded p-1 text-gray-400 hover:bg-gray-200/80 hover:text-gray-700 dark:hover:bg-gray-800 dark:hover:text-gray-200"
+                                  aria-label="Add reaction"
+                                >
+                                  <SmilePlus className="h-3 w-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setReplyTo(msg)}
+                                  className="rounded p-1 text-gray-400 hover:bg-gray-200/80 hover:text-gray-700 dark:hover:bg-gray-800 dark:hover:text-gray-200"
+                                  aria-label="Reply"
+                                >
+                                  <Reply className="h-3 w-3" />
+                                </button>
+                                {reactionPickerMsgId === msg.id && (
+                                  <div
+                                    className={`absolute bottom-full z-30 mb-1 flex items-center gap-0.5 rounded-full border border-gray-200 bg-white px-1 py-0.5 shadow-lg dark:border-gray-700 dark:bg-gray-800 ${
+                                      isMine ? 'right-0' : 'left-0'
+                                    }`}
+                                  >
+                                    {QUICK_REACTION_EMOJIS.map((emoji) => (
+                                      <button
+                                        key={emoji}
+                                        type="button"
+                                        onClick={() => void handleToggleReaction(msg, emoji)}
+                                        className="flex h-6 w-6 items-center justify-center rounded-full text-xs hover:bg-gray-100 hover:scale-110 dark:hover:bg-gray-700 transition-transform"
+                                        aria-label={`React with ${emoji}`}
+                                      >
+                                        {emoji}
+                                      </button>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
                             )}
                           </div>
+
+                          {!isDeleted && (() => {
+                            const groupedReactions = groupReactions(msg.reactions, authUser.id);
+                            if (groupedReactions.length === 0) return null;
+                            return (
+                              <div className={`mt-1 flex flex-wrap gap-1 ${isMine ? 'justify-end' : 'justify-start'}`}>
+                                {groupedReactions.map((r) => (
+                                  <button
+                                    key={r.emoji}
+                                    type="button"
+                                    onClick={() => void handleToggleReaction(msg, r.emoji)}
+                                    className={`inline-flex items-center gap-0.5 rounded-full border px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
+                                      r.reactedByMe
+                                        ? 'border-blue-400 bg-blue-50 text-blue-700 dark:border-blue-600 dark:bg-blue-900/40 dark:text-blue-200'
+                                        : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200'
+                                    }`}
+                                  >
+                                    <span>{r.emoji}</span>
+                                    <span className="tabular-nums">{r.count}</span>
+                                  </button>
+                                ))}
+                              </div>
+                            );
+                          })()}
                         </div>
                       );
                     })
@@ -810,7 +957,7 @@ export function SupportChatWidget() {
       <button
         type="button"
         onClick={() => setIsOpen((prev) => !prev)}
-        className="fixed bottom-5 right-5 z-[64] flex h-13 w-13 h-[52px] w-[52px] items-center justify-center rounded-full bg-blue-600 text-white shadow-lg shadow-blue-600/30 hover:bg-blue-700 hover:scale-105 active:scale-95 transition-all"
+        className="fixed bottom-5 right-5 z-[64] flex h-[52px] w-[52px] items-center justify-center rounded-full bg-blue-600 text-white shadow-md hover:bg-blue-700 hover:scale-105 active:scale-95 transition-all"
         aria-label={unreadCount > 0 ? `Contact support (${unreadCount} unread)` : 'Contact support'}
         title="Contact Support"
       >

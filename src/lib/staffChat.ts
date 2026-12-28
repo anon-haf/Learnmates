@@ -90,6 +90,23 @@ export interface StaffAttachment {
   signedUrl?: string;
 }
 
+export const QUICK_REACTION_EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🎉'] as const;
+
+export interface StaffReaction {
+  id: string;
+  message_id: string;
+  conversation_id: string;
+  user_id: string;
+  emoji: string;
+  created_at: string;
+}
+
+export interface GroupedReaction {
+  emoji: string;
+  count: number;
+  reactedByMe: boolean;
+}
+
 export interface StaffMessage {
   id: string;
   conversation_id: string;
@@ -102,6 +119,31 @@ export interface StaffMessage {
   edited_at: string | null;
   deleted_at: string | null;
   attachments: StaffAttachment[];
+  reactions?: StaffReaction[];
+}
+
+export function groupReactions(
+  reactions: StaffReaction[] | undefined,
+  currentUserId: string | undefined,
+): GroupedReaction[] {
+  if (!reactions || reactions.length === 0) return [];
+  const map = new Map<string, GroupedReaction>();
+  for (const r of reactions) {
+    const existing = map.get(r.emoji);
+    if (existing) {
+      existing.count += 1;
+      if (currentUserId && r.user_id === currentUserId) {
+        existing.reactedByMe = true;
+      }
+    } else {
+      map.set(r.emoji, {
+        emoji: r.emoji,
+        count: 1,
+        reactedByMe: Boolean(currentUserId && r.user_id === currentUserId),
+      });
+    }
+  }
+  return Array.from(map.values());
 }
 
 export interface ReportItem {
@@ -229,6 +271,29 @@ export async function fetchStaffConversations(): Promise<StaffConversation[]> {
   return (data ?? []) as StaffConversation[];
 }
 
+export function parseMentionParts(text: string): Array<{ text: string; isMention: boolean }> {
+  const regex = /(@[a-zA-Z0-9_.-]+)/g;
+  const parts: Array<{ text: string; isMention: boolean }> = [];
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = regex.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      parts.push({ text: text.slice(lastIndex, match.index), isMention: false });
+    }
+    parts.push({ text: match[1], isMention: true });
+    lastIndex = regex.lastIndex;
+  }
+
+  if (lastIndex < text.length) {
+    parts.push({ text: text.slice(lastIndex), isMention: false });
+  }
+
+  return parts.length > 0 ? parts : [{ text, isMention: false }];
+}
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export async function fetchReports(limit = 50): Promise<ReportItem[]> {
   const { data: rpcData, error: rpcError } = await supabase.rpc('get_reports_with_names', {
     p_limit: limit,
@@ -236,6 +301,10 @@ export async function fetchReports(limit = 50): Promise<ReportItem[]> {
 
   if (!rpcError && Array.isArray(rpcData)) {
     return rpcData as ReportItem[];
+  }
+
+  if (rpcError) {
+    console.warn('[staffChat] get_reports_with_names RPC failed, falling back to reports table:', rpcError.message);
   }
 
   // Fallback if the new RPC migration hasn't been applied yet
@@ -246,7 +315,42 @@ export async function fetchReports(limit = 50): Promise<ReportItem[]> {
     .limit(limit);
 
   if (error) throw error;
-  return (data ?? []) as ReportItem[];
+  const rows = (data ?? []) as ReportItem[];
+
+  const userIds = Array.from(
+    new Set(
+      rows
+        .map((r) => r.user_id)
+        .filter((id): id is string => Boolean(id && UUID_REGEX.test(id))),
+    ),
+  );
+
+  if (userIds.length > 0) {
+    const { data: profiles } = await supabase
+      .from('profiles')
+      .select('id, name, username')
+      .in('id', userIds);
+
+    if (profiles) {
+      const profileById = new Map<string, { name: string | null; username: string | null }>();
+      for (const p of profiles as Array<{ id: string; name: string | null; username: string | null }>) {
+        profileById.set(p.id, { name: p.name, username: p.username });
+      }
+      return rows.map((r) => {
+        if (!r.user_id || r.user_id === 'Guest') {
+          return { ...r, user_name: 'Guest', user_username: null };
+        }
+        const profile = profileById.get(r.user_id);
+        return {
+          ...r,
+          user_name: profile?.name || profile?.username || null,
+          user_username: profile?.username || null,
+        };
+      });
+    }
+  }
+
+  return rows;
 }
 
 export async function fetchMySupportConversations(userId: string): Promise<StaffConversation[]> {
@@ -361,6 +465,26 @@ export async function fetchConversationMessages(conversationId: string): Promise
   if (error) throw error;
 
   const messages = (data ?? []) as StaffMessage[];
+
+  // Fetch reactions separately so chat keeps working even before the reactions migration is applied
+  if (messages.length > 0) {
+    const { data: reactionRows, error: reactionErr } = await supabase
+      .from('staff_message_reactions')
+      .select('id, message_id, conversation_id, user_id, emoji, created_at')
+      .eq('conversation_id', conversationId);
+
+    if (!reactionErr && Array.isArray(reactionRows)) {
+      const byMsg = new Map<string, StaffReaction[]>();
+      for (const r of reactionRows as StaffReaction[]) {
+        const list = byMsg.get(r.message_id);
+        if (list) list.push(r);
+        else byMsg.set(r.message_id, [r]);
+      }
+      for (const msg of messages) {
+        msg.reactions = byMsg.get(msg.id) ?? [];
+      }
+    }
+  }
 
   const allPaths = messages.flatMap((m) => (m.attachments ?? []).map((a) => a.storage_path));
   if (allPaths.length > 0) {
@@ -549,4 +673,34 @@ export async function deleteSupportConversation(conversationId: string): Promise
     .eq('kind', 'support');
 
   if (error) throw error;
+}
+
+export async function toggleMessageReaction(params: {
+  messageId: string;
+  conversationId: string;
+  userId: string;
+  emoji: string;
+  currentlyReacted: boolean;
+}): Promise<void> {
+  if (params.currentlyReacted) {
+    const { error } = await supabase
+      .from('staff_message_reactions')
+      .delete()
+      .eq('message_id', params.messageId)
+      .eq('user_id', params.userId)
+      .eq('emoji', params.emoji);
+
+    if (error) throw error;
+  } else {
+    const { error } = await supabase
+      .from('staff_message_reactions')
+      .insert({
+        message_id: params.messageId,
+        conversation_id: params.conversationId,
+        user_id: params.userId,
+        emoji: params.emoji,
+      });
+
+    if (error && error.code !== '23505') throw error;
+  }
 }

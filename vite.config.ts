@@ -48,5 +48,36 @@ export default defineConfig(({ mode }) => {
         '@': path.resolve(__dirname, './src'),
       },
     },
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (!id.includes('node_modules')) return undefined;
+            if (id.includes('react-dom') || id.includes('react-router-dom') || id.includes('/node_modules/react/')) {
+              return 'react-vendor';
+            }
+            if (id.includes('framer-motion') || id.includes('motion-dom')) {
+              return 'motion-vendor';
+            }
+            if (id.includes('@supabase/')) {
+              return 'supabase-vendor';
+            }
+            if (id.includes('pdf-lib') || id.includes('@pdf-lib/')) {
+              return 'pdf-lib-vendor';
+            }
+            if (id.includes('pdfjs-dist') || id.includes('react-pdf')) {
+              return 'pdfjs-vendor';
+            }
+            if (id.includes('katex')) {
+              return 'katex-vendor';
+            }
+            if (id.includes('lucide-react') || id.includes('phosphor-react') || id.includes('@phosphor-icons/')) {
+              return 'icons-vendor';
+            }
+            return undefined;
+          },
+        },
+      },
+    },
   };
 });
