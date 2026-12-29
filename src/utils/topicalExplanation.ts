@@ -1269,7 +1269,7 @@ export async function requestTopicalCheck(
   }
 
   const controller = new AbortController();
-  const timeoutId = window.setTimeout(() => controller.abort(), 60_000);
+  const timeoutId = window.setTimeout(() => controller.abort(), 115_000);
   let response: Response;
   try {
     response = await fetch('/api/ask', {
@@ -1301,7 +1301,10 @@ export async function requestTopicalCheck(
     if (response.status === 429) {
       throw new Error(detail || 'The tutor is receiving too many requests. Please wait a moment and try again.');
     }
-    throw new Error(detail || 'The AI tutor could not respond. Please try again.');
+    const fallbackDetail = responseText && !responseText.trim().startsWith('<')
+      ? responseText.trim().slice(0, 200)
+      : '';
+    throw new Error(detail || fallbackDetail || `The AI tutor could not respond (HTTP ${response.status}). Please try again.`);
   }
   if (typeof responseObject?.answer !== 'string' || !responseObject.answer.trim()) {
     throw new Error('The AI tutor returned an empty or unexpected response. Please try again.');

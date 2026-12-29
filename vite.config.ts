@@ -34,6 +34,13 @@ export default defineConfig(({ mode }) => {
               target: apiBase,
               changeOrigin: true,
               rewrite: (requestPath: string) => requestPath.replace(/^\/api/, ''),
+              configure: (proxy) => {
+                proxy.on('proxyReq', (proxyReq, req) => {
+                  if (req.headers['x-learnmates-feature'] === 'topical-explanation') {
+                    proxyReq.path = '/ask/topical-explanation';
+                  }
+                });
+              },
               headers: {
                 'X-API-Key': apiSecret,
               },

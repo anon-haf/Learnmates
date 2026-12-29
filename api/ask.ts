@@ -2,7 +2,7 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { authenticateAiChatRequest, authenticateTopicalExplanationRequest } from './_lib/ai-chat-auth.js';
 
 const MAX_REQUEST_BYTES = 4.4 * 1024 * 1024;
-const UPSTREAM_TIMEOUT_MS = 55_000;
+const UPSTREAM_TIMEOUT_MS = 115_000;
 
 export const config = {
   api: {
