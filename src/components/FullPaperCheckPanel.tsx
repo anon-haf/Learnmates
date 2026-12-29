@@ -18,7 +18,7 @@ interface FullPaperCheckPanelProps {
   checkingIds: Set<string>;
   isCheckingAll: boolean;
   onCheckAll: () => void;
-  onCheckOne: (questionId: string, index: number, force?: boolean) => void;
+  onCheckOne?: (questionId: string, index: number, force?: boolean) => void;
   explanations?: Record<string, string>;
   explanationErrors?: Record<string, string>;
   explainingId?: string | null;
@@ -364,23 +364,25 @@ const FullPaperCheckPanel: React.FC<FullPaperCheckPanelProps> = ({
                   )}
                 </button>
 
-                <button
-                  type="button"
-                  disabled={isChecking || (!q.isMcq && !q.hasMarkScheme)}
-                  onClick={() => {
-                    if (!isExpanded) toggleExpand(q.id);
-                    onCheckOne(q.id, index, Boolean(answer));
-                  }}
-                  className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 shrink-0 ${
-                    isDark
-                      ? 'border-gray-600 bg-gray-800 text-gray-200 hover:bg-gray-700'
-                      : 'border-gray-200 bg-gray-50 text-gray-700 hover:bg-gray-100 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700'
-                  }`}
-                  title={answer ? `Re-check ${qLabel}` : `Check ${qLabel}`}
-                >
-                  <Check className="h-3 w-3" />
-                  <span>{answer ? 'Re-check' : 'Check'}</span>
-                </button>
+                {onCheckOne && (
+                  <button
+                    type="button"
+                    disabled={isChecking || (!q.isMcq && !q.hasMarkScheme)}
+                    onClick={() => {
+                      if (!isExpanded) toggleExpand(q.id);
+                      onCheckOne(q.id, index, Boolean(answer));
+                    }}
+                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 shrink-0 ${
+                      isDark
+                        ? 'border-gray-600 bg-gray-800 text-gray-200 hover:bg-gray-700'
+                        : 'border-gray-200 bg-gray-50 text-gray-700 hover:bg-gray-100 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700'
+                    }`}
+                    title={answer ? `Re-check ${qLabel}` : `Check ${qLabel}`}
+                  >
+                    <Check className="h-3 w-3" />
+                    <span>{answer ? 'Re-check' : 'Check'}</span>
+                  </button>
+                )}
               </div>
 
               {isExpanded && (
@@ -411,7 +413,7 @@ const FullPaperCheckPanel: React.FC<FullPaperCheckPanelProps> = ({
                   )}
                   {!isChecking && !error && !parsed && (
                     <p className={isDark ? 'text-gray-400' : 'text-gray-500 dark:text-gray-400'}>
-                      Click Check or Check All to grade {qLabel}.
+                      {onCheckOne ? `Click Check or Check All to grade ${qLabel}.` : `Click Check All above to grade ${qLabel}.`}
                     </p>
                   )}
                 </div>

@@ -44,14 +44,18 @@ import { useUserRole } from '../hooks/useUserRole';
 import { supabase } from '../lib/supabaseClient';
 import FullPaperCheckPanel from '../components/FullPaperCheckPanel';
 import {
+  buildBulkFullPaperCheckImages,
   buildFullPaperQuestionCheckImages,
   buildMcqCheckResult,
   buildTopicalExplanationImages,
   createTopicalExplanationCacheKey,
+  getBulkFullPaperCheckPrompt,
   getTopicalAiSubject,
   getTopicalCheckPrompt,
   getTopicalExplanationPrompt,
+  hasStoredAnnotations,
   loadStoredQuestionAnnotations,
+  parseBulkFullPaperCheckResults,
   parseTopicalCheck,
   readAllCheckResults,
   readCachedCheckResult,
@@ -694,14 +698,63 @@ const PaperViewerPage: React.FC = () => {
       setFullCheckResults(readAllCheckResults(paperCheckStorageKey));
       setCheckResultsVersion(v => v + 1);
 
-      // 2. Check written/non-MCQ questions per-question with bounded concurrency.
+      let remainingQueue = nonMcqQueue;
+
+      // 2. If full-paper annotations exist and we're checking multiple questions in Full Paper mode,
+      // try a single bulk request first and split the per-question results out.
+      if (fullPaperPdfUrl && remainingQueue.length > 0) {
+        const fullPaperAnnotations = await loadStoredQuestionAnnotations(fullPaperPdfUrl);
+        if (hasStoredAnnotations(fullPaperAnnotations) && fullPaperAnnotations) {
+          const checkable = remainingQueue.filter(item => Boolean(item.entry.msUrl));
+          if (checkable.length > 0) {
+            setCheckingQuestionIds(new Set(checkable.map(item => item.entry.pdfUrl)));
+            try {
+              const markSchemeUrls = checkable.map(item => item.entry.msUrl!);
+              const questionNumbers = checkable.map((item, idx) => item.entry.questionNumber || (item.index + 1) || (idx + 1));
+              const sampleQuestion = toQuestionPayload(checkable[0].entry);
+              const files = await buildBulkFullPaperCheckImages({
+                fullPaperPdfUrl,
+                fullPaperAnnotations,
+                markSchemeUrls,
+              });
+              const prompt = getBulkFullPaperCheckPrompt(sampleQuestion, questionNumbers);
+              const bulkAnswer = await requestTopicalCheck(sampleQuestion, prompt, files);
+              const parsedByNumber = parseBulkFullPaperCheckResults(bulkAnswer, questionNumbers);
+
+              const stillRemaining: Array<{ entry: PaperEntry; index: number }> = [];
+              for (let idx = 0; idx < remainingQueue.length; idx += 1) {
+                const item = remainingQueue[idx];
+                const qNum = item.entry.questionNumber || (item.index + 1);
+                const resultForQ = parsedByNumber[qNum];
+                if (resultForQ) {
+                  writeCachedCheckResult(paperCheckStorageKey, item.entry.pdfUrl, resultForQ);
+                } else {
+                  stillRemaining.push(item);
+                }
+              }
+              setFullCheckResults(readAllCheckResults(paperCheckStorageKey));
+              setCheckResultsVersion(v => v + 1);
+              remainingQueue = stillRemaining;
+            } catch (bulkError) {
+              // If the whole paper + mark schemes exceed 4.4MB, fall back to per-question checks.
+              if (!(bulkError instanceof Error && bulkError.message === 'BULK_PAYLOAD_TOO_LARGE')) {
+                console.warn('Bulk check failed, falling back to per-question check:', bulkError);
+              }
+            } finally {
+              setCheckingQuestionIds(new Set());
+            }
+          }
+        }
+      }
+
+      // 3. Check any remaining written/non-MCQ questions per-question with bounded concurrency.
       let cursor = 0;
-      const concurrency = Math.min(2, nonMcqQueue.length);
+      const concurrency = Math.min(2, remainingQueue.length);
       const workers = Array.from({ length: concurrency }, async () => {
-        while (cursor < nonMcqQueue.length) {
+        while (cursor < remainingQueue.length) {
           const currentIdx = cursor;
           cursor += 1;
-          const item = nonMcqQueue[currentIdx];
+          const item = remainingQueue[currentIdx];
           if (item) {
             await checkSinglePaperQuestion(item.entry, item.index);
             setCheckResultsVersion(v => v + 1);
@@ -712,7 +765,7 @@ const PaperViewerPage: React.FC = () => {
     } finally {
       setIsCheckingAll(false);
     }
-  }, [checkSinglePaperQuestion, fullMcqSelections, isAdminOrStaff, isCheckingAll, paperCheckStorageKey, papers]);
+  }, [checkSinglePaperQuestion, fullMcqSelections, fullPaperPdfUrl, isAdminOrStaff, isCheckingAll, paperCheckStorageKey, papers, toQuestionPayload]);
 
   const updateFullPaperBlankPagesForKey = useCallback((key: string, delta: number) => {
     setFullPaperBlankPagesByKey(prev => {
@@ -2145,10 +2198,6 @@ const PaperViewerPage: React.FC = () => {
                       checkingIds={checkingQuestionIds}
                       isCheckingAll={isCheckingAll}
                       onCheckAll={() => void handleCheckAllPaperQuestions()}
-                      onCheckOne={(_id, idx, force) => {
-                        const entry = papers[idx];
-                        if (entry) void checkSinglePaperQuestion(entry, idx, { force });
-                      }}
                       explanations={fullExplanations}
                       explanationErrors={fullExplanationErrors}
                       explainingId={explainingPaperQuestionId}
@@ -2743,10 +2792,6 @@ const PaperViewerPage: React.FC = () => {
                     checkingIds={checkingQuestionIds}
                     isCheckingAll={isCheckingAll}
                     onCheckAll={() => void handleCheckAllPaperQuestions()}
-                    onCheckOne={(_id, idx, force) => {
-                      const entry = papers[idx];
-                      if (entry) void checkSinglePaperQuestion(entry, idx, { force });
-                    }}
                     explanations={fullExplanations}
                     explanationErrors={fullExplanationErrors}
                     explainingId={explainingPaperQuestionId}

@@ -1308,3 +1308,194 @@ export async function requestTopicalCheck(
   }
   return responseObject.answer;
 }
+
+export function getBulkFullPaperCheckPrompt(
+  sampleQuestion: Question,
+  questionNumbers: number[],
+): string {
+  const mathGuidance = getTopicalMathGuidance(sampleQuestion);
+  const parts: string[] = [];
+  if (mathGuidance) parts.push(mathGuidance);
+  parts.push(
+    `Encouraging examiner marking a student's full-paper annotated attempt. Images: the student's annotated question paper pages first (including any blank working pages), followed by the official mark scheme pages (strict authority).
+
+Grade EACH of these questions separately: ${questionNumbers.map(n => `Q${n}`).join(', ')}.
+
+CRITICAL OUTPUT FORMAT:
+Wrap EACH question in its own delimiter block in exact numerical order:
+
+===QUESTION <number>===
+:::part <label> [X/Y]
+<feedback>
+:::
+===END_QUESTION===
+
+If a question has no sub-parts, use :::question [X/Y] inside its ===QUESTION <number>=== block.
+
+Rules:
+- Carefully read ALL annotations across every question page and blank page — including freehand writing, shapes (lines, rectangles, circles/ellipses, check marks), and typed text.
+- Award marks strictly per mark scheme (method, accuracy, ECF). Put exact ratio [X/Y] in the :::part or :::question header; do NOT repeat "Marks: X/Y" in body.
+- Wrong/partial: state what's right (if anything), pinpoint the exact error/missing step, and show how to solve it correctly for full marks.
+- Full marks (correct): confirm it's right with brief encouragement.
+- No attempt visible for a question/part: give [0/Y], state no attempt was found, and briefly show how to earn the marks.
+- Never merge two questions together. Output ONLY the ===QUESTION ...=== blocks.`,
+  );
+  return parts.join('\n\n');
+}
+
+export function parseBulkFullPaperCheckResults(
+  rawAnswer: string,
+  expectedQuestionNumbers: number[],
+): Record<number, string> {
+  const results: Record<number, string> = {};
+  const blockPattern = /===QUESTION\s+(\d+)\s*===([\s\S]*?)(?:===END_QUESTION===|(?====QUESTION\s+\d+\s*===)|$)/gi;
+  let match: RegExpExecArray | null;
+  while ((match = blockPattern.exec(rawAnswer)) !== null) {
+    const qNum = Number(match[1]);
+    const body = match[2].trim();
+    if (Number.isFinite(qNum) && body) {
+      results[qNum] = body;
+    }
+  }
+  // If only one question was expected and the model omitted ===QUESTION=== wrappers, use the raw answer.
+  if (Object.keys(results).length === 0 && expectedQuestionNumbers.length === 1 && rawAnswer.trim()) {
+    results[expectedQuestionNumbers[0]] = rawAnswer.trim();
+  }
+  return results;
+}
+
+export async function buildBulkFullPaperCheckImages(params: {
+  fullPaperPdfUrl: string;
+  fullPaperAnnotations: StoredVectorAnnotations;
+  markSchemeUrls: string[];
+}): Promise<File[]> {
+  const { fullPaperPdfUrl, fullPaperAnnotations, markSchemeUrls } = params;
+  let fullPdf: Awaited<ReturnType<typeof loadPdfDocument>> | null = null;
+  const msPdfs: Array<Awaited<ReturnType<typeof loadPdfDocument>>> = [];
+
+  try {
+    fullPdf = await loadPdfDocument(fullPaperPdfUrl);
+    for (const msUrl of markSchemeUrls) {
+      msPdfs.push(await loadPdfDocument(msUrl));
+    }
+
+    const extraBlankPages = collectExtraBlankPageNumbers(fullPaperAnnotations.pages, fullPdf.numPages);
+    const totalMsPages = msPdfs.reduce((sum, doc) => sum + doc.numPages, 0);
+    const totalPages = fullPdf.numPages + extraBlankPages.length + totalMsPages;
+    let maxWidth = Math.min(1200, Math.max(540, Math.floor(2000 / Math.sqrt(Math.max(1, totalPages)))));
+    let quality = 0.6;
+
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const files: File[] = [];
+
+      for (let pageNumber = 1; pageNumber <= fullPdf.numPages; pageNumber += 1) {
+        const leftSidePage = fullPaperAnnotations.pages[String(-(pageNumber * 2))];
+        if (hasPageContent(leftSidePage)) {
+          files.push(await renderBlankAnnotatedPage(
+            leftSidePage,
+            maxWidth,
+            quality,
+            `question-page-${String(pageNumber).padStart(3, '0')}-left-blank.jpg`,
+          ));
+        }
+        const storedPage = fullPaperAnnotations.pages[String(pageNumber)];
+        const page = await fullPdf.getPage(pageNumber);
+        const unscaled = page.getViewport({ scale: 1 });
+        const scale = Math.min(1.4, maxWidth / unscaled.width);
+        const viewport = page.getViewport({ scale });
+        const canvas = document.createElement('canvas');
+        const ctx = canvas.getContext('2d');
+        if (!ctx) throw new Error('Your browser could not prepare PDF page images.');
+        canvas.width = Math.max(1, Math.floor(viewport.width));
+        canvas.height = Math.max(1, Math.floor(viewport.height));
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        await page.render({ canvas, canvasContext: ctx, viewport }).promise;
+        const blob = storedPage
+          ? await compositeAnnotationOntoCanvas(canvas, storedPage, quality)
+          : await canvasToJpeg(canvas, quality);
+        canvas.width = 0;
+        canvas.height = 0;
+        page.cleanup();
+        files.push(blobToFile(blob, `question-page-${String(pageNumber).padStart(3, '0')}.jpg`));
+
+        const rightSidePage = fullPaperAnnotations.pages[String(-(pageNumber * 2 + 1))];
+        if (hasPageContent(rightSidePage)) {
+          files.push(await renderBlankAnnotatedPage(
+            rightSidePage,
+            maxWidth,
+            quality,
+            `question-page-${String(pageNumber).padStart(3, '0')}-right-blank.jpg`,
+          ));
+        }
+      }
+
+      for (const pageNumber of extraBlankPages) {
+        const leftSidePage = fullPaperAnnotations.pages[String(-(pageNumber * 2))];
+        if (hasPageContent(leftSidePage)) {
+          files.push(await renderBlankAnnotatedPage(
+            leftSidePage,
+            maxWidth,
+            quality,
+            `question-blank-${String(pageNumber).padStart(3, '0')}-left-blank.jpg`,
+          ));
+        }
+        const storedPage = fullPaperAnnotations.pages[String(pageNumber)];
+        if (hasPageContent(storedPage)) {
+          files.push(await renderBlankAnnotatedPage(
+            storedPage,
+            maxWidth,
+            quality,
+            `question-blank-${String(pageNumber).padStart(3, '0')}.jpg`,
+          ));
+        }
+        const rightSidePage = fullPaperAnnotations.pages[String(-(pageNumber * 2 + 1))];
+        if (hasPageContent(rightSidePage)) {
+          files.push(await renderBlankAnnotatedPage(
+            rightSidePage,
+            maxWidth,
+            quality,
+            `question-blank-${String(pageNumber).padStart(3, '0')}-right-blank.jpg`,
+          ));
+        }
+      }
+
+      for (let msIdx = 0; msIdx < msPdfs.length; msIdx += 1) {
+        const msDoc = msPdfs[msIdx];
+        for (let pageNumber = 1; pageNumber <= msDoc.numPages; pageNumber += 1) {
+          const page = await msDoc.getPage(pageNumber);
+          const unscaled = page.getViewport({ scale: 1 });
+          const scale = Math.min(1.4, maxWidth / unscaled.width);
+          const viewport = page.getViewport({ scale });
+          const canvas = document.createElement('canvas');
+          const ctx = canvas.getContext('2d');
+          if (!ctx) throw new Error('Your browser could not prepare PDF page images.');
+          canvas.width = Math.max(1, Math.floor(viewport.width));
+          canvas.height = Math.max(1, Math.floor(viewport.height));
+          ctx.fillStyle = '#fff';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          await page.render({ canvas, canvasContext: ctx, viewport }).promise;
+          const blob = await canvasToJpeg(canvas, quality);
+          canvas.width = 0;
+          canvas.height = 0;
+          page.cleanup();
+          files.push(blobToFile(blob, `mark-scheme-${String(msIdx + 1).padStart(2, '0')}-page-${String(pageNumber).padStart(3, '0')}.jpg`));
+        }
+      }
+
+      const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
+      if (totalBytes <= TOPICAL_EXPLANATION_MAX_IMAGE_BYTES) {
+        return files;
+      }
+      maxWidth = Math.max(400, Math.floor(maxWidth * 0.78));
+      quality = Math.max(0.32, quality * 0.8);
+    }
+
+    throw new Error('BULK_PAYLOAD_TOO_LARGE');
+  } finally {
+    await Promise.all([
+      fullPdf?.destroy(),
+      ...msPdfs.map(doc => doc.destroy()),
+    ]);
+  }
+}
