@@ -698,63 +698,108 @@ const PaperViewerPage: React.FC = () => {
       setFullCheckResults(readAllCheckResults(paperCheckStorageKey));
       setCheckResultsVersion(v => v + 1);
 
-      let remainingQueue = nonMcqQueue;
+      // 2. Full Paper mode: strictly single bulk request, no fallback.
+      if (viewMode === 'full') {
+        if (nonMcqQueue.length === 0) return;
 
-      // 2. If full-paper annotations exist and we're checking multiple questions in Full Paper mode,
-      // try a single bulk request first and split the per-question results out.
-      if (fullPaperPdfUrl && remainingQueue.length > 0) {
+        const setQueueError = (message: string) => {
+          setFullCheckErrors(prev => {
+            const next = { ...prev };
+            for (const item of nonMcqQueue) {
+              next[item.entry.pdfUrl] = message;
+            }
+            return next;
+          });
+        };
+
+        if (!fullPaperPdfUrl) {
+          setQueueError('Full paper PDF is still loading. Please wait and try again.');
+          return;
+        }
+
         const fullPaperAnnotations = await loadStoredQuestionAnnotations(fullPaperPdfUrl);
-        if (hasStoredAnnotations(fullPaperAnnotations) && fullPaperAnnotations) {
-          const checkable = remainingQueue.filter(item => Boolean(item.entry.msUrl));
-          if (checkable.length > 0) {
-            setCheckingQuestionIds(new Set(checkable.map(item => item.entry.pdfUrl)));
-            try {
-              const markSchemeUrls = checkable.map(item => item.entry.msUrl!);
-              const questionNumbers = checkable.map((item, idx) => item.entry.questionNumber || (item.index + 1) || (idx + 1));
-              const sampleQuestion = toQuestionPayload(checkable[0].entry);
-              const files = await buildBulkFullPaperCheckImages({
-                fullPaperPdfUrl,
-                fullPaperAnnotations,
-                markSchemeUrls,
-              });
-              const prompt = getBulkFullPaperCheckPrompt(sampleQuestion, questionNumbers);
-              const bulkAnswer = await requestTopicalCheck(sampleQuestion, prompt, files);
-              const parsedByNumber = parseBulkFullPaperCheckResults(bulkAnswer, questionNumbers);
+        if (!hasStoredAnnotations(fullPaperAnnotations) || !fullPaperAnnotations) {
+          setQueueError('No annotations found on this full paper. Please write your working on the paper before checking.');
+          return;
+        }
 
-              const stillRemaining: Array<{ entry: PaperEntry; index: number }> = [];
-              for (let idx = 0; idx < remainingQueue.length; idx += 1) {
-                const item = remainingQueue[idx];
-                const qNum = item.entry.questionNumber || (item.index + 1);
-                const resultForQ = parsedByNumber[qNum];
-                if (resultForQ) {
-                  writeCachedCheckResult(paperCheckStorageKey, item.entry.pdfUrl, resultForQ);
-                } else {
-                  stillRemaining.push(item);
-                }
-              }
-              setFullCheckResults(readAllCheckResults(paperCheckStorageKey));
-              setCheckResultsVersion(v => v + 1);
-              remainingQueue = stillRemaining;
-            } catch (bulkError) {
-              // If the whole paper + mark schemes exceed 4.4MB, fall back to per-question checks.
-              if (!(bulkError instanceof Error && bulkError.message === 'BULK_PAYLOAD_TOO_LARGE')) {
-                console.warn('Bulk check failed, falling back to per-question check:', bulkError);
-              }
-            } finally {
-              setCheckingQuestionIds(new Set());
+        const checkable = nonMcqQueue.filter(item => Boolean(item.entry.msUrl));
+        const missingMs = nonMcqQueue.filter(item => !item.entry.msUrl);
+        if (missingMs.length > 0) {
+          setFullCheckErrors(prev => {
+            const next = { ...prev };
+            for (const item of missingMs) {
+              next[item.entry.pdfUrl] = 'This question is missing its mark scheme.';
+            }
+            return next;
+          });
+        }
+        if (checkable.length === 0) return;
+
+        setCheckingQuestionIds(new Set(checkable.map(item => item.entry.pdfUrl)));
+        setFullCheckErrors(prev => {
+          const next = { ...prev };
+          for (const item of checkable) {
+            delete next[item.entry.pdfUrl];
+          }
+          return next;
+        });
+
+        try {
+          const markSchemeUrls = checkable.map(item => item.entry.msUrl!);
+          const questionNumbers = checkable.map((item, idx) => item.entry.questionNumber || (item.index + 1) || (idx + 1));
+          const sampleQuestion = toQuestionPayload(checkable[0].entry);
+          const files = await buildBulkFullPaperCheckImages({
+            fullPaperPdfUrl,
+            fullPaperAnnotations,
+            markSchemeUrls,
+          });
+          const prompt = getBulkFullPaperCheckPrompt(sampleQuestion, questionNumbers);
+          const bulkAnswer = await requestTopicalCheck(sampleQuestion, prompt, files);
+          const parsedByNumber = parseBulkFullPaperCheckResults(bulkAnswer, questionNumbers);
+
+          const unparsedErrors: Record<string, string> = {};
+          for (const item of checkable) {
+            const qNum = item.entry.questionNumber || (item.index + 1);
+            const resultForQ = parsedByNumber[qNum];
+            if (resultForQ) {
+              writeCachedCheckResult(paperCheckStorageKey, item.entry.pdfUrl, resultForQ);
+            } else {
+              unparsedErrors[item.entry.pdfUrl] = `The AI response did not return a separate result for Q${qNum}.`;
             }
           }
+          if (Object.keys(unparsedErrors).length > 0) {
+            setFullCheckErrors(prev => ({ ...prev, ...unparsedErrors }));
+          }
+          setFullCheckResults(readAllCheckResults(paperCheckStorageKey));
+          setCheckResultsVersion(v => v + 1);
+        } catch (bulkError) {
+          const message = bulkError instanceof Error && bulkError.message === 'BULK_PAYLOAD_TOO_LARGE'
+            ? 'This full paper and its mark schemes exceed the 4 MB upload limit for a single request.'
+            : bulkError instanceof Error
+              ? bulkError.message
+              : 'Could not check this full paper.';
+          setFullCheckErrors(prev => {
+            const next = { ...prev };
+            for (const item of checkable) {
+              next[item.entry.pdfUrl] = message;
+            }
+            return next;
+          });
+        } finally {
+          setCheckingQuestionIds(new Set());
         }
+        return;
       }
 
-      // 3. Check any remaining written/non-MCQ questions per-question with bounded concurrency.
+      // 3. Individual Question mode: check each uncached non-MCQ question individually.
       let cursor = 0;
-      const concurrency = Math.min(2, remainingQueue.length);
+      const concurrency = Math.min(2, nonMcqQueue.length);
       const workers = Array.from({ length: concurrency }, async () => {
-        while (cursor < remainingQueue.length) {
+        while (cursor < nonMcqQueue.length) {
           const currentIdx = cursor;
           cursor += 1;
-          const item = remainingQueue[currentIdx];
+          const item = nonMcqQueue[currentIdx];
           if (item) {
             await checkSinglePaperQuestion(item.entry, item.index);
             setCheckResultsVersion(v => v + 1);
@@ -765,7 +810,7 @@ const PaperViewerPage: React.FC = () => {
     } finally {
       setIsCheckingAll(false);
     }
-  }, [checkSinglePaperQuestion, fullMcqSelections, fullPaperPdfUrl, isAdminOrStaff, isCheckingAll, paperCheckStorageKey, papers, toQuestionPayload]);
+  }, [checkSinglePaperQuestion, fullMcqSelections, fullPaperPdfUrl, isAdminOrStaff, isCheckingAll, paperCheckStorageKey, papers, toQuestionPayload, viewMode]);
 
   const updateFullPaperBlankPagesForKey = useCallback((key: string, delta: number) => {
     setFullPaperBlankPagesByKey(prev => {

@@ -731,17 +731,6 @@ async function renderPdfPages(
       for (const source of sources) {
         if (source.type === 'pdf') {
           for (let pageNumber = 1; pageNumber <= source.pageCount; pageNumber += 1) {
-            const leftSidePage = source.isQuestion
-              ? questionAnnotations?.pages[String(-(pageNumber * 2))]
-              : undefined;
-            if (hasPageContent(leftSidePage)) {
-              files.push(await renderBlankAnnotatedPage(
-                leftSidePage,
-                maxWidth,
-                quality,
-                `${source.name}-page-${String(pageNumber).padStart(3, '0')}-left-blank.jpg`,
-              ));
-            }
             const storedPage = source.isQuestion
               ? questionAnnotations?.pages[String(pageNumber)]
               : undefined;
@@ -792,6 +781,17 @@ async function renderPdfPages(
                 `${source.name}-page-${String(pageNumber).padStart(3, '0')}.jpg`,
               ));
             }
+            const leftSidePage = source.isQuestion
+              ? questionAnnotations?.pages[String(-(pageNumber * 2))]
+              : undefined;
+            if (hasPageContent(leftSidePage)) {
+              files.push(await renderBlankAnnotatedPage(
+                leftSidePage,
+                maxWidth,
+                quality,
+                `${source.name}-page-${String(pageNumber).padStart(3, '0')}-left-blank.jpg`,
+              ));
+            }
             const rightSidePage = source.isQuestion
               ? questionAnnotations?.pages[String(-(pageNumber * 2 + 1))]
               : undefined;
@@ -808,15 +808,6 @@ async function renderPdfPages(
           if (source.isQuestion && questionAnnotations?.pages) {
             const extraPageNumbers = collectExtraBlankPageNumbers(questionAnnotations.pages, source.pageCount);
             for (const pageNumber of extraPageNumbers) {
-              const leftSidePage = questionAnnotations.pages[String(-(pageNumber * 2))];
-              if (hasPageContent(leftSidePage)) {
-                files.push(await renderBlankAnnotatedPage(
-                  leftSidePage,
-                  maxWidth,
-                  quality,
-                  `${source.name}-blank-page-${String(pageNumber).padStart(3, '0')}-left-blank.jpg`,
-                ));
-              }
               const storedPage = questionAnnotations.pages[String(pageNumber)];
               if (hasPageContent(storedPage)) {
                 files.push(await renderBlankAnnotatedPage(
@@ -824,6 +815,15 @@ async function renderPdfPages(
                   maxWidth,
                   quality,
                   `${source.name}-blank-page-${String(pageNumber).padStart(3, '0')}.jpg`,
+                ));
+              }
+              const leftSidePage = questionAnnotations.pages[String(-(pageNumber * 2))];
+              if (hasPageContent(leftSidePage)) {
+                files.push(await renderBlankAnnotatedPage(
+                  leftSidePage,
+                  maxWidth,
+                  quality,
+                  `${source.name}-blank-page-${String(pageNumber).padStart(3, '0')}-left-blank.jpg`,
                 ));
               }
               const rightSidePage = questionAnnotations.pages[String(-(pageNumber * 2 + 1))];
@@ -838,17 +838,6 @@ async function renderPdfPages(
             }
           }
         } else {
-          const leftSidePage = source.isQuestion
-            ? questionAnnotations?.pages['-2']
-            : undefined;
-          if (hasPageContent(leftSidePage)) {
-            files.push(await renderBlankAnnotatedPage(
-              leftSidePage,
-              maxWidth,
-              quality,
-              `${source.name}-page-001-left-blank.jpg`,
-            ));
-          }
           const resolvedUrl = (await resolveFromR2(source.url)) || source.url;
           const absoluteUrl = resolvedUrl.startsWith('http') || resolvedUrl.startsWith('blob:')
             ? resolvedUrl
@@ -873,6 +862,17 @@ async function renderPdfPages(
               quality,
             ));
           }
+          const leftSidePage = source.isQuestion
+            ? questionAnnotations?.pages['-2']
+            : undefined;
+          if (hasPageContent(leftSidePage)) {
+            files.push(await renderBlankAnnotatedPage(
+              leftSidePage,
+              maxWidth,
+              quality,
+              `${source.name}-page-001-left-blank.jpg`,
+            ));
+          }
           const rightSidePage = source.isQuestion
             ? questionAnnotations?.pages['-3']
             : undefined;
@@ -887,15 +887,6 @@ async function renderPdfPages(
           if (source.isQuestion && questionAnnotations?.pages) {
             const extraPageNumbers = collectExtraBlankPageNumbers(questionAnnotations.pages, 1);
             for (const pageNumber of extraPageNumbers) {
-              const leftSidePage = questionAnnotations.pages[String(-(pageNumber * 2))];
-              if (hasPageContent(leftSidePage)) {
-                files.push(await renderBlankAnnotatedPage(
-                  leftSidePage,
-                  maxWidth,
-                  quality,
-                  `${source.name}-blank-page-${String(pageNumber).padStart(3, '0')}-left-blank.jpg`,
-                ));
-              }
               const extraStoredPage = questionAnnotations.pages[String(pageNumber)];
               if (hasPageContent(extraStoredPage)) {
                 files.push(await renderBlankAnnotatedPage(
@@ -903,6 +894,15 @@ async function renderPdfPages(
                   maxWidth,
                   quality,
                   `${source.name}-blank-page-${String(pageNumber).padStart(3, '0')}.jpg`,
+                ));
+              }
+              const leftSidePage = questionAnnotations.pages[String(-(pageNumber * 2))];
+              if (hasPageContent(leftSidePage)) {
+                files.push(await renderBlankAnnotatedPage(
+                  leftSidePage,
+                  maxWidth,
+                  quality,
+                  `${source.name}-blank-page-${String(pageNumber).padStart(3, '0')}-left-blank.jpg`,
                 ));
               }
               const rightSidePage = questionAnnotations.pages[String(-(pageNumber * 2 + 1))];
@@ -1070,15 +1070,6 @@ export async function buildFullPaperQuestionCheckImages(params: {
       }
 
       for (const pageNumber of questionPageNumbers) {
-        const leftSidePage = fullPaperAnnotations?.pages[String(-(pageNumber * 2))];
-        if (hasPageContent(leftSidePage)) {
-          files.push(await renderBlankAnnotatedPage(
-            leftSidePage,
-            maxWidth,
-            quality,
-            `question-page-${String(pageNumber).padStart(3, '0')}-left-blank.jpg`,
-          ));
-        }
         const storedPage = fullPaperAnnotations?.pages[String(pageNumber)];
         const page = await fullPdf.getPage(pageNumber);
         const unscaled = page.getViewport({ scale: 1 });
@@ -1100,6 +1091,15 @@ export async function buildFullPaperQuestionCheckImages(params: {
         page.cleanup();
         files.push(blobToFile(blob, `question-page-${String(pageNumber).padStart(3, '0')}.jpg`));
 
+        const leftSidePage = fullPaperAnnotations?.pages[String(-(pageNumber * 2))];
+        if (hasPageContent(leftSidePage)) {
+          files.push(await renderBlankAnnotatedPage(
+            leftSidePage,
+            maxWidth,
+            quality,
+            `question-page-${String(pageNumber).padStart(3, '0')}-left-blank.jpg`,
+          ));
+        }
         const rightSidePage = fullPaperAnnotations?.pages[String(-(pageNumber * 2 + 1))];
         if (hasPageContent(rightSidePage)) {
           files.push(await renderBlankAnnotatedPage(
@@ -1112,15 +1112,6 @@ export async function buildFullPaperQuestionCheckImages(params: {
       }
 
       for (const pageNumber of annotatedExtraPages) {
-        const leftSidePage = fullPaperAnnotations?.pages[String(-(pageNumber * 2))];
-        if (hasPageContent(leftSidePage)) {
-          files.push(await renderBlankAnnotatedPage(
-            leftSidePage,
-            maxWidth,
-            quality,
-            `question-blank-${String(pageNumber).padStart(3, '0')}-left-blank.jpg`,
-          ));
-        }
         const storedPage = fullPaperAnnotations?.pages[String(pageNumber)];
         if (hasPageContent(storedPage)) {
           files.push(await renderBlankAnnotatedPage(
@@ -1128,6 +1119,15 @@ export async function buildFullPaperQuestionCheckImages(params: {
             maxWidth,
             quality,
             `question-blank-${String(pageNumber).padStart(3, '0')}.jpg`,
+          ));
+        }
+        const leftSidePage = fullPaperAnnotations?.pages[String(-(pageNumber * 2))];
+        if (hasPageContent(leftSidePage)) {
+          files.push(await renderBlankAnnotatedPage(
+            leftSidePage,
+            maxWidth,
+            quality,
+            `question-blank-${String(pageNumber).padStart(3, '0')}-left-blank.jpg`,
           ));
         }
         const rightSidePage = fullPaperAnnotations?.pages[String(-(pageNumber * 2 + 1))];
@@ -1389,15 +1389,6 @@ export async function buildBulkFullPaperCheckImages(params: {
       const files: File[] = [];
 
       for (let pageNumber = 1; pageNumber <= fullPdf.numPages; pageNumber += 1) {
-        const leftSidePage = fullPaperAnnotations.pages[String(-(pageNumber * 2))];
-        if (hasPageContent(leftSidePage)) {
-          files.push(await renderBlankAnnotatedPage(
-            leftSidePage,
-            maxWidth,
-            quality,
-            `question-page-${String(pageNumber).padStart(3, '0')}-left-blank.jpg`,
-          ));
-        }
         const storedPage = fullPaperAnnotations.pages[String(pageNumber)];
         const page = await fullPdf.getPage(pageNumber);
         const unscaled = page.getViewport({ scale: 1 });
@@ -1419,6 +1410,15 @@ export async function buildBulkFullPaperCheckImages(params: {
         page.cleanup();
         files.push(blobToFile(blob, `question-page-${String(pageNumber).padStart(3, '0')}.jpg`));
 
+        const leftSidePage = fullPaperAnnotations.pages[String(-(pageNumber * 2))];
+        if (hasPageContent(leftSidePage)) {
+          files.push(await renderBlankAnnotatedPage(
+            leftSidePage,
+            maxWidth,
+            quality,
+            `question-page-${String(pageNumber).padStart(3, '0')}-left-blank.jpg`,
+          ));
+        }
         const rightSidePage = fullPaperAnnotations.pages[String(-(pageNumber * 2 + 1))];
         if (hasPageContent(rightSidePage)) {
           files.push(await renderBlankAnnotatedPage(
@@ -1431,15 +1431,6 @@ export async function buildBulkFullPaperCheckImages(params: {
       }
 
       for (const pageNumber of extraBlankPages) {
-        const leftSidePage = fullPaperAnnotations.pages[String(-(pageNumber * 2))];
-        if (hasPageContent(leftSidePage)) {
-          files.push(await renderBlankAnnotatedPage(
-            leftSidePage,
-            maxWidth,
-            quality,
-            `question-blank-${String(pageNumber).padStart(3, '0')}-left-blank.jpg`,
-          ));
-        }
         const storedPage = fullPaperAnnotations.pages[String(pageNumber)];
         if (hasPageContent(storedPage)) {
           files.push(await renderBlankAnnotatedPage(
@@ -1447,6 +1438,15 @@ export async function buildBulkFullPaperCheckImages(params: {
             maxWidth,
             quality,
             `question-blank-${String(pageNumber).padStart(3, '0')}.jpg`,
+          ));
+        }
+        const leftSidePage = fullPaperAnnotations.pages[String(-(pageNumber * 2))];
+        if (hasPageContent(leftSidePage)) {
+          files.push(await renderBlankAnnotatedPage(
+            leftSidePage,
+            maxWidth,
+            quality,
+            `question-blank-${String(pageNumber).padStart(3, '0')}-left-blank.jpg`,
           ));
         }
         const rightSidePage = fullPaperAnnotations.pages[String(-(pageNumber * 2 + 1))];

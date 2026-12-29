@@ -499,7 +499,7 @@ function formatAnswer(raw: string): {
   return { html, pastPaperPaths, jsxGraphBlocks };
 }
 
-const MAX_QUESTION_LENGTH = 4000;
+const MAX_QUESTION_WORDS = 15000;
 const MAX_FILES = 10;
 const MAX_IMAGES = 4;
 const getMockConsentStorageKey = (userId: string) => `nibras_disclosure_accepted:${userId}`;
@@ -1353,8 +1353,9 @@ const AiChat: React.FC = () => {
       setAttachmentError(`You can attach up to ${MAX_IMAGES} images.`);
       return;
     }
-    if (question.length > MAX_QUESTION_LENGTH) {
-      setAttachmentError(`Questions can be up to ${MAX_QUESTION_LENGTH} characters.`);
+    const wordCount = question ? question.split(/\s+/).filter(Boolean).length : 0;
+    if (wordCount > MAX_QUESTION_WORDS) {
+      setAttachmentError(`Questions can be up to ${MAX_QUESTION_WORDS.toLocaleString()} words.`);
       return;
     }
     const invalidFile = filesToSend.map(validateAttachment).find(Boolean);
@@ -2709,7 +2710,6 @@ const AiChat: React.FC = () => {
                 rows={1}
                 placeholder={`Ask about ${activeSubject.label}…`}
                 value={input}
-                maxLength={MAX_QUESTION_LENGTH}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={handleKeyDown}
                 onPaste={handlePaste}
