@@ -136,7 +136,8 @@ Advertising:
 - The video player displays ads when a signed-in admin user presses Play ad on the Profile page
 - HilltopAds provides the VAST ad tag, which is requested only after the user starts playback
 - HilltopAds and ad creative hosts may receive your IP address, browser/device information, and ad interaction data; their own privacy policies apply
-- Google AdSense loads only if you opt in to ads in your profile settings; Google may process browser/device data for ad delivery and measurement
+- Google AdSense is used to serve ads on the platform; Google may process browser/device data and use cookies for ad delivery, personalization (subject to your consent), and measurement
+- Jubna native ad widgets load only if you opt in to support ads in your profile settings; Jubna may process browser/device data for ad delivery and measurement
 - We do not intentionally send account identifiers or learning data with ad requests
 
 How Your Data is Shared:
@@ -144,7 +145,7 @@ How Your Data is Shared:
 - Contact form data sent to Formspree
 - No learning data shared with YouTube, Vimeo, or file hosts
 - HilltopAds ad requests are sent only after the user starts playback
-- Google AdSense is loaded only after you opt in to ads in your profile settings
+- Jubna ad widgets are loaded only after you opt in to ads in your profile settings
 - Embedded content loads from their domains (their cookies/policies apply)
 
 Third-Party Privacy Policies:
@@ -205,7 +206,7 @@ Local Storage (browser):
 Cookies:
 - Supabase Auth session cookies (secure, httpOnly, sameSite)
 - Google Analytics cookies for aggregated, anonymous usage tracking
-- HilltopAds, Google AdSense, or ad creative hosts may use cookies or similar technologies for ad delivery and measurement
+- HilltopAds, Google AdSense, Jubna, or ad creative hosts may use cookies or similar technologies for ad delivery and measurement
 
 How to Manage:
 - Clear cookies anytime through browser settings

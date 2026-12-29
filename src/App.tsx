@@ -13,7 +13,7 @@ import { NotificationToast, NotificationWatcher } from './notifications';
 import { LockInProvider } from './components/lock-in/LockInContext';
 import { GlobalLockInManager } from './components/lock-in/GlobalLockInManager';
 import { ReducedMotionProvider } from './context/ReducedMotionContext';
-import { SupportAdSense, SupportNativeBanner } from './components/SupportAds';
+import { SupportNativeBanner } from './components/SupportAds';
 
 const Home = lazy(() => import('./pages/Home'));
 const About = lazy(() => import('./pages/About'));
@@ -114,7 +114,6 @@ function AppContent() {
         </Route>
         </Routes>
       </Suspense>
-      <SupportAdSense />
       <SupportNativeBanner />
       <Suspense fallback={null}>
         <SupportChatWidget />
