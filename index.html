@@ -24,6 +24,13 @@
     <script>
       (function() {
         try {
+          var savedTheme = localStorage.getItem('theme');
+          var isDark = savedTheme ? savedTheme === 'dark' : true;
+          if (isDark) {
+            document.documentElement.classList.add('dark');
+          } else {
+            document.documentElement.classList.remove('dark');
+          }
           var savedPreference = localStorage.getItem('prefers-reduced-motion');
           var isReducedMotion = savedPreference !== null ? savedPreference === 'true' : window.matchMedia('(prefers-reduced-motion: reduce)').matches;
           if (isReducedMotion) {

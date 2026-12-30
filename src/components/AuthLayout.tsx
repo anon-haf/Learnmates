@@ -1,8 +1,19 @@
-import React from 'react';
+import { Suspense } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { DashboardShell } from '../layouts/DashboardShell';
 import { PublicLayout } from './PublicLayout';
 import { Outlet, useLocation } from 'react-router-dom';
+
+function LayoutOutletFallback() {
+  return (
+    <div className="min-h-[60vh] flex items-center justify-center">
+      <div className="flex flex-col items-center gap-3">
+        <div className="h-8 w-8 rounded-full border-2 border-slate-200 dark:border-slate-700 border-t-blue-500 dark:border-t-blue-400 animate-spin" />
+        <p className="text-sm text-gray-500 dark:text-gray-400">Loading page...</p>
+      </div>
+    </div>
+  );
+}
 
 export function AuthLayout() {
   const { user, loading } = useAuth();
@@ -14,10 +25,10 @@ export function AuthLayout() {
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-900">
-        <div className="text-center">
-          <div className="w-16 h-16 bg-primary-600 rounded-full animate-pulse mx-auto mb-4" />
-          <p className="text-gray-600 dark:text-gray-400">Loading...</p>
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-gray-900">
+        <div className="flex flex-col items-center gap-3">
+          <div className="h-8 w-8 rounded-full border-2 border-slate-200 dark:border-slate-700 border-t-blue-500 dark:border-t-blue-400 animate-spin" />
+          <p className="text-sm text-gray-500 dark:text-gray-400">Loading...</p>
         </div>
       </div>
     );
@@ -26,14 +37,18 @@ export function AuthLayout() {
   if (shouldUseDashboardShell) {
     return (
       <DashboardShell>
-        <Outlet />
+        <Suspense fallback={<LayoutOutletFallback />}>
+          <Outlet />
+        </Suspense>
       </DashboardShell>
     );
   }
 
   return (
     <PublicLayout>
-      <Outlet />
+      <Suspense fallback={<LayoutOutletFallback />}>
+        <Outlet />
+      </Suspense>
     </PublicLayout>
   );
 }

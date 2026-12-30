@@ -44,11 +44,17 @@ const SupportChatWidget = lazy(() =>
   import('./components/SupportChatWidget').then((m) => ({ default: m.SupportChatWidget }))
 );
 
-function RouteFallback() {
+function RouteFallback({ fullScreen = false }: { fullScreen?: boolean }) {
   return (
-    <div className="min-h-[60vh] flex items-center justify-center">
+    <div
+      className={`${
+        fullScreen
+          ? 'min-h-screen bg-slate-50 dark:bg-gray-900'
+          : 'min-h-[60vh]'
+      } flex items-center justify-center`}
+    >
       <div className="flex flex-col items-center gap-3">
-        <div className="h-9 w-9 rounded-full border-2 border-primary-600 border-t-transparent animate-spin" />
+        <div className="h-8 w-8 rounded-full border-2 border-slate-200 dark:border-slate-700 border-t-blue-500 dark:border-t-blue-400 animate-spin" />
         <p className="text-sm text-gray-500 dark:text-gray-400">Loading page...</p>
       </div>
     </div>
@@ -61,7 +67,7 @@ function AppContent() {
     <>
       <NotificationWatcher />
       <NotificationToast />
-      <Suspense fallback={<RouteFallback />}>
+      <Suspense fallback={<RouteFallback fullScreen />}>
         <Routes>
 
         <Route element={<AuthLayout />}> 

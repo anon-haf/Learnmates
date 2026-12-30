@@ -17,10 +17,13 @@ export function ProtectedRoute({ children, requireCompleteProfile = false }: Pro
   const [profileComplete, setProfileComplete] = useState(false);
   const [profileNeedsUpdate, setProfileNeedsUpdate] = useState(false);
   const mountedRef = useRef(true);
+  const hasLoadedRef = useRef(false);
 
   useEffect(() => {
     mountedRef.current = true;
-    setIsLoading(true);
+    if (!hasLoadedRef.current) {
+      setIsLoading(true);
+    }
 
     let subscription: { unsubscribe: () => void } | null = null;
 
@@ -69,6 +72,7 @@ export function ProtectedRoute({ children, requireCompleteProfile = false }: Pro
       }
 
       if (mountedRef.current) {
+        hasLoadedRef.current = true;
         setIsLoading(false);
       }
     };

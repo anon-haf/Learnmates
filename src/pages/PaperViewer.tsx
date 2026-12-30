@@ -45,6 +45,7 @@ import { supabase } from '../lib/supabaseClient';
 import FullPaperCheckPanel from '../components/FullPaperCheckPanel';
 import {
   buildBulkFullPaperCheckImages,
+  buildBulkIndividualPaperCheckImages,
   buildFullPaperQuestionCheckImages,
   buildMcqCheckResult,
   buildTopicalExplanationImages,
@@ -792,25 +793,109 @@ const PaperViewerPage: React.FC = () => {
         return;
       }
 
-      // 3. Individual Question mode: check each uncached non-MCQ question individually.
-      let cursor = 0;
-      const concurrency = Math.min(2, nonMcqQueue.length);
-      const workers = Array.from({ length: concurrency }, async () => {
-        while (cursor < nonMcqQueue.length) {
-          const currentIdx = cursor;
-          cursor += 1;
-          const item = nonMcqQueue[currentIdx];
-          if (item) {
-            await checkSinglePaperQuestion(item.entry, item.index);
-            setCheckResultsVersion(v => v + 1);
+      // 3. Individual Question mode: send all uncached annotated questions in a single bulk request.
+      if (nonMcqQueue.length === 0) return;
+
+      const checkable = nonMcqQueue.filter(item => Boolean(item.entry.msUrl));
+      const missingMs = nonMcqQueue.filter(item => !item.entry.msUrl);
+      if (missingMs.length > 0) {
+        setFullCheckErrors(prev => {
+          const next = { ...prev };
+          for (const item of missingMs) {
+            next[item.entry.pdfUrl] = 'This question is missing its mark scheme.';
+          }
+          return next;
+        });
+      }
+      if (checkable.length === 0) return;
+
+      const loadedAnnotations = await Promise.all(
+        checkable.map(item => loadStoredQuestionAnnotations(item.entry.pdfUrl)),
+      );
+      const annotatedItems: Array<{
+        entry: PaperEntry;
+        index: number;
+        questionNumber: number;
+        annotations: NonNullable<(typeof loadedAnnotations)[number]>;
+      }> = [];
+      const noAnnotationErrors: Record<string, string> = {};
+      for (let i = 0; i < checkable.length; i += 1) {
+        const item = checkable[i];
+        const ann = loadedAnnotations[i];
+        if (hasStoredAnnotations(ann) && ann) {
+          annotatedItems.push({
+            entry: item.entry,
+            index: item.index,
+            questionNumber: item.entry.questionNumber || (item.index + 1),
+            annotations: ann,
+          });
+        } else {
+          noAnnotationErrors[item.entry.pdfUrl] = 'No annotations found on this question. Please write your working before checking.';
+        }
+      }
+      if (Object.keys(noAnnotationErrors).length > 0) {
+        setFullCheckErrors(prev => ({ ...prev, ...noAnnotationErrors }));
+      }
+      if (annotatedItems.length === 0) return;
+
+      setCheckingQuestionIds(new Set(annotatedItems.map(item => item.entry.pdfUrl)));
+      setFullCheckErrors(prev => {
+        const next = { ...prev };
+        for (const item of annotatedItems) {
+          delete next[item.entry.pdfUrl];
+        }
+        return next;
+      });
+
+      try {
+        const questionNumbers = annotatedItems.map(item => item.questionNumber);
+        const sampleQuestion = toQuestionPayload(annotatedItems[0].entry);
+        const files = await buildBulkIndividualPaperCheckImages(
+          annotatedItems.map(item => ({
+            question: toQuestionPayload(item.entry),
+            markSchemeUrl: item.entry.msUrl!,
+            annotations: item.annotations,
+            questionNumber: item.questionNumber,
+          })),
+        );
+        const prompt = getBulkFullPaperCheckPrompt(sampleQuestion, questionNumbers);
+        const bulkAnswer = await requestTopicalCheck(sampleQuestion, prompt, files);
+        const parsedByNumber = parseBulkFullPaperCheckResults(bulkAnswer, questionNumbers);
+
+        const unparsedErrors: Record<string, string> = {};
+        for (const item of annotatedItems) {
+          const resultForQ = parsedByNumber[item.questionNumber];
+          if (resultForQ) {
+            writeCachedCheckResult(paperCheckStorageKey, item.entry.pdfUrl, resultForQ);
+          } else {
+            unparsedErrors[item.entry.pdfUrl] = `The AI response did not return a separate result for Q${item.questionNumber}.`;
           }
         }
-      });
-      await Promise.all(workers);
+        if (Object.keys(unparsedErrors).length > 0) {
+          setFullCheckErrors(prev => ({ ...prev, ...unparsedErrors }));
+        }
+        setFullCheckResults(readAllCheckResults(paperCheckStorageKey));
+        setCheckResultsVersion(v => v + 1);
+      } catch (bulkError) {
+        const message = bulkError instanceof Error && bulkError.message === 'BULK_PAYLOAD_TOO_LARGE'
+          ? 'These questions and their mark schemes exceed the 4 MB upload limit for a single request.'
+          : bulkError instanceof Error
+            ? bulkError.message
+            : 'Could not check these questions.';
+        setFullCheckErrors(prev => {
+          const next = { ...prev };
+          for (const item of annotatedItems) {
+            next[item.entry.pdfUrl] = message;
+          }
+          return next;
+        });
+      } finally {
+        setCheckingQuestionIds(new Set());
+      }
     } finally {
       setIsCheckingAll(false);
     }
-  }, [checkSinglePaperQuestion, fullMcqSelections, fullPaperPdfUrl, isAdminOrStaff, isCheckingAll, paperCheckStorageKey, papers, toQuestionPayload, viewMode]);
+  }, [fullMcqSelections, fullPaperPdfUrl, isAdminOrStaff, isCheckingAll, paperCheckStorageKey, papers, toQuestionPayload, viewMode]);
 
   const updateFullPaperBlankPagesForKey = useCallback((key: string, delta: number) => {
     setFullPaperBlankPagesByKey(prev => {
