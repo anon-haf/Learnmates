@@ -295,6 +295,7 @@ const Header: React.FC = () => {
             })}
 
             {renderNavLink('About', '/about')}
+            {!authUser && renderNavLink('Contact Us', '/contact')}
           </nav>
 
           <div className="flex items-center space-x-2 md:space-x-4">
@@ -373,6 +374,7 @@ const Header: React.FC = () => {
 
               <div className="space-y-1">
                 {renderMobileNavLink('About', '/about')}
+                {!authUser && renderMobileNavLink('Contact Us', '/contact')}
               </div>
             </motion.nav>
           )}

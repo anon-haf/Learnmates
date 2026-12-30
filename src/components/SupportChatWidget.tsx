@@ -6,7 +6,9 @@ import {
   Download,
   FileText,
   Loader2,
+  Maximize2,
   MessageCircle,
+  Minimize2,
   Paperclip,
   Plus,
   Reply,
@@ -27,6 +29,7 @@ import {
   StaffMessage,
   createSignedAttachmentUrl,
   createUserReportAndThread,
+  extractClipboardFiles,
   fetchConversationMessages,
   fetchMySupportConversations,
   formatFileSize,
@@ -97,6 +100,7 @@ export function SupportChatWidget() {
   const location = useLocation();
 
   const [isOpen, setIsOpen] = useState(false);
+  const [isExpanded, setIsExpanded] = useState(false);
   const [view, setView] = useState<WidgetView>('list');
 
   const [conversations, setConversations] = useState<StaffConversation[]>([]);
@@ -141,8 +145,10 @@ export function SupportChatWidget() {
   }, [authUser?.id]);
 
   const loadMessages = useCallback(
-    async (convId: string) => {
-      setIsLoadingMsgs(true);
+    async (convId: string, options?: { silent?: boolean }) => {
+      if (!options?.silent) {
+        setIsLoadingMsgs(true);
+      }
       setErrorText(null);
       try {
         const list = await fetchConversationMessages(convId);
@@ -175,7 +181,9 @@ export function SupportChatWidget() {
       } catch (err) {
         setErrorText(err instanceof Error ? err.message : 'Failed to load chat.');
       } finally {
-        setIsLoadingMsgs(false);
+        if (!options?.silent) {
+          setIsLoadingMsgs(false);
+        }
       }
     },
     [authUser?.id],
@@ -250,7 +258,7 @@ export function SupportChatWidget() {
           const inserted = payload.new as { conversation_id?: string };
           if (!inserted.conversation_id) return;
           if (isOpen && view === 'chat' && inserted.conversation_id === selectedConvId) {
-            void loadMessages(inserted.conversation_id);
+            void loadMessages(inserted.conversation_id, { silent: true });
           } else {
             void loadConversations();
           }
@@ -266,7 +274,7 @@ export function SupportChatWidget() {
         (payload) => {
           const row = (payload.new || payload.old) as { conversation_id?: string };
           if (isOpen && view === 'chat' && row?.conversation_id && row.conversation_id === selectedConvId) {
-            void loadMessages(row.conversation_id);
+            void loadMessages(row.conversation_id, { silent: true });
           }
         },
       )
@@ -429,7 +437,7 @@ export function SupportChatWidget() {
       });
     } catch (err) {
       setErrorText(err instanceof Error ? err.message : 'Failed to update reaction.');
-      void loadMessages(selectedConvId);
+      void loadMessages(selectedConvId, { silent: true });
     }
   };
 
@@ -469,7 +477,11 @@ export function SupportChatWidget() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 12, scale: 0.96 }}
             transition={{ duration: 0.16, ease: 'easeOut' }}
-            className="fixed bottom-20 right-5 z-[65] flex h-[min(32rem,calc(100vh-7rem))] w-[min(23rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-2xl dark:border-gray-700 dark:bg-gray-900"
+            className={`fixed bottom-20 right-5 z-[65] flex flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-2xl transition-[width,height] duration-200 dark:border-gray-700 dark:bg-gray-900 ${
+              isExpanded
+                ? 'h-[min(46rem,calc(100vh-6rem))] w-[min(44rem,calc(100vw-2.5rem))]'
+                : 'h-[min(32rem,calc(100vh-7rem))] w-[min(23rem,calc(100vw-2rem))]'
+            }`}
             role="dialog"
             aria-label="Contact Support"
           >
@@ -506,14 +518,29 @@ export function SupportChatWidget() {
                   </p>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setIsOpen(false)}
-                className="rounded-lg p-1 hover:bg-white/15 transition-colors"
-                aria-label="Close support chat"
-              >
-                <X className="h-4 w-4" />
-              </button>
+              <div className="flex items-center gap-1 flex-shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setIsExpanded((prev) => !prev)}
+                  className="rounded-lg p-1 hover:bg-white/15 transition-colors"
+                  aria-label={isExpanded ? 'Collapse support chat' : 'Expand support chat'}
+                  title={isExpanded ? 'Collapse' : 'Expand'}
+                >
+                  {isExpanded ? (
+                    <Minimize2 className="h-4 w-4" />
+                  ) : (
+                    <Maximize2 className="h-4 w-4" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsOpen(false)}
+                  className="rounded-lg p-1 hover:bg-white/15 transition-colors"
+                  aria-label="Close support chat"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
             </div>
 
             {errorText && (
@@ -688,19 +715,38 @@ export function SupportChatWidget() {
                             </div>
                           )}
 
+                          {(() => {
+                            const imageAtts = !isDeleted && msg.attachments
+                              ? msg.attachments.filter((att) => att.is_image && att.signedUrl)
+                              : [];
+                            const fileAtts = !isDeleted && msg.attachments
+                              ? msg.attachments.filter((att) => !(att.is_image && att.signedUrl))
+                              : [];
+                            const isImageOnly =
+                              !isDeleted && !msg.body && !replyTarget && imageAtts.length > 0 && fileAtts.length === 0;
+
+                            return (
                           <div
-                            className={`flex max-w-[85%] items-center gap-1 ${
+                            className={`flex items-center gap-1 ${
+                              isExpanded
+                                ? 'max-w-[85%] sm:max-w-[60%]'
+                                : 'max-w-[85%]'
+                            } ${
                               isMine ? 'flex-row-reverse' : ''
                             }`}
                           >
                             <div
-                              className={`rounded-2xl px-3 py-2 text-xs shadow-sm ${
-                                isDeleted
-                                  ? 'italic bg-gray-100 text-gray-400 dark:bg-gray-800 dark:text-gray-500'
-                                  : isMine
-                                  ? 'bg-blue-600 text-white'
-                                  : 'border border-gray-200 bg-white text-gray-900 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100'
-                              }`}
+                              className={
+                                isImageOnly
+                                  ? 'p-0'
+                                  : `rounded-2xl px-3 py-2 text-xs shadow-sm ${
+                                      isDeleted
+                                        ? 'italic bg-gray-100 text-gray-400 dark:bg-gray-800 dark:text-gray-500'
+                                        : isMine
+                                        ? 'bg-blue-600 text-white'
+                                        : 'border border-gray-200 bg-white text-gray-900 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100'
+                                    }`
+                              }
                             >
                               {replyTarget && !isDeleted && (
                                 <div
@@ -744,43 +790,57 @@ export function SupportChatWidget() {
                                 )
                               )}
 
-                              {!isDeleted && msg.attachments && msg.attachments.length > 0 && (
-                                <div className={`${msg.body ? 'mt-2' : ''} space-y-1.5`}>
-                                  {msg.attachments.map((att) =>
-                                    att.is_image && att.signedUrl ? (
-                                      <button
-                                        key={att.id}
-                                        type="button"
-                                        onClick={() =>
-                                          setLightbox({ url: att.signedUrl!, name: att.file_name })
+                              {imageAtts.length > 0 && (
+                                <div
+                                  className={`${msg.body ? 'mt-2' : ''} ${
+                                    imageAtts.length > 1 ? 'grid grid-cols-2 gap-1' : 'flex'
+                                  }`}
+                                >
+                                  {imageAtts.map((att) => (
+                                    <button
+                                      key={att.id}
+                                      type="button"
+                                      onClick={() =>
+                                        setLightbox({ url: att.signedUrl!, name: att.file_name })
+                                      }
+                                      className="block overflow-hidden rounded-2xl ring-1 ring-black/10 dark:ring-white/15 bg-black/5 dark:bg-white/5 shadow-sm transition-transform hover:scale-[1.01]"
+                                    >
+                                      <img
+                                        src={att.signedUrl}
+                                        alt={att.file_name}
+                                        loading="lazy"
+                                        decoding="async"
+                                        className={
+                                          imageAtts.length > 1
+                                            ? 'h-28 w-28 object-cover'
+                                            : 'max-h-56 max-w-full w-auto object-cover'
                                         }
-                                        className="block overflow-hidden rounded-lg"
-                                      >
-                                        <img
-                                          src={att.signedUrl}
-                                          alt={att.file_name}
-                                          className="max-h-40 w-auto object-cover"
-                                        />
-                                      </button>
-                                    ) : (
-                                      <button
-                                        key={att.id}
-                                        type="button"
-                                        onClick={() =>
-                                          handleDownload(att.storage_path, att.file_name, att.signedUrl)
-                                        }
-                                        className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11px] ${
-                                          isMine
-                                            ? 'bg-blue-700/60 text-white hover:bg-blue-700'
-                                            : 'bg-slate-100 text-gray-800 hover:bg-slate-200 dark:bg-gray-900/60 dark:text-gray-200'
-                                        }`}
-                                      >
-                                        <FileText className="h-3.5 w-3.5 flex-shrink-0" />
-                                        <span className="truncate flex-1">{att.file_name}</span>
-                                        <Download className="h-3 w-3 flex-shrink-0" />
-                                      </button>
-                                    ),
-                                  )}
+                                      />
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
+
+                              {fileAtts.length > 0 && (
+                                <div className={`${msg.body || imageAtts.length > 0 ? 'mt-2' : ''} space-y-1.5`}>
+                                  {fileAtts.map((att) => (
+                                    <button
+                                      key={att.id}
+                                      type="button"
+                                      onClick={() =>
+                                        handleDownload(att.storage_path, att.file_name, att.signedUrl)
+                                      }
+                                      className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11px] ${
+                                        isMine
+                                          ? 'bg-blue-700/60 text-white hover:bg-blue-700'
+                                          : 'bg-slate-100 text-gray-800 hover:bg-slate-200 dark:bg-gray-900/60 dark:text-gray-200'
+                                      }`}
+                                    >
+                                      <FileText className="h-3.5 w-3.5 flex-shrink-0" />
+                                      <span className="truncate flex-1">{att.file_name}</span>
+                                      <Download className="h-3 w-3 flex-shrink-0" />
+                                    </button>
+                                  ))}
                                 </div>
                               )}
                             </div>
@@ -829,6 +889,8 @@ export function SupportChatWidget() {
                               </div>
                             )}
                           </div>
+                            );
+                          })()}
 
                           {!isDeleted && (() => {
                             const groupedReactions = groupReactions(msg.reactions, authUser.id);
@@ -885,7 +947,14 @@ export function SupportChatWidget() {
                           key={item.id}
                           className="relative flex items-center gap-1.5 rounded-lg border border-gray-200 bg-slate-50 p-1 pr-5 text-[10px] dark:border-gray-700 dark:bg-gray-800"
                         >
-                          <span className="max-w-[100px] truncate">{item.file.name}</span>
+                          {item.isImage && item.previewUrl && (
+                            <img
+                              src={item.previewUrl}
+                              alt={item.file.name}
+                              className="h-8 w-8 rounded object-cover"
+                            />
+                          )}
+                          <span className="max-w-[90px] truncate">{item.file.name}</span>
                           <span className="text-gray-400">{formatFileSize(item.file.size)}</span>
                           <button
                             type="button"
@@ -923,6 +992,13 @@ export function SupportChatWidget() {
                       rows={1}
                       value={draft}
                       onChange={(e) => setDraft(e.target.value)}
+                      onPaste={(e) => {
+                        const files = extractClipboardFiles(e.clipboardData);
+                        if (files.length > 0) {
+                          e.preventDefault();
+                          stageFiles(files);
+                        }
+                      }}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' && !e.shiftKey) {
                           e.preventDefault();

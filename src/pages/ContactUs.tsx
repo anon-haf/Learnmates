@@ -1,13 +1,68 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useForm, ValidationError } from '@formspree/react';
 import { motion } from 'framer-motion';
 import Seo from '../components/Seo';
+import { supabase } from '../lib/supabaseClient';
+import { useAuth } from '../context/AuthContext';
 import { Send, MessageCircle, Bug, HelpCircle, CheckCircle , Mail } from 'lucide-react';
 
 const ContactUs: React.FC = () => {
-  const [state, handleSubmit] = useForm("xblzywqj");
-  if (state.succeeded) {
+  const { user } = useAuth();
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isSubmitted, setIsSubmitted] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const onSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const formData = new FormData(event.currentTarget);
+    const name = String(formData.get('name') ?? '').trim();
+    const email = String(formData.get('email') ?? '').trim();
+    const type = String(formData.get('type') ?? '').trim();
+    const subject = String(formData.get('subject') ?? '').trim();
+    const message = String(formData.get('message') ?? '').trim();
+
+    if (!email || !message) {
+      setFormError('Please enter both your email address and message.');
+      return;
+    }
+
+    setFormError(null);
+    setIsSubmitting(true);
+
+    const description = [
+      `Email: ${email}`,
+      name ? `Name: ${name}` : null,
+      type ? `Type: ${type}` : null,
+      subject ? `Subject: ${subject}` : null,
+      '',
+      `Message:\n${message}`,
+    ]
+      .filter((line): line is string => line !== null)
+      .join('\n');
+
+    try {
+      const { error } = await supabase.from('reports').insert({
+        user_id: user?.id || 'Guest',
+        url: 'report',
+        description,
+      });
+
+      if (error) {
+        console.error('[ContactUs] failed to store message in Supabase:', error);
+        setFormError('Failed to send your message. Please try again.');
+        return;
+      }
+
+      setIsSubmitted(true);
+    } catch (err) {
+      console.error('[ContactUs] failed to store message in Supabase:', err);
+      setFormError('Failed to send your message. Please try again.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  if (isSubmitted) {
     return (
       <motion.div
         initial={{ opacity: 0, scale: 0.9 }}
@@ -119,11 +174,16 @@ const ContactUs: React.FC = () => {
           {/* Privacy Notice */}
           <div className="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4 mb-6">
             <p className="text-sm text-blue-900 dark:text-blue-200">
-              <strong>Privacy Notice:</strong> Your email and message are submitted through Formspree to respond to your inquiry. Formspree handles email delivery per their privacy policy at https://formspree.io/privacy. View our <Link to="/privacy" className="underline hover:no-underline">Privacy Policy</Link> for more information.
+              <strong>Privacy Notice:</strong> Your email and message are securely stored in Supabase so our team can review and respond to your inquiry. View our <Link to="/privacy" className="underline hover:no-underline">Privacy Policy</Link> for more information.
             </p>
           </div>
 
-          <form onSubmit={handleSubmit} className="space-y-6">
+          <form onSubmit={onSubmit} className="space-y-6">
+            {formError && (
+              <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-800/60 dark:bg-red-900/20 dark:text-red-300">
+                {formError}
+              </div>
+            )}
             <div className="grid md:grid-cols-2 gap-6">
               <div>
                 <label htmlFor="name" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
@@ -150,7 +210,6 @@ const ContactUs: React.FC = () => {
                 className="w-full px-4 py-3 border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                 placeholder="your.email@example.com"
                 />
-                <ValidationError prefix="Email" field="email" errors={state.errors} />
               </div>
             </div>
             <div>
@@ -195,16 +254,15 @@ const ContactUs: React.FC = () => {
                 className="bg-white dark:bg-gray-700 w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                 placeholder="Please provide as much detail as possible..."
               />
-              <ValidationError prefix="Message" field="message" errors={state.errors} />
             </div>
             <div className="text-center">
               <button
                 type="submit"
-                disabled={state.submitting}
-                className={`inline-flex items-center px-8 py-4 rounded-lg font-medium text-white shadow-lg transition-all duration-200 bg-gradient-to-r from-blue-500 to-teal-500 hover:from-blue-600 hover:to-teal-600 hover:shadow-xl`}
+                disabled={isSubmitting}
+                className={`inline-flex items-center px-8 py-4 rounded-lg font-medium text-white shadow-lg transition-all duration-200 bg-gradient-to-r from-blue-500 to-teal-500 hover:from-blue-600 hover:to-teal-600 hover:shadow-xl disabled:opacity-60 disabled:cursor-not-allowed`}
               >
                 <Send className="w-5 h-5 mr-2" />
-                {state.submitting ? 'Sending...' : 'Send Message'}
+                {isSubmitting ? 'Sending...' : 'Send Message'}
               </button>
             </div>
           </form>

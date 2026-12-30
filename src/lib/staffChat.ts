@@ -415,10 +415,114 @@ export async function getOrCreateReportThread(reportId: number): Promise<string>
   return data as string;
 }
 
+export function extractClipboardFiles(clipboardData: DataTransfer | null | undefined): File[] {
+  if (!clipboardData) return [];
+  const collected: File[] = [];
+
+  if (clipboardData.items && clipboardData.items.length > 0) {
+    for (const item of Array.from(clipboardData.items)) {
+      if (item.kind === 'file') {
+        const file = item.getAsFile();
+        if (file) collected.push(file);
+      }
+    }
+  }
+
+  if (collected.length === 0 && clipboardData.files && clipboardData.files.length > 0) {
+    collected.push(...Array.from(clipboardData.files));
+  }
+
+  return collected;
+}
+
+const IMAGE_COMPRESSION_MAX_DIMENSION = 1600;
+const IMAGE_COMPRESSION_QUALITY = 0.82;
+const IMAGE_COMPRESSION_MIN_BYTES = 150 * 1024; // 150 KB
+
+export async function compressImageForUpload(file: File): Promise<File> {
+  if (
+    typeof document === 'undefined' ||
+    !isImageFile(file) ||
+    file.type === 'image/gif' ||
+    file.size < IMAGE_COMPRESSION_MIN_BYTES
+  ) {
+    return file;
+  }
+
+  try {
+    const objectUrl = URL.createObjectURL(file);
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('Failed to decode image'));
+        el.src = objectUrl;
+      });
+
+      const { naturalWidth: origW, naturalHeight: origH } = img;
+      if (!origW || !origH) return file;
+
+      const scale = Math.min(1, IMAGE_COMPRESSION_MAX_DIMENSION / Math.max(origW, origH));
+      const targetW = Math.max(1, Math.round(origW * scale));
+      const targetH = Math.max(1, Math.round(origH * scale));
+
+      const canvas = document.createElement('canvas');
+      canvas.width = targetW;
+      canvas.height = targetH;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return file;
+
+      ctx.drawImage(img, 0, 0, targetW, targetH);
+
+      const blob = await new Promise<Blob | null>((resolve) => {
+        canvas.toBlob((result) => resolve(result), 'image/webp', IMAGE_COMPRESSION_QUALITY);
+      });
+
+      if (!blob || blob.size >= file.size) {
+        return file;
+      }
+
+      const baseName = file.name.replace(/\.[^.]+$/, '') || 'image';
+      const newExt = blob.type === 'image/webp' ? 'webp' : blob.type === 'image/jpeg' ? 'jpg' : 'png';
+      return new File([blob], `${baseName}.${newExt}`, {
+        type: blob.type || 'image/webp',
+        lastModified: Date.now(),
+      });
+    } finally {
+      URL.revokeObjectURL(objectUrl);
+    }
+  } catch {
+    return file;
+  }
+}
+
+const SIGNED_URL_CACHE_BUFFER_MS = 5 * 60 * 1000;
+const signedUrlCache = new Map<string, { url: string; expiresAt: number }>();
+
+function getCachedSignedUrl(storagePath: string): string | undefined {
+  const entry = signedUrlCache.get(storagePath);
+  if (!entry) return undefined;
+  if (Date.now() + SIGNED_URL_CACHE_BUFFER_MS >= entry.expiresAt) {
+    signedUrlCache.delete(storagePath);
+    return undefined;
+  }
+  return entry.url;
+}
+
+function setCachedSignedUrl(storagePath: string, url: string, expiresInSeconds: number): void {
+  signedUrlCache.set(storagePath, {
+    url,
+    expiresAt: Date.now() + expiresInSeconds * 1000,
+  });
+}
+
 export async function createSignedAttachmentUrl(
   storagePath: string,
   expiresInSeconds = 3600,
 ): Promise<string | undefined> {
+  const cached = getCachedSignedUrl(storagePath);
+  if (cached) return cached;
+
   const { data, error } = await supabase.storage
     .from(STAFF_CHAT_BUCKET)
     .createSignedUrl(storagePath, expiresInSeconds);
@@ -426,6 +530,10 @@ export async function createSignedAttachmentUrl(
   if (error) {
     console.error('Failed to sign attachment URL:', error.message);
     return undefined;
+  }
+
+  if (data?.signedUrl) {
+    setCachedSignedUrl(storagePath, data.signedUrl, expiresInSeconds);
   }
 
   return data?.signedUrl;
@@ -488,23 +596,38 @@ export async function fetchConversationMessages(conversationId: string): Promise
 
   const allPaths = messages.flatMap((m) => (m.attachments ?? []).map((a) => a.storage_path));
   if (allPaths.length > 0) {
-    const { data: signedList, error: signErr } = await supabase.storage
-      .from(STAFF_CHAT_BUCKET)
-      .createSignedUrls(allPaths, 3600);
+    const urlByPath = new Map<string, string>();
+    const missingPaths: string[] = [];
 
-    if (!signErr && signedList) {
-      const urlByPath = new Map<string, string>();
-      for (const item of signedList) {
-        if (item.path && item.signedUrl) {
-          urlByPath.set(item.path, item.signedUrl);
+    for (const path of allPaths) {
+      const cached = getCachedSignedUrl(path);
+      if (cached) {
+        urlByPath.set(path, cached);
+      } else {
+        missingPaths.push(path);
+      }
+    }
+
+    if (missingPaths.length > 0) {
+      const { data: signedList, error: signErr } = await supabase.storage
+        .from(STAFF_CHAT_BUCKET)
+        .createSignedUrls(missingPaths, 3600);
+
+      if (!signErr && signedList) {
+        for (const item of signedList) {
+          if (item.path && item.signedUrl) {
+            urlByPath.set(item.path, item.signedUrl);
+            setCachedSignedUrl(item.path, item.signedUrl, 3600);
+          }
         }
       }
-      for (const msg of messages) {
-        msg.attachments = (msg.attachments ?? []).map((att) => ({
-          ...att,
-          signedUrl: urlByPath.get(att.storage_path),
-        }));
-      }
+    }
+
+    for (const msg of messages) {
+      msg.attachments = (msg.attachments ?? []).map((att) => ({
+        ...att,
+        signedUrl: urlByPath.get(att.storage_path),
+      }));
     }
   }
 
@@ -551,49 +674,58 @@ export async function sendChatMessage(params: {
 
   if (msgError) throw msgError;
 
-  const uploadedAttachments: StaffAttachment[] = [];
+  const preparedFiles = await Promise.all(
+    params.files.map((file) => compressImageForUpload(file)),
+  );
 
-  for (const file of params.files) {
-    const uniqueId = crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    const safeName = sanitizeFileName(file.name);
-    const storagePath = `${params.conversationId}/${msgRow.id}/${uniqueId}-${safeName}`;
-    const mimeType = file.type || 'application/octet-stream';
-    const isImage = isImageFile(file);
+  const uploadedAttachments = await Promise.all(
+    preparedFiles.map(async (file) => {
+      const uniqueId = crypto.randomUUID
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const safeName = sanitizeFileName(file.name);
+      const storagePath = `${params.conversationId}/${msgRow.id}/${uniqueId}-${safeName}`;
+      const mimeType = file.type || 'application/octet-stream';
+      const isImage = isImageFile(file);
 
-    const { error: uploadError } = await supabase.storage
-      .from(STAFF_CHAT_BUCKET)
-      .upload(storagePath, file, {
-        contentType: mimeType,
-        upsert: false,
-      });
+      const { error: uploadError } = await supabase.storage
+        .from(STAFF_CHAT_BUCKET)
+        .upload(storagePath, file, {
+          contentType: mimeType,
+          cacheControl: '3600',
+          upsert: false,
+        });
 
-    if (uploadError) {
-      throw new Error(`Failed to upload "${file.name}": ${uploadError.message}`);
-    }
+      if (uploadError) {
+        throw new Error(`Failed to upload "${file.name}": ${uploadError.message}`);
+      }
 
-    const { data: attRow, error: attError } = await supabase
-      .from('staff_message_attachments')
-      .insert({
-        message_id: msgRow.id,
-        conversation_id: params.conversationId,
-        storage_path: storagePath,
-        file_name: file.name,
-        mime_type: mimeType,
-        size_bytes: file.size,
-        is_image: isImage,
-      })
-      .select(
-        'id, message_id, conversation_id, storage_path, file_name, mime_type, size_bytes, is_image, created_at',
-      )
-      .single();
+      const [attResult, signedUrl] = await Promise.all([
+        supabase
+          .from('staff_message_attachments')
+          .insert({
+            message_id: msgRow.id,
+            conversation_id: params.conversationId,
+            storage_path: storagePath,
+            file_name: file.name,
+            mime_type: mimeType,
+            size_bytes: file.size,
+            is_image: isImage,
+          })
+          .select(
+            'id, message_id, conversation_id, storage_path, file_name, mime_type, size_bytes, is_image, created_at',
+          )
+          .single(),
+        createSignedAttachmentUrl(storagePath),
+      ]);
 
-    if (attError) {
-      throw new Error(`Failed to save attachment "${file.name}": ${attError.message}`);
-    }
+      if (attResult.error) {
+        throw new Error(`Failed to save attachment "${file.name}": ${attResult.error.message}`);
+      }
 
-    const signedUrl = await createSignedAttachmentUrl(storagePath);
-    uploadedAttachments.push({ ...(attRow as StaffAttachment), signedUrl });
-  }
+      return { ...(attResult.data as StaffAttachment), signedUrl };
+    }),
+  );
 
   return {
     ...(msgRow as Omit<StaffMessage, 'attachments'>),

@@ -20,7 +20,6 @@ import {
   RotateCcw,
   FileText,
   Heart,
-  Mail,
   Star,
 } from "lucide-react";
 import { InstagramLogo, DiscordLogo } from "phosphor-react";
@@ -70,16 +69,6 @@ const socialLinks = [
     hoverClass:
       "hover:text-indigo-500 dark:hover:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-900/20",
     external: true,
-  },
-  {
-    name: "Gmail",
-    label: "Email us",
-    href: "mailto:learnmates.share@gmail.com",
-    title: "learnmates.share@gmail.com",
-    icon: Mail,
-    hoverClass:
-      "hover:text-red-500 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20",
-    external: false,
   },
 ];
 
@@ -164,13 +153,13 @@ function SidebarSocialLinks({
           <button
             type="button"
             onClick={onRateUs}
-            aria-label="Rate us"
-            title="Rate LearnMates"
+            aria-label="Rate Learnmates"
+            title="Rate Learnmates"
             className="flex w-full items-center gap-3 rounded-xl px-4 py-2.5 text-left text-sm font-medium text-gray-700 dark:text-gray-200 transition-colors duration-200 hover:text-amber-500 dark:hover:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-900/20"
           >
             <Star className="h-5 w-5 flex-shrink-0" />
             <span className="whitespace-nowrap text-xs font-medium">
-              Rate us
+              Rate Learnmates
             </span>
           </button>
         ) : (
@@ -184,15 +173,15 @@ function SidebarSocialLinks({
               onClick={onRateUs}
               tabIndex={expanded ? 0 : -1}
               aria-hidden={!expanded}
-              aria-label="Rate us"
-              title="Rate LearnMates"
+              aria-label="Rate Learnmates"
+              title="Rate Learnmates"
               className="group flex w-full items-center rounded-xl py-2.5 px-0 justify-start text-gray-700 dark:text-gray-200 transition-all duration-300 ease-in-out hover:text-amber-500 dark:hover:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-900/20"
             >
               <span className="flex h-6 w-16 min-w-[4rem] flex-shrink-0 items-center justify-center">
                 <Star className="h-5 w-5" />
               </span>
               <span className="whitespace-nowrap pr-3 text-xs font-medium">
-                Rate us
+                Rate Learnmates
               </span>
             </button>
           </div>

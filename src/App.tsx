@@ -40,6 +40,7 @@ const ProfilePage = lazy(() => import('./pages/ProfilePage'));
 const LockIn = lazy(() => import('./pages/LockIn'));
 const Leaderboard = lazy(() => import('./pages/Leaderboard'));
 const AiChat = lazy(() => import('./pages/AiChat'));
+const NotFound = lazy(() => import('./pages/NotFound'));
 const SupportChatWidget = lazy(() =>
   import('./components/SupportChatWidget').then((m) => ({ default: m.SupportChatWidget }))
 );
@@ -117,6 +118,9 @@ function AppContent() {
           <Route path="/pastpapers/:level/:board/:subject" element={<Pastpapers />} />
           <Route path="/pastpapers/:level/:board/:subject/:year/:paperKey/:unit" element={<PaperViewer />} />
         </Route>
+
+        {/* Catch-all route for incorrect URLs */}
+        <Route path="*" element={<NotFound />} />
         </Route>
         </Routes>
       </Suspense>

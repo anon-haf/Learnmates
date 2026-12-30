@@ -1,8 +1,14 @@
 // No default React import needed with react-jsx transform
 import { InstagramLogo, DiscordLogo, GithubLogo } from 'phosphor-react';
 import { Link } from 'react-router-dom';
+import { useAds } from '../context/AdsContext';
 
 const Footer: React.FC<{ isHomePage?: boolean }> = ({ isHomePage = false }) => {
+  const { adsEnabled } = useAds();
+
+  // Temporarily hide the footer for users who have opted in to ads.
+  if (adsEnabled) return null;
+
   const footerTheme = isHomePage
     ? 'border-t border-slate-200 bg-slate-50 text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100'
     : 'bg-gray-200 dark:bg-gray-800 text-white';

@@ -39,6 +39,7 @@ import {
   createSignedAttachmentUrl,
   deleteStaffMessage,
   deleteSupportConversation,
+  extractClipboardFiles,
   fetchConversationMessages,
   fetchReports,
   fetchStaffConversations,
@@ -527,9 +528,11 @@ export default function StaffChat() {
   const filteredReports = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return reports.filter((r) => {
+      const normalizedUrl = (r.url || '').trim().toLowerCase();
+      if (normalizedUrl !== 'rating' && normalizedUrl !== 'report') return false;
       if (!q) return true;
       return (
-        (r.url || '').toLowerCase().includes(q) ||
+        normalizedUrl.includes(q) ||
         (r.description || '').toLowerCase().includes(q) ||
         (r.user_name || '').toLowerCase().includes(q) ||
         (r.user_username || '').toLowerCase().includes(q) ||
@@ -1206,8 +1209,10 @@ export default function StaffChat() {
           {/* Main chat pane */}
           <section
             className={`${
-              mobileShowChat ? 'flex' : 'hidden md:flex'
-            } flex-1 flex-col min-w-0 min-h-0 relative`}
+              mobileShowChat
+                ? 'fixed inset-0 z-40 flex h-[100dvh] bg-white dark:bg-gray-900 md:static md:z-auto md:h-auto'
+                : 'hidden md:flex relative'
+            } flex-1 flex-col min-w-0 min-h-0`}
             onDragOver={(e) => {
               if (e.dataTransfer.types.includes('Files')) {
                 e.preventDefault();
@@ -1254,7 +1259,7 @@ export default function StaffChat() {
             ) : (
               <>
                 {/* Conversation header */}
-                <div className="flex items-center justify-between gap-3 border-b border-gray-200 dark:border-gray-700/80 bg-white dark:bg-gray-900 px-4 py-3">
+                <div className="sticky top-0 z-10 flex flex-shrink-0 items-center justify-between gap-3 border-b border-gray-200 dark:border-gray-700/80 bg-white dark:bg-gray-900 px-4 py-3">
                   <div className="flex items-center gap-3 min-w-0">
                     <button
                       type="button"
@@ -1320,7 +1325,7 @@ export default function StaffChat() {
                 </div>
 
                 {/* Messages list */}
-                <div className="flex-1 overflow-y-auto px-4 py-4 space-y-1 bg-slate-50/40 dark:bg-gray-950/30">
+                <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-4 space-y-1 bg-slate-50/40 dark:bg-gray-950/30">
                   {isLoadingMessages ? (
                     <div className="flex items-center justify-center py-12 text-sm text-gray-500">
                       <Loader2 className="mr-2 h-5 w-5 animate-spin text-blue-500" />
@@ -1386,7 +1391,7 @@ export default function StaffChat() {
                               </div>
                             )}
 
-                            <div className={`max-w-[78%] sm:max-w-[68%] flex flex-col ${isMine ? 'items-end' : 'items-start'}`}>
+                            <div className={`max-w-[80%] md:max-w-[55%] min-w-0 flex flex-col ${isMine ? 'items-end' : 'items-start'}`}>
                               {/* Meta row (hidden for consecutive messages from same sender) */}
                               {!isGroupedWithPrev && (
                                 <div className={`mb-1 flex items-center gap-2 text-[11px] text-gray-500 dark:text-gray-400 ${isMine ? 'flex-row-reverse' : ''}`}>
@@ -1403,17 +1408,32 @@ export default function StaffChat() {
                               )}
 
                               {/* Bubble + actions */}
+                              {(() => {
+                                const imageAtts = (!isDeleted && msg.attachments
+                                  ? msg.attachments.filter((att) => att.is_image && att.signedUrl)
+                                  : []);
+                                const fileAtts = (!isDeleted && msg.attachments
+                                  ? msg.attachments.filter((att) => !(att.is_image && att.signedUrl))
+                                  : []);
+                                const isImageOnly =
+                                  !isDeleted && !msg.body && !replyTarget && imageAtts.length > 0 && fileAtts.length === 0;
+
+                                return (
                               <div className={`flex items-start gap-1.5 ${isMine ? 'flex-row-reverse' : ''}`}>
                                 <div
-                                  className={`rounded-2xl px-3.5 py-2.5 text-sm shadow-sm ${
-                                    isDeleted
-                                      ? 'italic text-gray-400 bg-gray-100 dark:bg-gray-800 dark:text-gray-500'
-                                      : isMine
-                                      ? 'bg-blue-600 text-white'
-                                      : isUserReport
-                                      ? 'border border-indigo-200 bg-indigo-50/80 text-gray-900 dark:border-indigo-800/70 dark:bg-indigo-950/40 dark:text-gray-100'
-                                      : 'border border-gray-200 bg-white text-gray-900 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100'
-                                  }`}
+                                  className={
+                                    isImageOnly
+                                      ? 'p-0'
+                                      : `rounded-2xl px-3.5 py-2.5 text-sm shadow-sm ${
+                                          isDeleted
+                                            ? 'italic text-gray-400 bg-gray-100 dark:bg-gray-800 dark:text-gray-500'
+                                            : isMine
+                                            ? 'bg-blue-600 text-white'
+                                            : isUserReport
+                                            ? 'border border-indigo-200 bg-indigo-50/80 text-gray-900 dark:border-indigo-800/70 dark:bg-indigo-950/40 dark:text-gray-100'
+                                            : 'border border-gray-200 bg-white text-gray-900 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100'
+                                        }`
+                                  }
                                 >
                                   {/* Quoted reply */}
                                   {replyTarget && !isDeleted && (
@@ -1463,56 +1483,73 @@ export default function StaffChat() {
                                     )
                                   )}
 
-                                  {/* Attachments */}
-                                  {!isDeleted && msg.attachments && msg.attachments.length > 0 && (
-                                    <div className={`${msg.body ? 'mt-2.5' : ''} space-y-2`}>
-                                      {msg.attachments.map((att) =>
-                                        att.is_image && att.signedUrl ? (
-                                          <button
-                                            key={att.id}
-                                            type="button"
-                                            onClick={() =>
-                                              setLightboxImage({
-                                                url: att.signedUrl!,
-                                                name: att.file_name,
-                                              })
+                                  {/* Image Attachments */}
+                                  {imageAtts.length > 0 && (
+                                    <div
+                                      className={`${msg.body ? 'mt-2' : ''} ${
+                                        imageAtts.length > 1
+                                          ? 'grid grid-cols-2 gap-1.5'
+                                          : 'flex'
+                                      }`}
+                                    >
+                                      {imageAtts.map((att) => (
+                                        <button
+                                          key={att.id}
+                                          type="button"
+                                          onClick={() =>
+                                            setLightboxImage({
+                                              url: att.signedUrl!,
+                                              name: att.file_name,
+                                            })
+                                          }
+                                          className="group/img relative block overflow-hidden rounded-2xl ring-1 ring-black/10 dark:ring-white/15 bg-black/5 dark:bg-white/5 shadow-sm transition-transform hover:scale-[1.01]"
+                                        >
+                                          <img
+                                            src={att.signedUrl}
+                                            alt={att.file_name}
+                                            loading="lazy"
+                                            decoding="async"
+                                            className={
+                                              imageAtts.length > 1
+                                                ? 'h-36 w-full object-cover'
+                                                : 'max-h-72 max-w-full w-auto object-cover'
                                             }
-                                            className="block overflow-hidden rounded-xl border border-black/10 dark:border-white/10"
-                                          >
-                                            <img
-                                              src={att.signedUrl}
-                                              alt={att.file_name}
-                                              className="max-h-64 w-auto object-cover"
-                                            />
-                                          </button>
-                                        ) : (
-                                          <button
-                                            key={att.id}
-                                            type="button"
-                                            onClick={() =>
-                                              handleDownloadAttachment(
-                                                att.storage_path,
-                                                att.file_name,
-                                                att.signedUrl,
-                                              )
-                                            }
-                                            className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs transition-colors ${
-                                              isMine
-                                                ? 'bg-blue-700/60 hover:bg-blue-700 text-white'
-                                                : 'bg-slate-100 hover:bg-slate-200 text-gray-800 dark:bg-gray-900/60 dark:hover:bg-gray-900 dark:text-gray-200'
-                                            }`}
-                                          >
-                                            <FileText className="h-4 w-4 flex-shrink-0" />
-                                            <div className="min-w-0 flex-1">
-                                              <p className="truncate font-medium">{att.file_name}</p>
-                                              <p className={isMine ? 'text-blue-200' : 'text-gray-400'}>
-                                                {formatFileSize(att.size_bytes)}
-                                              </p>
-                                            </div>
-                                            <Download className="h-4 w-4 flex-shrink-0 opacity-80" />
-                                          </button>
-                                        ),
-                                      )}
+                                          />
+                                        </button>
+                                      ))}
+                                    </div>
+                                  )}
+
+                                  {/* File Attachments */}
+                                  {fileAtts.length > 0 && (
+                                    <div className={`${msg.body || imageAtts.length > 0 ? 'mt-2.5' : ''} space-y-2`}>
+                                      {fileAtts.map((att) => (
+                                        <button
+                                          key={att.id}
+                                          type="button"
+                                          onClick={() =>
+                                            handleDownloadAttachment(
+                                              att.storage_path,
+                                              att.file_name,
+                                              att.signedUrl,
+                                            )
+                                          }
+                                          className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs transition-colors ${
+                                            isMine
+                                              ? 'bg-blue-700/60 hover:bg-blue-700 text-white'
+                                              : 'bg-slate-100 hover:bg-slate-200 text-gray-800 dark:bg-gray-900/60 dark:hover:bg-gray-900 dark:text-gray-200'
+                                          }`}
+                                        >
+                                          <FileText className="h-4 w-4 flex-shrink-0" />
+                                          <div className="min-w-0 flex-1">
+                                            <p className="truncate font-medium">{att.file_name}</p>
+                                            <p className={isMine ? 'text-blue-200' : 'text-gray-400'}>
+                                              {formatFileSize(att.size_bytes)}
+                                            </p>
+                                          </div>
+                                          <Download className="h-4 w-4 flex-shrink-0 opacity-80" />
+                                        </button>
+                                      ))}
                                     </div>
                                   )}
                                 </div>
@@ -1579,6 +1616,8 @@ export default function StaffChat() {
                                   </div>
                                 )}
                               </div>
+                                );
+                              })()}
 
                               {/* Reaction pills */}
                               {!isDeleted && (() => {
@@ -1614,7 +1653,7 @@ export default function StaffChat() {
                 </div>
 
                 {/* Composer */}
-                <div className="border-t border-gray-200 dark:border-gray-700/80 bg-white dark:bg-gray-900 p-3 space-y-2">
+                <div className="flex-shrink-0 border-t border-gray-200 dark:border-gray-700/80 bg-white dark:bg-gray-900 p-3 space-y-2">
                   {/* Reply bar */}
                   {replyTo && (
                     <div className="flex items-center justify-between gap-2 rounded-xl border-l-4 border-blue-500 bg-blue-50/70 px-3 py-2 text-xs dark:bg-blue-950/40">
@@ -1749,8 +1788,9 @@ export default function StaffChat() {
                         updateMentionState(draft, e.currentTarget.selectionStart);
                       }}
                       onPaste={(e) => {
-                        const files = e.clipboardData?.files;
-                        if (files && files.length > 0) {
+                        const files = extractClipboardFiles(e.clipboardData);
+                        if (files.length > 0) {
+                          e.preventDefault();
                           stageFiles(files);
                         }
                       }}
