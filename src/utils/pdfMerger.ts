@@ -602,12 +602,14 @@ export const generateMergedPDF = async (
   const A4_WIDTH = 595.28;
   const A4_HEIGHT = 841.89;
   const MARGIN = 40;
-  const SPACING = 20;
+  const TOP_MARGIN = 20;
+  const BOTTOM_MARGIN = 40;
+  const SPACING = 16;
   const PRINTABLE_WIDTH = A4_WIDTH - 2 * MARGIN;
-  const PRINTABLE_HEIGHT = A4_HEIGHT - 2 * MARGIN;
+  const PRINTABLE_HEIGHT = A4_HEIGHT - TOP_MARGIN - BOTTOM_MARGIN;
 
   let currentPage = mergedPdf.addPage([A4_WIDTH, A4_HEIGHT]);
-  let currentY = A4_HEIGHT - MARGIN;
+  let currentY = A4_HEIGHT - TOP_MARGIN;
 
   const boldFont = await mergedPdf.embedFont(StandardFonts.HelveticaBold);
   const regularFont = await mergedPdf.embedFont(StandardFonts.Helvetica);
@@ -640,9 +642,9 @@ export const generateMergedPDF = async (
     currentY = currentY - (maxRows * 20) - (SPACING * 2);
 
     // If there are other items, ensure we have enough space or start a new page
-    if (renderItems.length > 0 && currentY < MARGIN + 100) {
+    if (renderItems.length > 0 && currentY < BOTTOM_MARGIN + 100) {
       currentPage = mergedPdf.addPage([A4_WIDTH, A4_HEIGHT]);
-      currentY = A4_HEIGHT - MARGIN;
+      currentY = A4_HEIGHT - TOP_MARGIN;
     }
   }
 
@@ -678,14 +680,14 @@ export const generateMergedPDF = async (
 
     const effectiveBottomMargin = scaledHeight > PRINTABLE_HEIGHT
       ? Math.max(0, (A4_HEIGHT - scaledHeight) / 2)
-      : MARGIN;
+      : BOTTOM_MARGIN;
 
     // Check if it fits on the current page
     if (currentY - scaledHeight < effectiveBottomMargin) {
       // If the current page isn't empty, create a new one
-      if (currentY < A4_HEIGHT - MARGIN) {
+      if (currentY < A4_HEIGHT - TOP_MARGIN) {
         currentPage = mergedPdf.addPage([A4_WIDTH, A4_HEIGHT]);
-        currentY = A4_HEIGHT - MARGIN;
+        currentY = A4_HEIGHT - TOP_MARGIN;
       }
     }
 
@@ -722,16 +724,16 @@ export const generateMergedPDF = async (
     for (let gIdx = 0; gIdx < questionGroups.length; gIdx++) {
       const group = questionGroups[gIdx];
 
-      if (gIdx > 0 && currentY < A4_HEIGHT - MARGIN) {
+      if (gIdx > 0 && currentY < A4_HEIGHT - TOP_MARGIN) {
         currentPage = mergedPdf.addPage([A4_WIDTH, A4_HEIGHT]);
-        currentY = A4_HEIGHT - MARGIN;
+        currentY = A4_HEIGHT - TOP_MARGIN;
       }
 
       for (const item of group.items) {
         placeRenderItem(item);
       }
 
-      const usedHeightOnPage = (A4_HEIGHT - MARGIN) - currentY;
+      const usedHeightOnPage = (A4_HEIGHT - TOP_MARGIN) - currentY;
       const takesMoreThanHalfPage = usedHeightOnPage > (PRINTABLE_HEIGHT / 2);
 
       if (typeLabel === 'Question' && takesMoreThanHalfPage) {
@@ -739,7 +741,7 @@ export const generateMergedPDF = async (
         mergedPdf.addPage([A4_WIDTH, A4_HEIGHT]);
         if (gIdx < questionGroups.length - 1) {
           currentPage = mergedPdf.addPage([A4_WIDTH, A4_HEIGHT]);
-          currentY = A4_HEIGHT - MARGIN;
+          currentY = A4_HEIGHT - TOP_MARGIN;
         }
       }
     }
