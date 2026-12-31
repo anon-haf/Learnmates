@@ -232,6 +232,199 @@ const fetchR2AsArrayBuffer = async (url: string): Promise<ArrayBuffer | null> =>
   }
 };
 
+const MAX_HEADER_ONLY_PAGE_HEIGHT = 180; // pt (~2.5 in; < 22% of A4 height)
+
+const DRAW_OP_MOVE_TO = 0;
+const DRAW_OP_LINE_TO = 1;
+const DRAW_OP_CURVE_TO = 2;
+const DRAW_OP_CLOSE_PATH = 3;
+
+const MAX_TABLE_BORDER_SEGMENTS = 25;
+const AXIS_ALIGN_TOLERANCE = 1.5; // pt
+
+const hasOnlyHeaderAndOptionalQuestionLabel = (rawVisibleText: string): boolean => {
+  // Collapse whitespace and check exact header words are present
+  const normalized = rawVisibleText.replace(/\s+/g, ' ').trim();
+  if (!normalized) return false;
+
+  // Must match all three Edexcel mark scheme table header labels
+  const hasHeader =
+    /\bquestion\s+number\b/i.test(normalized) &&
+    /\bscheme\b/i.test(normalized) &&
+    /\bmarks\b/i.test(normalized);
+  if (!hasHeader) return false;
+
+  // Remove at most one occurrence of each known header label
+  let remainder = normalized
+    .replace(/\bquestion\s+number\b/i, '')
+    .replace(/\bscheme\b/i, '')
+    .replace(/\bmarks\b/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  // If nothing remains, it is strictly a table header (e.g. Image 2)
+  if (!remainder) return true;
+
+  // Allow at most a single bare sub-question label like "2", "2(a)", or "2(a)(i)" (e.g. Image 1)
+  if (/^\d{1,2}(?:\s*\([a-zivx]{1,4}\))*$/i.test(remainder)) {
+    return true;
+  }
+
+  return false;
+};
+
+/**
+ * Strictly checks whether a short Edexcel IAL Math mark scheme page contains ONLY
+ * the table header ("Question Number | Scheme | Marks") and optionally a single
+ * empty sub-question label (e.g. "2(a)(i)") with NO images, NO curves, NO diagonal
+ * vector strokes, NO excessive line segments, and NO other text.
+ *
+ * Fails safe: returns false (keep page) on any error, unknown operator, or ambiguity.
+ */
+const isEmptyMarkSchemeHeaderPage = async (
+  arrayBuffer: ArrayBuffer,
+  pageNumber1Based: number,
+  cropBox: { x: number; y: number; width: number; height: number }
+): Promise<boolean> => {
+  let loadingTask: any = null;
+  try {
+    const { pdfjs, pdfGetDocumentOptions } = await import('./pdfjsConfig');
+    loadingTask = pdfjs.getDocument({
+      ...pdfGetDocumentOptions,
+      data: new Uint8Array(arrayBuffer.slice(0)),
+      verbosity: 0,
+    } as Parameters<typeof pdfjs.getDocument>[0]);
+
+    const pdfDoc = await loadingTask.promise;
+    const pdfPage = await pdfDoc.getPage(pageNumber1Based);
+    const OPS = pdfjs.OPS;
+
+    // 1. Check operator list for ANY image, shading, curve, diagonal line, or dense vector drawing
+    const opList = await pdfPage.getOperatorList();
+    const imageAndShadingOps = new Set<number>([
+      OPS.paintImageMaskXObject,
+      OPS.paintImageMaskXObjectGroup,
+      OPS.paintImageXObject,
+      OPS.paintInlineImageXObject,
+      OPS.paintInlineImageXObjectGroup,
+      OPS.paintImageXObjectRepeat,
+      OPS.paintImageMaskXObjectRepeat,
+      OPS.paintSolidColorImageMask,
+      OPS.shadingFill,
+      OPS.beginInlineImage,
+    ]);
+
+    let segmentCount = 0;
+    const fnArray: number[] = opList.fnArray;
+    const argsArray: any[] = opList.argsArray;
+
+    for (let i = 0; i < fnArray.length; i++) {
+      const fn = fnArray[i];
+      if (imageAndShadingOps.has(fn)) {
+        return false; // Contains raster image / mask / shading -> keep page
+      }
+
+      if (fn === OPS.curveTo || fn === OPS.curveTo2 || fn === OPS.curveTo3) {
+        return false; // Contains curve -> keep page
+      }
+
+      if (fn === OPS.rawFillPath) {
+        return false; // Non-standard filled vector path -> keep page
+      }
+
+      if (fn === OPS.constructPath) {
+        const args = argsArray[i];
+        if (!Array.isArray(args)) return false;
+
+        // pdf.js v5 format: [strokeOrFillOp, [Float32Array], minMax]
+        const pathContainer = args[1];
+        if (Array.isArray(pathContainer) && pathContainer[0] && typeof pathContainer[0].length === 'number') {
+          const path = pathContainer[0];
+          let idx = 0;
+          let lastX = 0;
+          let lastY = 0;
+          let hasLast = false;
+
+          while (idx < path.length) {
+            const subOp = path[idx++];
+            if (subOp === DRAW_OP_MOVE_TO) {
+              if (idx + 1 >= path.length) return false;
+              lastX = path[idx++];
+              lastY = path[idx++];
+              hasLast = true;
+            } else if (subOp === DRAW_OP_LINE_TO) {
+              if (idx + 1 >= path.length) return false;
+              const x = path[idx++];
+              const y = path[idx++];
+              if (hasLast) {
+                const dx = Math.abs(x - lastX);
+                const dy = Math.abs(y - lastY);
+                if (dx > AXIS_ALIGN_TOLERANCE && dy > AXIS_ALIGN_TOLERANCE) {
+                  return false; // Diagonal vector stroke -> keep page
+                }
+              }
+              lastX = x;
+              lastY = y;
+              hasLast = true;
+              segmentCount++;
+            } else if (subOp === DRAW_OP_CURVE_TO) {
+              return false; // Bezier curve -> keep page
+            } else if (subOp === DRAW_OP_CLOSE_PATH) {
+              hasLast = false;
+            } else {
+              return false; // Unknown sub-op -> fail safe, keep page
+            }
+          }
+        } else {
+          // Unexpected constructPath encoding -> fail safe, keep page
+          return false;
+        }
+
+        if (segmentCount > MAX_TABLE_BORDER_SEGMENTS) {
+          return false; // Too many vector segments for a plain table header -> keep page
+        }
+      }
+    }
+
+    // 2. Check visible text content (clipped to CropBox to ignore soft-cropped off-page text)
+    const textContent = await pdfPage.getTextContent({ includeMarkedContent: false });
+    const left = cropBox.x - 2;
+    const bottom = cropBox.y - 2;
+    const right = cropBox.x + cropBox.width + 2;
+    const top = cropBox.y + cropBox.height + 2;
+
+    const visibleParts: string[] = [];
+    for (const item of textContent.items as any[]) {
+      if (!item || typeof item.str !== 'string') continue;
+      const trimmed = item.str.trim();
+      if (!trimmed) continue;
+
+      const t = item.transform;
+      if (Array.isArray(t) && t.length >= 6) {
+        const tx = t[4];
+        const ty = t[5];
+        if (tx < left || tx > right || ty < bottom || ty > top) {
+          continue; // Outside visible crop region
+        }
+      }
+      visibleParts.push(trimmed);
+    }
+
+    return hasOnlyHeaderAndOptionalQuestionLabel(visibleParts.join(' '));
+  } catch (err) {
+    console.warn('[PDF Merge] Header-only page check failed; keeping page:', err);
+    return false;
+  } finally {
+    if (loadingTask && typeof loadingTask.destroy === 'function') {
+      try {
+        await loadingTask.destroy();
+      } catch {
+        // ignore cleanup error
+      }
+    }
+  }
+};
+
 export const generateMergedPDF = async (
   items: MergeItem[],
   typeLabel: 'Question' | 'Mark Scheme',
@@ -255,6 +448,12 @@ export const generateMergedPDF = async (
     (/edexcel/i.test(`${options?.title || ''} ${options?.subtitle || ''}`) &&
      /pure|mechanics|statistics|\bp[1-4]\b|\bm[1-3]\b|\bs\d+\b/i.test(`${options?.title || ''} ${options?.subtitle || ''} ${options?.subject || ''} ${options?.unit || ''}`))
   );
+
+  const normLevel = (options?.level || '').trim().toLowerCase();
+  const isIalMathMarkScheme =
+    typeLabel === 'Mark Scheme' &&
+    isEdexcelPureOrMech &&
+    !['igcse', 'o-level'].includes(normLevel);
 
   const fetchedItems = await Promise.all(items.map(async (item, i) => {
     const questionNumber = item.id.replace('q', '') || (i + 1);
@@ -359,11 +558,26 @@ export const generateMergedPDF = async (
       try {
         const pdf = await PDFDocument.load(arrayBuffer);
         const pages = pdf.getPages();
-        for (const page of pages) {
+        let skippedCount = 0;
+        for (let pIdx = 0; pIdx < pages.length; pIdx++) {
+          const page = pages[pIdx];
+          if (isIalMathMarkScheme) {
+            const cropBox = page.getCropBox();
+            const rot = ((page.getRotation().angle % 360) + 360) % 360;
+            const visibleHeight = rot === 90 || rot === 270 ? cropBox.width : cropBox.height;
+            if (visibleHeight < MAX_HEADER_ONLY_PAGE_HEIGHT) {
+              const isHeaderOnly = await isEmptyMarkSchemeHeaderPage(arrayBuffer, pIdx + 1, cropBox);
+              if (isHeaderOnly) {
+                skippedCount++;
+                console.log(`[PDF Merge] Skipping header-only MS page ${pIdx + 1} (height ${visibleHeight.toFixed(1)}pt) for question ${questionNumber}`);
+                continue;
+              }
+            }
+          }
           const { embedded, width, height } = await embedVisiblePage(mergedPdf, page);
           renderItems.push({ type: 'pdfPage', embedded, width, height, questionNumber });
         }
-        console.log(`[PDF Merge] Embedded ${pages.length} pages from PDF for question ${questionNumber}`);
+        console.log(`[PDF Merge] Embedded ${pages.length - skippedCount}/${pages.length} pages from PDF for question ${questionNumber}`);
       } catch (pdfError) {
         console.error(`[PDF Merge] Failed to load PDF for question ${questionNumber}:`, pdfError);
       }
@@ -491,8 +705,8 @@ export const generateMergedPDF = async (
     currentY = y - SPACING;
   };
 
-  if (isEdexcelPureOrMech) {
-    // For Edexcel IAL Pure Math & Mechanics past papers:
+  if (isEdexcelPureOrMech && typeLabel === 'Question') {
+    // For Edexcel IAL Pure Math & Mechanics question papers (NOT mark schemes):
     // Keep each question on its own page, and if that question takes up > 1/2 of its page, add an additional blank page.
     const questionGroups: { questionNumber: number | string; items: RenderItem[] }[] = [];
     for (const item of renderItems) {
