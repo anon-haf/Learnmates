@@ -1,19 +1,31 @@
 /** Pure helpers that keep AI marking honest: page labels, mark totals, and batching. */
 
-/** Questions marked per request. Larger papers are split so no single reply has to cover everything. */
-export const MARKING_BATCH_SIZE = 5;
+/** Questions marked per request when they are marked individually. A full paper always goes in one request. */
+export const MARKING_BATCH_SIZE = 4;
 
 export function splitIntoBatches<T>(items: T[], size = MARKING_BATCH_SIZE): T[][] {
   const batchCount = Math.ceil(items.length / size);
   const batches: T[][] = [];
   let offset = 0;
-  // Spread the remainder so 6 questions become 3 + 3, not 5 + 1.
+  // Spread the remainder so 5 questions become 3 + 2, not 4 + 1.
   for (let index = 0; index < batchCount; index += 1) {
     const count = Math.ceil((items.length - offset) / (batchCount - index));
     batches.push(items.slice(offset, offset + count));
     offset += count;
   }
   return batches;
+}
+
+/** What "Mark All" costs from the daily Nibras allowance. */
+export const MARK_ALL_CREDITS = 3;
+
+/**
+ * Shares the "Mark All" credits between its requests. Each request costs at least one, so
+ * more than three batches cost one credit each.
+ */
+export function splitMarkAllCredits(requestCount: number): number[] {
+  return Array.from({ length: requestCount }, (_, index) =>
+    Math.max(1, Math.floor(MARK_ALL_CREDITS / requestCount) + (index < MARK_ALL_CREDITS % requestCount ? 1 : 0)));
 }
 
 /** Runs `worker` over `items`, at most `limit` at a time. `worker` must handle its own errors. */

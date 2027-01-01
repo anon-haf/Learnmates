@@ -5,6 +5,7 @@ import {
   type StoredVectorPage,
   type StoredVectorAnnotations,
 } from './pdfVectorAnnotationStorage';
+import { loadDraft, removeDraft, removeExpiredDrafts, saveDraft } from './annotationDrafts';
 import { pdfStrokeWidthInCanvasPixels } from './pdfAnnotationMetrics';
 
 const DB_NAME = 'pdf-annotations';
@@ -35,11 +36,17 @@ function getDB(): Promise<IDBDatabase> {
 }
 
 
+/** Working on papers and questions: kept here while the tab is open, and as a one-day draft. */
 const temporaryStorage = new Map<string, StoredVectorAnnotations>();
+removeExpiredDrafts();
 
 export async function loadAnnotations(pdfUrl: string, storageMode: 'permanent' | 'temporary' = 'permanent'): Promise<StoredVectorAnnotations | null> {
   if (storageMode === 'temporary') {
-    return temporaryStorage.get(pdfUrl) || null;
+    const current = temporaryStorage.get(pdfUrl);
+    if (current) return current;
+    const draft = loadDraft(pdfUrl);
+    if (draft) temporaryStorage.set(pdfUrl, draft);
+    return draft;
   }
   try {
     const db = await getDB();
@@ -87,6 +94,7 @@ export async function saveAnnotations(
 
     if (storageMode === 'temporary') {
       temporaryStorage.set(pdfUrl, payload);
+      saveDraft(pdfUrl, payload);
       return;
     }
 
@@ -109,6 +117,7 @@ export async function saveAnnotations(
 export async function clearStoredAnnotations(pdfUrl: string, storageMode: 'permanent' | 'temporary' = 'permanent'): Promise<void> {
   if (storageMode === 'temporary') {
     temporaryStorage.delete(pdfUrl);
+    removeDraft(pdfUrl);
     return;
   }
   try {

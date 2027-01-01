@@ -1,5 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { authenticateAiChatRequest, authenticateTopicalExplanationRequest } from './_lib/ai-chat-auth.js';
+import { parseRequestCredits, releaseCredits, reserveCredits } from './_lib/nibras-credits.js';
 import { askStreamError, relayAskStream } from './_lib/ask-stream.js';
 
 const MAX_REQUEST_BYTES = 4.4 * 1024 * 1024;
@@ -151,25 +152,20 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }
     }
 
-    // Reserve one unit from the shared daily quota before doing any work. Testers are
+    // Take the credits from the shared daily quota before doing any work. Testers are
     // exempt, and cached explanations never reach this handler so they are never counted.
-    let reservedUsageDate: string | null = null;
+    let reservedUsageDates: string[] = [];
     if (auth.user && auth.supabase && auth.role !== 'tester') {
-      const { data: reservation, error: reserveError } = await auth.supabase.rpc('reserve_nibras_usage', {
-        p_user_id: auth.user.id,
-      });
-      if (reserveError) throw reserveError;
-
-      const reservationRow = Array.isArray(reservation) ? reservation[0] : reservation;
-      if (!reservationRow || reservationRow.allowed !== true) {
-        const limitValue = reservationRow?.limit_value ?? 15;
+      const credits = topicalAction === 'followup' ? parseRequestCredits(req.headers['x-learnmates-credits']) : 1;
+      const reservation = await reserveCredits(auth.supabase, auth.user.id, credits);
+      if (!reservation.allowed) {
         return res.status(429).json({
-          detail: `You have reached your daily Nibras limit of ${limitValue} requests. Your allowance resets at midnight UTC.`,
+          detail: reservation.available > 0
+            ? `This needs ${credits} Nibras credits and you have ${reservation.available} left today. Your allowance resets at midnight UTC.`
+            : `You have reached your daily Nibras limit of ${reservation.limit} requests. Your allowance resets at midnight UTC.`,
         });
       }
-      if (typeof reservationRow.reservation_date === 'string') {
-        reservedUsageDate = reservationRow.reservation_date;
-      }
+      reservedUsageDates = reservation.usageDates;
     }
 
     const controller = new AbortController();
@@ -285,14 +281,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       clearTimeout(timeoutId);
       // Refund the reservation if the request never produced a usable answer, so a
       // failed attempt does not consume part of the daily allowance.
-      if (reservedUsageDate && !reservationConsumed && auth.user && auth.supabase) {
-        const { error: releaseError } = await auth.supabase.rpc('release_nibras_usage', {
-          p_user_id: auth.user.id,
-          p_usage_date: reservedUsageDate,
-        });
-        if (releaseError) {
-          console.error('Could not refund the unused Nibras quota reservation:', releaseError.message);
-        }
+      if (!reservationConsumed && auth.user && auth.supabase) {
+        await releaseCredits(auth.supabase, auth.user.id, reservedUsageDates);
       }
     }
   } catch (err: unknown) {

@@ -51,7 +51,6 @@ import { formatCompactQuestionTitle, formatDifficultyLabel, getDifficultyBadgeCl
 import {
   ADMIN_JSXGRAPH_PROMPT,
   appendMarkSchemeTextToPrompt,
-  buildMcqCheckResult,
   buildTopicalCheckImages,
   buildTopicalExplanationImages,
   createTopicalExplanationCacheKey,
@@ -418,7 +417,6 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
   const { user: authUser } = useAuth();
   const { role: userRole } = useUserRole(authUser?.id);
   const isAdmin = userRole === 'admin';
-  const isAdminOrStaff = userRole === 'admin' || userRole === 'staff';
   const canBookmark = Boolean(authUser);
   const canExplainTopical = Boolean(authUser);
   const nibrasUsage = useNibrasUsage(canExplainTopical);
@@ -1275,31 +1273,10 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
   const getCheckCacheStorageKey = () => `quiz_check_results_${quizId || 'default'}`;
 
   const handleCheck = async (question: Question) => {
-    if (!isAdminOrStaff || checkingQuestionId) return;
+    if (!authUser || checkingQuestionId) return;
     setCheckError(null);
 
     const storageKey = getCheckCacheStorageKey();
-    const isMcq = question.isMcq ?? Boolean(question.mcqAnswer);
-    if (isMcq) {
-      const correctAnswer = question.mcqAnswer?.trim().toUpperCase();
-      if (!correctAnswer) {
-        setCheckError({
-          questionId: question.id,
-          message: 'The MCQ answer key is missing for this question.',
-        });
-        return;
-      }
-      const mcqResult = buildMcqCheckResult(selectedMcqOption, correctAnswer);
-      writeStoredCheckResult(storageKey, question.id, mcqResult);
-      setCheckResult({ questionId: question.id, answer: mcqResult });
-      if (!isLargeViewActive) {
-        window.requestAnimationFrame(() => {
-          explanationPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        });
-      }
-      return;
-    }
-
     const cachedAnswer = readStoredCheckResult(storageKey, question.id);
     if (cachedAnswer) {
       setCheckResult({ questionId: question.id, answer: cachedAnswer });
@@ -1556,12 +1533,11 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
     (currentQ.isMcq || currentQ.mcqAnswer || currentQ.markScheme) &&
     getTopicalAiSubject(currentQ)
   );
+  // Multiple-choice questions are checked as they are answered, so there is nothing to mark.
   const canCheckThisQuestion = Boolean(
-    isAdminOrStaff && currentQ && (
-      (currentQuestionIsMcq && Boolean(currentQ.mcqAnswer))
-      || (!currentQuestionIsMcq && Boolean(currentQuestionMarkSchemeUrl))
-    )
+    authUser && currentQ && !currentQuestionIsMcq && currentQuestionMarkSchemeUrl
   );
+  const shownAiTab = canCheckThisQuestion ? activeAiTab : 'explain';
 
   const renderAiToolsTabs = (compact = false) => {
     if (!currentQ) return null;
@@ -1574,7 +1550,7 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
             type="button"
             onClick={() => setActiveAiTab('explain')}
             className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
-              activeAiTab === 'explain'
+              shownAiTab === 'explain'
                 ? 'bg-blue-600 text-white'
                 : 'text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800'
             }`}
@@ -1587,7 +1563,7 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
               type="button"
               onClick={() => setActiveAiTab('check')}
               className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
-                activeAiTab === 'check'
+                shownAiTab === 'check'
                   ? 'bg-emerald-600 text-white'
                   : 'text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800'
               }`}
@@ -1608,7 +1584,7 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
         </div>
 
         <div className="flex items-center gap-1.5">
-          {activeAiTab === 'explain' && !currentExplanation && (
+          {shownAiTab === 'explain' && !currentExplanation && (
             <button
               type="button"
               disabled={isExplaining}
@@ -1619,7 +1595,7 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
               <span>{explainingQuestionId === currentQ.id ? 'Explaining…' : 'Explain'}</span>
             </button>
           )}
-          {activeAiTab === 'check' && canCheckThisQuestion && (
+          {shownAiTab === 'check' && canCheckThisQuestion && (
             <>
               <button
                 type="button"
@@ -1674,7 +1650,7 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
             compact
           />
         )}
-        {activeAiTab === 'check' && (
+        {shownAiTab === 'check' && (
           <>
             {checkingQuestionId === currentQ.id && (
               <div role="status" className="mt-3 flex items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-4 text-sm text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200">
@@ -1710,7 +1686,7 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
             )}
           </>
         )}
-        {activeAiTab === 'explain' && (
+        {shownAiTab === 'explain' && (
           <>
             {(explainingQuestionId === currentQ.id || isAskingFollowUp) && (
               <div role="status" className="mt-3 flex items-center gap-3 rounded-xl border border-blue-200 bg-blue-50 px-4 py-4 text-sm text-blue-800 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-200">

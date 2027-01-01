@@ -65,7 +65,9 @@ import {
   writeCachedCheckResult,
   type PreparedTopicalPayload,
 } from '../utils/topicalExplanation';
-import { runWithLimit, splitIntoBatches, verifyMarks } from '../utils/markingChecks';
+import NibrasUsageIndicator from '../components/NibrasUsageIndicator';
+import { fetchNibrasUsage, useNibrasUsage } from '../hooks/useNibrasUsage';
+import { MARK_ALL_CREDITS, runWithLimit, splitIntoBatches, splitMarkAllCredits, verifyMarks } from '../utils/markingChecks';
 import { getBranchFromMathUnit, isUnifiedMathLabel, readBranchFromHash } from '../utils/unifiedMathSubject';
 
 interface PaperEntry {
@@ -382,7 +384,6 @@ const PaperViewerPage: React.FC = () => {
   const { user: authUser } = useAuth();
   const { role: userRole } = useUserRole(authUser?.id);
   const isAdmin = userRole === 'admin';
-  const isAdminOrStaff = userRole === 'admin' || userRole === 'staff';
   const canBookmark = Boolean(authUser);
   const { preferGeneratedPastpapers, setPreferGeneratedPastpapers } = usePreferGeneratedPastpapers();
   const [paperSettingsOpen, setPaperSettingsOpen] = useState(false);
@@ -426,6 +427,9 @@ const PaperViewerPage: React.FC = () => {
   const [isMerging, setIsMerging] = useState(false);
   const [fullPaperPdfUrl, setFullPaperPdfUrl] = useState<string | null>(null);
   const [fullPaperMsUrl, setFullPaperMsUrl] = useState<string | null>(null);
+  // The merged paper is a blob with a new address on every load, so its annotations are saved
+  // under the paper itself. Real and generated papers have different pages.
+  const [fullPaperAnnotationKey, setFullPaperAnnotationKey] = useState('');
 
   // Annotation temp states
   const [annotations, setAnnotations] = useState<Record<string, string>>({});
@@ -531,13 +535,18 @@ const PaperViewerPage: React.FC = () => {
 
   const [fullMcqSelections, setFullMcqSelections] = useState<Record<number, string>>({});
   const [confirmRecheckAll, setConfirmRecheckAll] = useState(false);
+  const [markingNotice, setMarkingNotice] = useState<string | null>(null);
+  const nibrasUsage = useNibrasUsage(Boolean(authUser) && fullCheckPanelOpen);
+  const refreshNibrasUsage = nibrasUsage.refresh;
+  // Multiple-choice questions are checked as they are answered, so they have no mark button.
+  const markableCount = papers.filter(paper => !paper.mcqAnswer && !paper.isMCQ).length;
 
   const checkSinglePaperQuestion = useCallback(async (
     entry: PaperEntry,
     index: number,
     options?: { force?: boolean },
   ) => {
-    if (!isAdminOrStaff) return;
+    if (!authUser) return;
 
     if (entry.mcqAnswer) {
       const qNum = entry.questionNumber || 0;
@@ -590,7 +599,7 @@ const PaperViewerPage: React.FC = () => {
     try {
       const [questionAnnotations, fullPaperAnnotations] = await Promise.all([
         loadStoredQuestionAnnotations(entry.pdfUrl),
-        fullPaperPdfUrl ? loadStoredQuestionAnnotations(fullPaperPdfUrl) : Promise.resolve(null),
+        fullPaperPdfUrl ? loadStoredQuestionAnnotations(fullPaperAnnotationKey) : Promise.resolve(null),
       ]);
 
       if (!questionAnnotations && !fullPaperAnnotations) {
@@ -635,7 +644,7 @@ const PaperViewerPage: React.FC = () => {
         return next;
       });
     }
-  }, [fullMcqSelections, fullPaperPdfUrl, isAdmin, isAdminOrStaff, paperCheckStorageKey, papers, preferGeneratedPastpapers, toQuestionPayload]);
+  }, [authUser, fullMcqSelections, fullPaperAnnotationKey, fullPaperPdfUrl, isAdmin, paperCheckStorageKey, papers, preferGeneratedPastpapers, toQuestionPayload]);
 
   const explainSinglePaperQuestion = useCallback(async (entry: PaperEntry) => {
     if (explainingPaperQuestionId) return;
@@ -696,8 +705,9 @@ const PaperViewerPage: React.FC = () => {
   }, [explainingPaperQuestionId, isAdmin, toQuestionPayload]);
 
   const handleCheckAllPaperQuestions = useCallback(async (options?: { force?: boolean }) => {
-    if (!isAdminOrStaff || isCheckingAll || papers.length === 0) return;
+    if (!authUser || isCheckingAll || papers.length === 0) return;
     setFullCheckPanelOpen(true);
+    setMarkingNotice(null);
     setIsCheckingAll(true);
 
     try {
@@ -716,58 +726,64 @@ const PaperViewerPage: React.FC = () => {
       setFullCheckResults(readAllCheckResults(paperCheckStorageKey));
       setCheckResultsVersion(v => v + 1);
 
-      // Marks a few questions per request, two requests at a time. One reply covering a whole
-      // paper can run past the time limit, and then every question would be lost with it.
-      const markInBatches = async <T extends { entry: PaperEntry; index: number }>(
+      // Checked before anything is sent, so a paper is never left half marked.
+      const hasCredits = async (needed: number) => {
+        const usage = await fetchNibrasUsage().catch(() => null);
+        if (usage?.remaining === undefined || usage.remaining >= needed) return true;
+        setMarkingNotice(`Marking this paper uses ${needed} credits and you have ${usage.remaining} left today. Your allowance resets at midnight UTC.`);
+        return false;
+      };
+
+      // Marks the given questions in one request.
+      const markInOneRequest = async <T extends { entry: PaperEntry; index: number }>(
         items: T[],
-        prepare: (batch: T[]) => Promise<{
+        prepare: () => Promise<{
           sampleQuestion: Question;
           questionNumbers: number[];
           payload: PreparedTopicalPayload;
         }>,
+        credits: number,
       ) => {
-        await runWithLimit(splitIntoBatches(items), 2, async batch => {
-          const errors: Record<string, string> = {};
-          try {
-            const { sampleQuestion, questionNumbers, payload } = await prepare(batch);
-            const prompt = getBulkFullPaperCheckPrompt(sampleQuestion, questionNumbers, {
-              questionsAsText: Boolean(payload.questionPaperText),
-              questionTotals: payload.questionTotals,
-            });
-            const bulkAnswer = await requestTopicalCheck(sampleQuestion, prompt, payload.files, {
-              markSchemeText: payload.markSchemeText,
-              questionPaperText: payload.questionPaperText,
-            });
-            const parsedByNumber = parseBulkFullPaperCheckResults(bulkAnswer, questionNumbers, payload.questionTotals);
-            batch.forEach((item, position) => {
-              const result = parsedByNumber[questionNumbers[position]];
-              if (result) {
-                writeCachedCheckResult(paperCheckStorageKey, item.entry.pdfUrl, result);
-              } else {
-                errors[item.entry.pdfUrl] = `The AI response did not return a separate result for Q${questionNumbers[position]}.`;
-              }
-            });
-          } catch (batchError) {
-            const message = batchError instanceof Error && batchError.message === 'BULK_PAYLOAD_TOO_LARGE'
-              ? 'These questions and their mark schemes exceed the 4 MB upload limit for a single request.'
-              : batchError instanceof Error
-                ? batchError.message
-                : 'Could not check these questions.';
-            for (const item of batch) errors[item.entry.pdfUrl] = message;
-          }
-          // Show each batch as soon as it is done.
-          setFullCheckErrors(prev => ({ ...prev, ...errors }));
-          setFullCheckResults(readAllCheckResults(paperCheckStorageKey));
-          setCheckResultsVersion(v => v + 1);
-          setCheckingQuestionIds(prev => {
-            const next = new Set(prev);
-            for (const item of batch) next.delete(item.entry.pdfUrl);
-            return next;
+        const errors: Record<string, string> = {};
+        try {
+          const { sampleQuestion, questionNumbers, payload } = await prepare();
+          const prompt = getBulkFullPaperCheckPrompt(sampleQuestion, questionNumbers, {
+            questionsAsText: Boolean(payload.questionPaperText),
+            questionTotals: payload.questionTotals,
           });
+          const bulkAnswer = await requestTopicalCheck(sampleQuestion, prompt, payload.files, {
+            markSchemeText: payload.markSchemeText,
+            questionPaperText: payload.questionPaperText,
+            credits,
+          });
+          const parsedByNumber = parseBulkFullPaperCheckResults(bulkAnswer, questionNumbers, payload.questionTotals);
+          items.forEach((item, position) => {
+            const result = parsedByNumber[questionNumbers[position]];
+            if (result) {
+              writeCachedCheckResult(paperCheckStorageKey, item.entry.pdfUrl, result);
+            } else {
+              errors[item.entry.pdfUrl] = `The AI response did not return a separate result for Q${questionNumbers[position]}.`;
+            }
+          });
+        } catch (bulkError) {
+          const message = bulkError instanceof Error && bulkError.message === 'BULK_PAYLOAD_TOO_LARGE'
+            ? 'These questions and their mark schemes exceed the 4 MB upload limit for a single request.'
+            : bulkError instanceof Error
+              ? bulkError.message
+              : 'Could not check these questions.';
+          for (const item of items) errors[item.entry.pdfUrl] = message;
+        }
+        setFullCheckErrors(prev => ({ ...prev, ...errors }));
+        setFullCheckResults(readAllCheckResults(paperCheckStorageKey));
+        setCheckResultsVersion(v => v + 1);
+        setCheckingQuestionIds(prev => {
+          const next = new Set(prev);
+          for (const item of items) next.delete(item.entry.pdfUrl);
+          return next;
         });
       };
 
-      // 2. Full Paper mode: every annotated page of the merged paper goes with each batch.
+      // 2. Full Paper mode: strictly one request for the whole paper, no batches and no fallback.
       if (viewMode === 'full') {
         if (nonMcqQueue.length === 0) return;
 
@@ -786,7 +802,7 @@ const PaperViewerPage: React.FC = () => {
           return;
         }
 
-        const fullPaperAnnotations = await loadStoredQuestionAnnotations(fullPaperPdfUrl);
+        const fullPaperAnnotations = await loadStoredQuestionAnnotations(fullPaperAnnotationKey);
         if (!hasStoredAnnotations(fullPaperAnnotations) || !fullPaperAnnotations) {
           setQueueError('No annotations found on this full paper. Please write your working on the paper before checking.');
           return;
@@ -803,7 +819,7 @@ const PaperViewerPage: React.FC = () => {
             return next;
           });
         }
-        if (checkable.length === 0) return;
+        if (checkable.length === 0 || !await hasCredits(MARK_ALL_CREDITS)) return;
 
         setCheckingQuestionIds(new Set(checkable.map(item => item.entry.pdfUrl)));
         setFullCheckErrors(prev => {
@@ -814,23 +830,23 @@ const PaperViewerPage: React.FC = () => {
           return next;
         });
 
-        await markInBatches(checkable, async batch => {
-          const questionNumbers = batch.map(item => item.entry.questionNumber || (item.index + 1));
-          const sampleQuestion = toQuestionPayload(batch[0].entry);
+        await markInOneRequest(checkable, async () => {
+          const questionNumbers = checkable.map(item => item.entry.questionNumber || (item.index + 1));
+          const sampleQuestion = toQuestionPayload(checkable[0].entry);
           const payload = await buildBulkFullPaperCheckImages({
             fullPaperPdfUrl,
             fullPaperAnnotations,
-            markSchemeUrls: batch.map(item => item.entry.msUrl!),
+            markSchemeUrls: checkable.map(item => item.entry.msUrl!),
             questionNumbers,
-            questionUrls: batch.map(item => item.entry.pdfUrl),
+            questionUrls: checkable.map(item => item.entry.pdfUrl),
             sendPaperAsText: !preferGeneratedPastpapers,
           });
           return { sampleQuestion, questionNumbers, payload };
-        });
+        }, MARK_ALL_CREDITS);
         return;
       }
 
-      // 3. Individual Question mode: mark all uncached annotated questions.
+      // 3. Individual Question mode: mark all uncached annotated questions, a few per request.
       if (nonMcqQueue.length === 0) return;
 
       const checkable = nonMcqQueue.filter(item => Boolean(item.entry.msUrl));
@@ -874,6 +890,9 @@ const PaperViewerPage: React.FC = () => {
         setFullCheckErrors(prev => ({ ...prev, ...noAnnotationErrors }));
       }
       if (annotatedItems.length === 0) return;
+      const batches = splitIntoBatches(annotatedItems);
+      const batchCredits = splitMarkAllCredits(batches.length);
+      if (!await hasCredits(batchCredits.reduce((total, credits) => total + credits, 0))) return;
 
       setCheckingQuestionIds(new Set(annotatedItems.map(item => item.entry.pdfUrl)));
       setFullCheckErrors(prev => {
@@ -884,38 +903,46 @@ const PaperViewerPage: React.FC = () => {
         return next;
       });
 
-      await markInBatches(annotatedItems, async batch => {
-        const payload = await buildBulkIndividualPaperCheckImages(
-          batch.map(item => ({
-            question: toQuestionPayload(item.entry),
-            markSchemeUrl: item.entry.msUrl!,
-            annotations: item.annotations,
-            questionNumber: item.questionNumber,
-          })),
-          { sendPaperAsText: !preferGeneratedPastpapers },
-        );
-        return {
-          sampleQuestion: toQuestionPayload(batch[0].entry),
-          questionNumbers: batch.map(item => item.questionNumber),
-          payload,
-        };
+      await runWithLimit(batches, 2, async batch => {
+        await markInOneRequest(batch, async () => {
+          const payload = await buildBulkIndividualPaperCheckImages(
+            batch.map(item => ({
+              question: toQuestionPayload(item.entry),
+              markSchemeUrl: item.entry.msUrl!,
+              annotations: item.annotations,
+              questionNumber: item.questionNumber,
+            })),
+            { sendPaperAsText: !preferGeneratedPastpapers },
+          );
+          return {
+            sampleQuestion: toQuestionPayload(batch[0].entry),
+            questionNumbers: batch.map(item => item.questionNumber),
+            payload,
+          };
+        }, batchCredits[batches.indexOf(batch)]);
       });
     } finally {
       setIsCheckingAll(false);
+      void refreshNibrasUsage();
     }
-  }, [fullMcqSelections, fullPaperPdfUrl, isAdminOrStaff, isCheckingAll, paperCheckStorageKey, papers, preferGeneratedPastpapers, toQuestionPayload, viewMode]);
+  }, [authUser, fullMcqSelections, fullPaperAnnotationKey, fullPaperPdfUrl, isCheckingAll, paperCheckStorageKey, papers, preferGeneratedPastpapers, refreshNibrasUsage, toQuestionPayload, viewMode]);
 
   // Pressing "Mark All" when the paper already has marks re-checks every question, so
   // confirm first. The very first marking run starts straight away.
   const requestCheckAllPaperQuestions = useCallback(() => {
     if (isCheckingAll || papers.length === 0) return;
+    if (!authUser) {
+      setMarkingNotice('Sign in to mark your work with Nibras.');
+      setFullCheckPanelOpen(true);
+      return;
+    }
     const hasExistingMarks = Object.keys(readAllCheckResults(paperCheckStorageKey)).length > 0;
     if (hasExistingMarks) {
       setConfirmRecheckAll(true);
       return;
     }
     void handleCheckAllPaperQuestions({ force: true });
-  }, [handleCheckAllPaperQuestions, isCheckingAll, paperCheckStorageKey, papers.length]);
+  }, [authUser, handleCheckAllPaperQuestions, isCheckingAll, paperCheckStorageKey, papers.length]);
 
   const confirmRecheckAllQuestions = useCallback(() => {
     setConfirmRecheckAll(false);
@@ -1298,6 +1325,7 @@ const PaperViewerPage: React.FC = () => {
             kind: 'Q',
           });
           if (prebuiltQBlob) {
+            setFullPaperAnnotationKey(`full-paper:${fullPaperStorageKey}:real`);
             setFullPaperPdfUrl(URL.createObjectURL(prebuiltQBlob));
             return;
           }
@@ -1313,6 +1341,7 @@ const PaperViewerPage: React.FC = () => {
           unit,
           isFullPaper: true,
         });
+        setFullPaperAnnotationKey(`full-paper:${fullPaperStorageKey}:generated`);
         setFullPaperPdfUrl(URL.createObjectURL(qBlob));
       } catch (error) {
         console.error("Error generating question paper:", error);
@@ -1771,17 +1800,17 @@ const PaperViewerPage: React.FC = () => {
             <p className="text-gray-600 dark:text-gray-400 mt-1">{papers.length} questions</p>
           </div>
           <div className="flex flex-wrap items-center justify-end gap-2">
-            {isAdminOrStaff && papers.length > 0 && (
+            {markableCount > 0 && (
               <div className="inline-flex items-center gap-2">
                 <button
                   type="button"
                   onClick={requestCheckAllPaperQuestions}
                   disabled={isCheckingAll}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60 shadow-sm"
-                  title={`Mark all ${papers.length} questions in this paper`}
+                  title={`Mark all ${markableCount} questions in this paper (${MARK_ALL_CREDITS} credits)`}
                 >
                   <Check className="h-4 w-4" />
-                  <span>{isCheckingAll ? 'Marking All…' : `Mark All (${papers.length})`}</span>
+                  <span>{isCheckingAll ? 'Marking All…' : `Mark All (${markableCount}) · ${MARK_ALL_CREDITS} credits`}</span>
                 </button>
                 {totalPaperMark && (
                   <span className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${totalPaperMark.badgeClass}`}>
@@ -2272,6 +2301,7 @@ const PaperViewerPage: React.FC = () => {
                             surface="light"
                             pageBorder
                             pdfUrl={fullPaperViewerUrl}
+                            annotationKey={fullPaperViewerUrl === fullPaperPdfUrl ? fullPaperAnnotationKey : undefined}
                             type="pdf"
                             extraBlankPages={fullPaperBlankPagesByKey[activeFullPaperBlankKey] ?? 0}
                             sideBlankPages={fullPaperSideBlankPagesByKey[activeFullPaperBlankKey] ?? {}}
@@ -2353,7 +2383,17 @@ const PaperViewerPage: React.FC = () => {
                         isMcq: Boolean(p.mcqAnswer),
                         hasMarkScheme: Boolean(p.msUrl),
                       }))}
-                      canCheck={isAdminOrStaff}
+                      canCheck={markableCount > 0}
+                      notice={markingNotice}
+                      usageIndicator={authUser ? (
+                        <NibrasUsageIndicator
+                          usage={nibrasUsage.usage}
+                          loading={nibrasUsage.loading}
+                          error={nibrasUsage.error}
+                          onRetry={() => void refreshNibrasUsage()}
+                          compact
+                        />
+                      ) : null}
                       results={fullCheckResults}
                       errors={fullCheckErrors}
                       checkingIds={checkingQuestionIds}
@@ -2408,17 +2448,17 @@ const PaperViewerPage: React.FC = () => {
             )}
 
             <div className="col-start-2 row-start-1 ml-auto flex flex-wrap items-center justify-end gap-2 sm:col-start-3 sm:row-start-1 sm:gap-4">
-              {isAdminOrStaff && papers.length > 0 && (
+              {markableCount > 0 && (
                 <div className="inline-flex items-center gap-1.5">
                   <button
                     type="button"
                     onClick={requestCheckAllPaperQuestions}
                     disabled={isCheckingAll}
                     className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
-                    title={`Mark all ${papers.length} questions in this paper`}
+                    title={`Mark all ${markableCount} questions in this paper (${MARK_ALL_CREDITS} credits)`}
                   >
                     <Check className="h-3.5 w-3.5" />
-                    <span>{isCheckingAll ? 'Marking…' : 'Mark All'}</span>
+                    <span>{isCheckingAll ? 'Marking…' : `Mark All · ${MARK_ALL_CREDITS} credits`}</span>
                   </button>
                   {totalPaperMark && (
                     <span className={`rounded-md border px-2 py-1 text-xs font-semibold ${totalPaperMark.badgeClass}`}>
@@ -2555,6 +2595,7 @@ const PaperViewerPage: React.FC = () => {
                 pdfUrl={viewMode === 'single'
                   ? (currentPdf?.pdfUrl || '')
                   : (fullPaperPdfUrl || '')}
+                annotationKey={viewMode === 'full' && fullPaperPdfUrl ? fullPaperAnnotationKey : undefined}
                 initialZoom={largeViewZoom}
                 onZoomChange={setLargeViewZoom}
                 type="pdf"
@@ -2967,7 +3008,17 @@ const PaperViewerPage: React.FC = () => {
                       isMcq: Boolean(p.mcqAnswer),
                       hasMarkScheme: Boolean(p.msUrl),
                     }))}
-                    canCheck={isAdminOrStaff}
+                    canCheck={markableCount > 0}
+                      notice={markingNotice}
+                      usageIndicator={authUser ? (
+                        <NibrasUsageIndicator
+                          usage={nibrasUsage.usage}
+                          loading={nibrasUsage.loading}
+                          error={nibrasUsage.error}
+                          onRetry={() => void refreshNibrasUsage()}
+                          compact
+                        />
+                      ) : null}
                     results={fullCheckResults}
                     errors={fullCheckErrors}
                     checkingIds={checkingQuestionIds}
@@ -3020,7 +3071,7 @@ const PaperViewerPage: React.FC = () => {
                 </div>
                 <h3 className="text-base font-semibold text-gray-900 dark:text-gray-100">Re-check all questions?</h3>
                 <p className="text-sm leading-relaxed text-gray-600 dark:text-gray-300">
-                  Every question in this paper will be re-marked and the existing marks replaced. This can't be undone.
+                  Every question in this paper will be re-marked and the existing marks replaced. This uses {MARK_ALL_CREDITS} credits and can't be undone.
                 </p>
                 <div className="mt-1 flex w-full gap-3">
                   <button

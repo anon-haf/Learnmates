@@ -9,6 +9,35 @@ export interface NibrasUsage {
   remaining?: number;
 }
 
+/** Loads today's usage for the signed-in user. */
+export async function fetchNibrasUsage(): Promise<NibrasUsage> {
+  const { data: { session }, error: sessionError } = await supabase.auth.getSession();
+  if (sessionError) throw sessionError;
+  if (!session?.access_token) throw new Error('Your session has expired. Please sign in again.');
+
+  const response = await fetch('/api/ask', {
+    headers: { Authorization: `Bearer ${session.access_token}` },
+  });
+  const payload: unknown = await response.json();
+  const responseObject = typeof payload === 'object' && payload !== null
+    ? payload as { exempt?: unknown; used?: unknown; limit?: unknown; remaining?: unknown; detail?: unknown }
+    : null;
+  if (!response.ok) {
+    const detail = typeof responseObject?.detail === 'string' ? responseObject.detail : 'Could not load your AI usage.';
+    throw new Error(detail);
+  }
+  if (!responseObject || typeof responseObject.exempt !== 'boolean') {
+    throw new Error('The AI usage response was invalid.');
+  }
+
+  if (responseObject.exempt) return { exempt: true };
+  const { used, limit, remaining } = responseObject;
+  if (typeof used !== 'number' || typeof limit !== 'number' || typeof remaining !== 'number') {
+    throw new Error('The AI usage response was invalid.');
+  }
+  return { exempt: false, used, limit, remaining };
+}
+
 export function useNibrasUsage(enabled = true) {
   const { user } = useAuth();
   const [usage, setUsage] = useState<NibrasUsage | null>(null);
@@ -26,34 +55,7 @@ export function useNibrasUsage(enabled = true) {
     setLoading(true);
     setError(null);
     try {
-      const { data: { session }, error: sessionError } = await supabase.auth.getSession();
-      if (sessionError) throw sessionError;
-      if (!session?.access_token) throw new Error('Your session has expired. Please sign in again.');
-
-      const response = await fetch('/api/ask', {
-        headers: { Authorization: `Bearer ${session.access_token}` },
-      });
-      const payload: unknown = await response.json();
-      const responseObject = typeof payload === 'object' && payload !== null
-        ? payload as { exempt?: unknown; used?: unknown; limit?: unknown; remaining?: unknown; detail?: unknown }
-        : null;
-      if (!response.ok) {
-        const detail = typeof responseObject?.detail === 'string' ? responseObject.detail : 'Could not load your AI usage.';
-        throw new Error(detail);
-      }
-      if (!responseObject || typeof responseObject.exempt !== 'boolean') {
-        throw new Error('The AI usage response was invalid.');
-      }
-
-      if (responseObject.exempt) {
-        setUsage({ exempt: true });
-      } else {
-        const { used, limit, remaining } = responseObject;
-        if (typeof used !== 'number' || typeof limit !== 'number' || typeof remaining !== 'number') {
-          throw new Error('The AI usage response was invalid.');
-        }
-        setUsage({ exempt: false, used, limit, remaining });
-      }
+      setUsage(await fetchNibrasUsage());
     } catch (usageError: unknown) {
       console.error('Could not load Nibras usage:', usageError);
       setUsage(null);

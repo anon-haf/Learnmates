@@ -75,6 +75,7 @@ import {
   saveAnnotations,
   StoredAnnotationPage,
 } from '../utils/pdfIndexedDBStorage';
+import { canKeepDraft, hasUnsavedDraft } from '../utils/annotationDrafts';
 import { useMeaningfulReadTracker } from '../hooks/useMeaningfulReadTracker';
 import { useEngagement } from '../context/EngagementContext';
 import { downloadFileWithXP, logDownload, formatResourceUrl } from '../utils/awardDownloadXP';
@@ -121,6 +122,8 @@ export interface UniversalDocumentViewerProps {
   pageBorder?: boolean;
 
   pdfUrl: string;
+  /** Identifies the saved annotations when `pdfUrl` is a temporary address that changes on every load. */
+  annotationKey?: string;
   /** Optional initial zoom percentage (e.g. 100). */
   initialZoom?: number;
   /** Called immediately whenever the zoom percentage changes. */
@@ -420,6 +423,7 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
   surface = 'dark',
   pageBorder = false,
   pdfUrl,
+  annotationKey = pdfUrl,
   initialZoom,
   onZoomChange,
   fileName = 'document.pdf',
@@ -1453,7 +1457,7 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
       }
 
       const storageMode = mode === 'inline' ? 'temporary' : 'permanent';
-      const stored = await loadAnnotations(pdfUrl, storageMode);
+      const stored = await loadAnnotations(annotationKey, storageMode);
       if (cancelled) return;
 
       let pages: Record<number, StoredAnnotationPage> = {};
@@ -1483,10 +1487,11 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [pdfUrl, mode, savedAnnotation, readOnly, resetAnnotationHistory, resetCache, markSaved]);
+  }, [pdfUrl, annotationKey, mode, savedAnnotation, readOnly, resetAnnotationHistory, resetCache, markSaved]);
 
   useEffect(() => {
-    if (!isDirty) return;
+    // Inline documents are saved as the page closes instead (see below).
+    if (!isDirty || mode === 'inline') return;
 
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
       e.preventDefault();
@@ -1495,7 +1500,7 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
 
     window.addEventListener('beforeunload', handleBeforeUnload);
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
-  }, [isDirty]);
+  }, [isDirty, mode]);
 
   useEffect(() => {
     if (readOnly) return;
@@ -2008,7 +2013,7 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
     // the await would drop any stroke drawn while the save was running.
     markSaved(pages);
     try {
-      await saveAnnotations(pdfUrl, pages, storageMode);
+      await saveAnnotations(annotationKey, pages, storageMode);
     } catch (error) {
       console.error('Failed to save PDF annotations:', error);
       markUnsaved(Object.keys(pages).map(Number));
@@ -2033,7 +2038,36 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
         onSaveAnnotation(dataUrl);
       }
     }
-  }, [exportAll, markSaved, markUnsaved, pdfUrl, mode]);
+  }, [exportAll, markSaved, markUnsaved, annotationKey, mode]);
+
+  // Save inline working at once when the page is refreshed, closed or sent to the background.
+  // Ask before leaving only when it could not be saved.
+  useEffect(() => {
+    if (mode !== 'inline' || readOnly) return;
+
+    const saveNow = () => {
+      if (isDirty) void persistAnnotations();
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') saveNow();
+    };
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      saveNow();
+      if (hasUnsavedDraft(annotationKey) || (isDirty && !canKeepDraft(annotationKey))) {
+        event.preventDefault();
+        event.returnValue = '';
+      }
+    };
+
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    window.addEventListener('pagehide', saveNow);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+      window.removeEventListener('pagehide', saveNow);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [annotationKey, isDirty, mode, persistAnnotations, readOnly]);
 
   // Auto-save only when idle — never during an active stroke (export blocks the main thread)
   useEffect(() => {
@@ -2100,12 +2134,12 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
   useEffect(() => {
     const handleFlush = (event: Event) => {
       const detail = (event as CustomEvent<{ pdfUrl: string; promises: Promise<void>[] }>).detail;
-      if (!detail || detail.pdfUrl !== pdfUrl || !isDirty) return;
+      if (!detail || detail.pdfUrl !== annotationKey || !isDirty) return;
       detail.promises.push(persistAnnotations());
     };
     window.addEventListener('learnmates:flush-pdf-annotations', handleFlush);
     return () => window.removeEventListener('learnmates:flush-pdf-annotations', handleFlush);
-  }, [pdfUrl, isDirty, persistAnnotations]);
+  }, [annotationKey, isDirty, persistAnnotations]);
 
   const completeExit = useCallback(() => {
     setShowSaveDialog(false);

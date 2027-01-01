@@ -1462,7 +1462,14 @@ export async function requestTopicalCheck(
   question: Question,
   prompt: string,
   files: File[],
-  options?: { action?: 'generate' | 'followup'; cacheKey?: string; markSchemeText?: string; questionPaperText?: string },
+  options?: {
+    action?: 'generate' | 'followup';
+    cacheKey?: string;
+    markSchemeText?: string;
+    questionPaperText?: string;
+    /** Daily Nibras credits this request uses. Default 1. */
+    credits?: number;
+  },
 ): Promise<string> {
   const { data: { session } } = await supabase.auth.getSession();
   if (!session?.access_token) {
@@ -1487,6 +1494,7 @@ export async function requestTopicalCheck(
     'X-Learnmates-Feature': 'topical-explanation',
     'X-Learnmates-Topical-Action': action,
   };
+  if (options?.credits) headers['X-Learnmates-Credits'] = String(options.credits);
   if (action === 'generate' && options?.cacheKey) {
     headers['X-Learnmates-Topical-Cache-Key'] = options.cacheKey;
     if (question.questionContent) {
