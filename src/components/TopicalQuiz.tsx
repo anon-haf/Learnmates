@@ -68,7 +68,7 @@ import {
   writeCachedCheckResult as writeStoredCheckResult,
   type PreparedTopicalPayload,
 } from '../utils/topicalExplanation';
-import { verifyMarks } from '../utils/markingChecks';
+import { MARK_ALL_CREDITS, verifyMarks } from '../utils/markingChecks';
 
 export interface Question {
   id: string;
@@ -180,6 +180,8 @@ interface SingleQuizProps {
   largeViewStatus?: React.ReactNode;
   isPastPaper?: boolean;
   onCheckAll?: () => void;
+  /** True once this paper has stored marks, so "Mark All" would mark it again. */
+  hasPaperMarks?: boolean;
   isCheckingAll?: boolean;
   checkResultsVersion?: number;
 }
@@ -1277,7 +1279,9 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
     setCheckError(null);
 
     const storageKey = getCheckCacheStorageKey();
-    const cachedAnswer = readStoredCheckResult(storageKey, question.id);
+    // With a result already on screen the button says Re-mark, which marks the work again.
+    const previousResult = checkResult?.questionId === question.id ? checkResult : null;
+    const cachedAnswer = previousResult ? null : readStoredCheckResult(storageKey, question.id);
     if (cachedAnswer) {
       setCheckResult({ questionId: question.id, answer: cachedAnswer });
       if (!isLargeViewActive) {
@@ -1323,6 +1327,7 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
           questionId: question.id,
           message: 'No annotations found on this question. Please write your working on the question paper before checking.',
         });
+        setCheckResult(previousResult);
         return;
       }
 
@@ -1347,6 +1352,8 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : 'Could not check your annotated work. Please try again.';
       setCheckError({ questionId: question.id, message });
+      // The earlier mark is still stored, so keep showing it.
+      setCheckResult(previousResult);
     } finally {
       setCheckingQuestionId(null);
     }
@@ -1390,6 +1397,7 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
 
   const checkResultsVersion = !isQuizMenu && 'checkResultsVersion' in props ? props.checkResultsVersion : undefined;
   const onCheckAllProp = !isQuizMenu && 'onCheckAll' in props ? props.onCheckAll : undefined;
+  const hasPaperMarks = !isQuizMenu && 'hasPaperMarks' in props ? Boolean(props.hasPaperMarks) : false;
   const isCheckingAllProp = !isQuizMenu && 'isCheckingAll' in props ? Boolean(props.isCheckingAll) : false;
 
   useEffect(() => {
@@ -1613,7 +1621,7 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
                   onClick={onCheckAllProp}
                   className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-600/15 px-2.5 py-1 text-xs font-semibold text-emerald-700 hover:bg-emerald-600/25 disabled:cursor-not-allowed disabled:opacity-60 dark:text-emerald-300"
                 >
-                  <span>{isCheckingAllProp ? 'Marking All…' : 'Mark All'}</span>
+                  <span>{isCheckingAllProp ? 'Marking All…' : `${hasPaperMarks ? 'Re-mark All' : 'Mark All'} · ${MARK_ALL_CREDITS} credits`}</span>
                 </button>
               )}
             </>

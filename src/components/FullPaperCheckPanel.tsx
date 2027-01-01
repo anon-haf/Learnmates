@@ -100,6 +100,7 @@ const FullPaperCheckPanel: React.FC<FullPaperCheckPanelProps> = ({
     });
   };
 
+  const markAllLabel = questions.some(q => !q.isMcq && results[q.id]) ? 'Re-mark All' : 'Mark All';
   const isDark = surface === 'dark';
 
   return (
@@ -139,7 +140,7 @@ const FullPaperCheckPanel: React.FC<FullPaperCheckPanelProps> = ({
               ) : (
                 <>
                   <Check className="h-3.5 w-3.5" />
-                  <span>Mark All · {MARK_ALL_CREDITS} credits</span>
+                  <span>{markAllLabel} · {MARK_ALL_CREDITS} credits</span>
                 </>
               )}
             </button>
@@ -431,7 +432,7 @@ const FullPaperCheckPanel: React.FC<FullPaperCheckPanelProps> = ({
                   )}
                   {!isChecking && !error && !parsed && (
                     <p className={isDark ? 'text-gray-400' : 'text-gray-500 dark:text-gray-400'}>
-                      {onCheckOne ? `Click Mark or Mark All to grade ${qLabel}.` : `Click Mark All above to grade ${qLabel}.`}
+                      {onCheckOne ? `Click Mark or ${markAllLabel} to grade ${qLabel}.` : `Click ${markAllLabel} above to grade ${qLabel}.`}
                     </p>
                   )}
                 </div>

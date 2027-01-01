@@ -540,6 +540,8 @@ const PaperViewerPage: React.FC = () => {
   const refreshNibrasUsage = nibrasUsage.refresh;
   // Multiple-choice questions are checked as they are answered, so they have no mark button.
   const markableCount = papers.filter(paper => !paper.mcqAnswer && !paper.isMCQ).length;
+  const hasPaperMarks = papers.some(paper => !paper.mcqAnswer && Boolean(fullCheckResults[paper.pdfUrl]));
+  const markAllLabel = hasPaperMarks ? 'Re-mark All' : 'Mark All';
 
   const checkSinglePaperQuestion = useCallback(async (
     entry: PaperEntry,
@@ -936,13 +938,12 @@ const PaperViewerPage: React.FC = () => {
       setFullCheckPanelOpen(true);
       return;
     }
-    const hasExistingMarks = Object.keys(readAllCheckResults(paperCheckStorageKey)).length > 0;
-    if (hasExistingMarks) {
+    if (hasPaperMarks) {
       setConfirmRecheckAll(true);
       return;
     }
     void handleCheckAllPaperQuestions({ force: true });
-  }, [authUser, handleCheckAllPaperQuestions, isCheckingAll, paperCheckStorageKey, papers.length]);
+  }, [authUser, handleCheckAllPaperQuestions, hasPaperMarks, isCheckingAll, papers.length]);
 
   const confirmRecheckAllQuestions = useCallback(() => {
     setConfirmRecheckAll(false);
@@ -1807,10 +1808,10 @@ const PaperViewerPage: React.FC = () => {
                   onClick={requestCheckAllPaperQuestions}
                   disabled={isCheckingAll}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60 shadow-sm"
-                  title={`Mark all ${markableCount} questions in this paper (${MARK_ALL_CREDITS} credits)`}
+                  title={`${markAllLabel}: ${markableCount} questions in this paper (${MARK_ALL_CREDITS} credits)`}
                 >
                   <Check className="h-4 w-4" />
-                  <span>{isCheckingAll ? 'Marking All…' : `Mark All (${markableCount}) · ${MARK_ALL_CREDITS} credits`}</span>
+                  <span>{isCheckingAll ? 'Marking All…' : `${markAllLabel} (${markableCount}) · ${MARK_ALL_CREDITS} credits`}</span>
                 </button>
                 {totalPaperMark && (
                   <span className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${totalPaperMark.badgeClass}`}>
@@ -2035,6 +2036,7 @@ const PaperViewerPage: React.FC = () => {
                 isPastPaper
                 quizId={`paper_${fullPaperStorageKey}`}
                 onCheckAll={requestCheckAllPaperQuestions}
+                hasPaperMarks={hasPaperMarks}
                 isCheckingAll={isCheckingAll}
                 checkResultsVersion={checkResultsVersion}
                 largeViewActive={showLargeView}
@@ -2455,10 +2457,10 @@ const PaperViewerPage: React.FC = () => {
                     onClick={requestCheckAllPaperQuestions}
                     disabled={isCheckingAll}
                     className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-2.5 sm:px-3 py-1.5 text-xs sm:text-sm font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
-                    title={`Mark all ${markableCount} questions in this paper (${MARK_ALL_CREDITS} credits)`}
+                    title={`${markAllLabel}: ${markableCount} questions in this paper (${MARK_ALL_CREDITS} credits)`}
                   >
                     <Check className="h-3.5 w-3.5" />
-                    <span>{isCheckingAll ? 'Marking…' : `Mark All · ${MARK_ALL_CREDITS} credits`}</span>
+                    <span>{isCheckingAll ? 'Marking…' : `${markAllLabel} · ${MARK_ALL_CREDITS} credits`}</span>
                   </button>
                   {totalPaperMark && (
                     <span className={`rounded-md border px-2 py-1 text-xs font-semibold ${totalPaperMark.badgeClass}`}>
@@ -3069,7 +3071,7 @@ const PaperViewerPage: React.FC = () => {
                 <div className="flex h-12 w-12 items-center justify-center rounded-full bg-emerald-100 dark:bg-emerald-900/30">
                   <Sparkles className="h-6 w-6 text-emerald-600 dark:text-emerald-400" />
                 </div>
-                <h3 className="text-base font-semibold text-gray-900 dark:text-gray-100">Re-check all questions?</h3>
+                <h3 className="text-base font-semibold text-gray-900 dark:text-gray-100">Re-mark all questions?</h3>
                 <p className="text-sm leading-relaxed text-gray-600 dark:text-gray-300">
                   Every question in this paper will be re-marked and the existing marks replaced. This uses {MARK_ALL_CREDITS} credits and can't be undone.
                 </p>
@@ -3086,7 +3088,7 @@ const PaperViewerPage: React.FC = () => {
                     onClick={confirmRecheckAllQuestions}
                     className="flex-1 rounded-xl bg-emerald-600 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-emerald-700"
                   >
-                    Re-check All
+                    Re-mark All
                   </button>
                 </div>
               </div>
