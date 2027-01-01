@@ -22,6 +22,44 @@ export const pdfDocumentOptions: NonNullable<DocumentProps['options']> = {
   disableStream: false,
 };
 
+let sharedWorker: InstanceType<typeof pdfjs.PDFWorker> | null = null;
+
+/**
+ * One pdf.js worker for every viewer. By default each document starts its own,
+ * re-parsing the 1 MB worker script whenever a question is opened or changed.
+ */
+function getSharedPdfWorker() {
+  if (!sharedWorker || sharedWorker.destroyed) {
+    sharedWorker = new pdfjs.PDFWorker();
+  }
+  return sharedWorker;
+}
+
+type ViewerDocumentOptions = NonNullable<DocumentProps['options']>;
+const viewerOptions = new Map<boolean, ViewerDocumentOptions>();
+
+/**
+ * Options for UniversalDocumentViewer. The returned object is stable, since
+ * react-pdf reloads the document whenever its identity changes.
+ *
+ * With `onDemand`, pdf.js fetches only the byte ranges behind the pages being
+ * shown. Servers without range support still get one ordinary full download.
+ */
+export function getViewerDocumentOptions(onDemand: boolean): ViewerDocumentOptions {
+  const worker = getSharedPdfWorker();
+  const existing = viewerOptions.get(onDemand);
+  if (existing && existing.worker === worker) return existing;
+  const options: ViewerDocumentOptions = {
+    ...pdfDocumentOptions,
+    worker,
+    ...(onDemand
+      ? { disableAutoFetch: true, disableStream: true, rangeChunkSize: 262144 }
+      : {}),
+  };
+  viewerOptions.set(onDemand, options);
+  return options;
+}
+
 /** Same options for direct pdfjs.getDocument() calls (MediaViewer, thumbnails, etc.). */
 export const pdfGetDocumentOptions: any = {
   ...pdfDocumentOptions,

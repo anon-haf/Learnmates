@@ -1,5 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { authenticateAiChatRequest, authenticateTopicalExplanationRequest } from './_lib/ai-chat-auth.js';
+import { askStreamError, relayAskStream } from './_lib/ask-stream.js';
 
 const MAX_REQUEST_BYTES = 4.4 * 1024 * 1024;
 const UPSTREAM_TIMEOUT_MS = 115_000;
@@ -182,6 +183,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         'X-API-Key': apiKey,
       };
       if (visitorIp) headers['X-Real-IP'] = visitorIp;
+      // Only chat answers are streamed; marking and explanations stay as one response.
+      if (!isTopicalExplanation && req.headers.accept?.includes('text/event-stream')) {
+        headers.Accept = 'text/event-stream';
+      }
       const requestBodyBuffer = new ArrayBuffer(requestBody.length);
       new Uint8Array(requestBodyBuffer).set(requestBody);
 
@@ -195,8 +200,40 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       });
       console.info('Ask proxy upstream response', { status: upstream.status });
 
-      const body = await upstream.text();
       const responseContentType = upstream.headers.get('content-type');
+      if (upstream.ok && upstream.body && responseContentType?.includes('text/event-stream')) {
+        // Once the headers are sent, problems can only be reported inside the stream.
+        res.writeHead(200, {
+          'Content-Type': responseContentType,
+          'Cache-Control': 'no-cache, no-transform',
+          'X-Accel-Buffering': 'no',
+        });
+        const progress = { sawText: false, finished: false };
+        let browserLeft = false;
+        const handleClose = () => {
+          browserLeft = true;
+          controller.abort();
+        };
+        res.on('close', handleClose);
+        try {
+          await relayAskStream(upstream.body, chunk => { res.write(chunk); }, progress);
+        } catch (streamError: unknown) {
+          if (!browserLeft) {
+            console.error('Ask proxy stream was interrupted:', streamError);
+            res.write(askStreamError(controller.signal.aborted
+              ? 'Tutor service timed out. Please try again.'
+              : 'Tutor temporarily unavailable. Please try again.'));
+          }
+        } finally {
+          res.off('close', handleClose);
+        }
+        // A student who leaves part way has still used an answer; a failed answer is refunded.
+        reservationConsumed = progress.finished || (browserLeft && progress.sawText);
+        res.end();
+        return;
+      }
+
+      const body = await upstream.text();
       let responseAnswer: string | null = null;
       if (upstream.ok) {
         try {

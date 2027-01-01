@@ -63,6 +63,13 @@ interface PdfDrawablePageProps {
    */
   fillContainer?: boolean;
   pdfCacheKey?: string;
+  /** Height/width guess used for layout until the page reports its real size. */
+  estimatedAspect?: number;
+  /**
+   * True when something other than the drawing tools may write to the ink layer
+   * (ruler traces, undo/redo). Pages without ink skip that layer otherwise.
+   */
+  inkLayerNeeded?: boolean;
   drawingEnabled?: boolean;
   drawTool?: DrawTool;
   penColor?: string;
@@ -387,6 +394,8 @@ const PdfDrawablePageInner: React.FC<PdfDrawablePageProps> = ({
   pageBorder = false,
   fillContainer = false,
   pdfCacheKey,
+  estimatedAspect = A4_ASPECT,
+  inkLayerNeeded = false,
   drawingEnabled = false,
   drawTool = 'pen',
   penColor = '#000000',
@@ -472,8 +481,10 @@ const PdfDrawablePageInner: React.FC<PdfDrawablePageProps> = ({
   const hasRenderedPdf = renderedPdfIdentity === pdfIdentity;
   const renderIdentityRef = useRef(renderIdentity);
   renderIdentityRef.current = renderIdentity;
+  const estimatedAspectRef = useRef(estimatedAspect);
+  estimatedAspectRef.current = estimatedAspect;
   const [pageHeight, setPageHeight] = useState(() =>
-    pageWidth * (isBlankPage ? blankPageAspect : A4_ASPECT)
+    pageWidth * (isBlankPage ? blankPageAspect : estimatedAspect)
   );
   // On-screen height of the whitespace below the page that should also be
   // drawable (inline mode only). Kept in screen pixels so it can be added to
@@ -587,7 +598,7 @@ const PdfDrawablePageInner: React.FC<PdfDrawablePageProps> = ({
   }, [getRestoredAnnotation, restoredAnnotation]);
 
   useEffect(() => {
-    setPageHeight(pageWidth * (isBlankPage ? blankPageAspect : A4_ASPECT));
+    setPageHeight(pageWidth * (isBlankPage ? blankPageAspect : estimatedAspectRef.current));
     drawCtxRef.current = null;
     liveCtxRef.current = null;
     appliedRestoreKeyRef.current = null;
@@ -684,11 +695,15 @@ const PdfDrawablePageInner: React.FC<PdfDrawablePageProps> = ({
     // otherwise let it size naturally to the rendered PDF.
     container.style.height = extra > 0 ? `${containerLayoutHeight}px` : '';
 
-    const syncCanvas = (canvas: HTMLCanvasElement) => {
+    // Each ink layer is as large as the page raster (~24 MB), so only allocate
+    // the ones that can be drawn on. Most pages are just being read.
+    const syncCanvas = (canvas: HTMLCanvasElement, allocate: boolean) => {
       let resized = false;
-      if (canvas.width !== bufferWidth || canvas.height !== bufferHeight) {
-        canvas.width = bufferWidth;
-        canvas.height = bufferHeight;
+      const targetWidth = allocate ? bufferWidth : 1;
+      const targetHeight = allocate ? bufferHeight : 1;
+      if (canvas.width !== targetWidth || canvas.height !== targetHeight) {
+        canvas.width = targetWidth;
+        canvas.height = targetHeight;
         resized = true;
       }
       canvas.style.top = `${pdfCanvas.offsetTop}px`;
@@ -697,22 +712,27 @@ const PdfDrawablePageInner: React.FC<PdfDrawablePageProps> = ({
       canvas.style.height = `${containerLayoutHeight}px`;
       // Remember the real page-raster region so stroke scaling and undo/redo
       // stay tied to the page rather than the taller overlay canvas.
-      setCanvasPageBuffer(canvas, pageBuffer.width, pageBuffer.height);
+      if (allocate) setCanvasPageBuffer(canvas, pageBuffer.width, pageBuffer.height);
       return resized;
     };
 
-    if (syncCanvas(overlay)) {
+    const stored =
+      getRestoredAnnotationRef.current?.() ?? restoredAnnotationRef.current;
+    const hasInk = Boolean(stored && (stored.actions.length > 0 || stored.rasterFallback));
+    if (syncCanvas(overlay, drawingEnabled || inkLayerNeeded || hasInk)) {
       drawCtxRef.current = null;
       appliedRestoreKeyRef.current = null;
     }
     const live = liveCanvasRef.current;
-    if (live && syncCanvas(live)) {
+    if (live && syncCanvas(live, drawingEnabled)) {
       liveCtxRef.current = null;
     }
   }, [
     displayWidth,
+    drawingEnabled,
     extraDrawHeight,
     fillContainer,
+    inkLayerNeeded,
     onPageAspectMeasured,
     pageNumber,
     pageWidth,
@@ -763,7 +783,9 @@ const PdfDrawablePageInner: React.FC<PdfDrawablePageProps> = ({
       const canvas = containerRef.current?.querySelector(
         'canvas.react-pdf__Page__canvas'
       ) as HTMLCanvasElement | null;
-      if (!canvas || !pageRenderCacheKey || !pdfCacheKey) return;
+      // The cached JPEGs feed the AI helpers and speed up revisiting a question;
+      // neither applies to the document view, so skip the encode there.
+      if (!canvas || !pageRenderCacheKey || !pdfCacheKey || mode !== 'inline') return;
 
       const previewKey = `${pdfCacheKey}|${pageNumber}`;
       if (encodedPreviewKeys.has(previewKey)) return;
@@ -925,9 +947,10 @@ const PdfDrawablePageInner: React.FC<PdfDrawablePageProps> = ({
         getRestoredAnnotationRef.current?.() ?? restoredAnnotationRef.current;
       const selectedAction = stored?.actions[currentEditor.actionIndex];
       if (selectedAction?.type === 'text' && stored) {
+        const pageRaster = getCanvasPageBuffer(canvas) ?? canvas;
         const originalPosition = {
-          x: selectedAction.position.x * (canvas.width / stored.width),
-          y: selectedAction.position.y * (canvas.height / stored.height),
+          x: selectedAction.position.x * (pageRaster.width / stored.width),
+          y: selectedAction.position.y * (pageRaster.height / stored.height),
         };
         if (
           Math.abs(position.x - originalPosition.x) > 0.5 ||
@@ -1433,8 +1456,10 @@ const PdfDrawablePageInner: React.FC<PdfDrawablePageProps> = ({
       const point = getCanvasCoordsFromClient(clientX, clientY, metrics);
       const ctx = getDrawContext(canvas);
       const stored = getRestoredAnnotationRef.current?.() ?? restoredAnnotationRef.current;
-      const scaleX = stored?.width ? canvas.width / stored.width : 1;
-      const scaleY = stored?.height ? canvas.height / stored.height : 1;
+      // Measure against the page raster; the canvas can be taller than the page.
+      const pageRaster = getCanvasPageBuffer(canvas) ?? canvas;
+      const scaleX = stored?.width ? pageRaster.width / stored.width : 1;
+      const scaleY = stored?.height ? pageRaster.height / stored.height : 1;
       let selectedTextIndex = -1;
       if (ctx && stored) {
         for (let index = stored.actions.length - 1; index >= 0; index -= 1) {
@@ -2225,11 +2250,7 @@ const PdfDrawablePageInner: React.FC<PdfDrawablePageProps> = ({
           pagePreview &&
           pagePreview.pdfKey === pdfCacheKey &&
           pagePreview.src &&
-          (mode === 'inline'
-            ? rendered
-              ? pagePreview.renderKey === pageRenderCacheKey
-              : true
-            : !rendered) && (
+          !rendered && (
             <img
               src={pagePreview.src}
               alt={`Page ${pageNumber}`}
@@ -2538,6 +2559,7 @@ function pdfDrawablePagePropsAreEqual(
   if (prev.isBlankPage !== next.isBlankPage) return false;
   if (prev.blankPageAspect !== next.blankPageAspect) return false;
   if (prev.pdfCacheKey !== next.pdfCacheKey) return false;
+  if (prev.inkLayerNeeded !== next.inkLayerNeeded) return false;
   if (prev.drawingEnabled !== next.drawingEnabled) return false;
   if (prev.allowTouchNavigation !== next.allowTouchNavigation) return false;
   if (prev.drawTool !== next.drawTool) return false;

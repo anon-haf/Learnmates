@@ -42,9 +42,12 @@
     <!-- Home page display font (applied only via the .lm-home-font class) -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <!-- Loaded as print, then switched on, so a slow font host never delays first paint -->
     <link
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700&family=Manrope:wght@700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
       rel="stylesheet"
+      media="print"
+      onload="this.media='all'"
     />
     <!-- Favicons and touch icon (served from /logos/) -->
     <link rel="icon" type="image/png" sizes="32x32" href="/logos/favicon-32x32.png" />
@@ -90,6 +93,10 @@
       <!-- Page-specific metadata injector (for JS-enabled clients) -->
       <script>
         async function updatePageMeta() {
+          // metadata.json (~230 KB) only describes topic pages:
+          // /curriculum/:type/:board/:subject/:title
+          const segments = window.location.pathname.split('/').filter(Boolean);
+          if (segments[0] !== 'curriculum' || segments.length !== 5) return;
           try {
             const res = await fetch('/metadata.json');
             if (!res.ok) return;

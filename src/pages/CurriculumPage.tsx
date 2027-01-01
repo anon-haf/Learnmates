@@ -17,7 +17,8 @@ import {
 import { filterCountableTopics, isRevisionTopic } from '../utils/subjectProgressGroups';
 import { useEngagement } from '../context/EngagementContext';
 import { useRouteBase, withBase } from '../utils/routeBase';
-import { getSubjectPaths, hasTopicalsForSubject } from '../utils/favoriteSubjects';
+import { getSubjectPaths } from '../utils/favoriteSubjects';
+import { hasTopicalsForSubject } from '../utils/topicalSubjects';
 import {
   UNIFIED_MATH_SUBJECT,
   EDEXCEL_MATH_BRANCHES,

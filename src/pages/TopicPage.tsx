@@ -15,7 +15,8 @@ import { PdfViewerBasePath } from '../utils/pdfViewerPaths';
 import { DoneItem, isDoneItem, videoDoneUrl } from '../utils/doneItems';
 import { useEngagement } from '../context/EngagementContext';
 import { useRouteBase, withBase } from '../utils/routeBase';
-import { getSubjectPaths, getTopicalSelectionQuery, hasTopicalsForSubject } from '../utils/favoriteSubjects';
+import { getSubjectPaths } from '../utils/favoriteSubjects';
+import { getTopicalSelectionQuery, hasTopicalsForSubject } from '../utils/topicalSubjects';
 import { Card, Badge, Button } from '@/components/ui';
 
 

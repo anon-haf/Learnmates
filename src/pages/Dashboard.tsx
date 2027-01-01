@@ -18,9 +18,9 @@ import {
   loadFavoriteSubjects,
   saveFavoriteSubjects,
   getSubjectPaths,
-  hasTopicalsForSubject,
   getLevelKey,
 } from '../utils/favoriteSubjects';
+import { hasTopicalsForSubject } from '../utils/topicalSubjects';
 import { getSubjectIcon } from '../utils/subjectIcons';
 import { updateStreakAndDays, StreakData, DayData } from '../utils/streakUtils';
 import AddSubjectModal from '../components/AddSubjectModal';

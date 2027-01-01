@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import {
   motion,
+  useInView,
   useMotionValueEvent,
   useScroll,
   useTransform,
@@ -9,7 +10,18 @@ import {
 import { ChevronDown } from 'lucide-react';
 import { useReducedMotion } from '../context/ReducedMotionContext';
 import HomeTopicalDemo from './HomeTopicalDemo';
-import HomePastPaperDemo from './HomePastPaperDemo';
+
+// Brings in pdf.js and its worker, so wait until the reader gets near it.
+const HomePastPaperDemo = lazy(() => import('./HomePastPaperDemo'));
+
+const PaperDemoPlaceholder: React.FC<{ compact?: boolean }> = ({ compact = false }) => (
+  <div
+    aria-hidden="true"
+    className={`mx-auto mt-7 w-full max-w-3xl rounded-xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900 ${
+      compact ? 'h-[min(58vh,600px)]' : 'h-[620px]'
+    }`}
+  />
+);
 
 type McqOption = 'A' | 'B' | 'C' | 'D';
 
@@ -31,6 +43,8 @@ const PAPER_MARKS_REVEAL = 0.78;
 // The past-paper scene turns interactive (its viewer becomes annotatable) once
 // the cross-fade from the MCQ has finished and it owns the pinned viewport.
 const PAPER_INTERACTIVE = 0.6;
+// Start loading the past-paper viewer well before it fades in at 0.56.
+const PAPER_LOAD = 0.05;
 
 const useMediaQuery = (query: string): boolean => {
   const [matches, setMatches] = useState<boolean>(() =>
@@ -99,6 +113,7 @@ const PinnedSequence: React.FC<{ progress: MotionValue<number> }> = ({ progress 
   const [stage, setStage] = useState(0);
   const [showMarkScheme, setShowMarkScheme] = useState(false);
   const [paperInteractive, setPaperInteractive] = useState(false);
+  const [paperLoaded, setPaperLoaded] = useState(false);
 
   useMotionValueEvent(progress, 'change', (value) => {
     const nextStage = mcqStageFor(Math.min(1, value / MCQ_STAGE_END));
@@ -109,6 +124,7 @@ const PinnedSequence: React.FC<{ progress: MotionValue<number> }> = ({ progress 
 
     const nextPaperInteractive = value >= PAPER_INTERACTIVE;
     setPaperInteractive((prev) => (prev === nextPaperInteractive ? prev : nextPaperInteractive));
+    if (value >= PAPER_LOAD) setPaperLoaded(true);
   });
 
   useEffect(() => {
@@ -116,6 +132,7 @@ const PinnedSequence: React.FC<{ progress: MotionValue<number> }> = ({ progress 
     setStage(mcqStageFor(Math.min(1, value / MCQ_STAGE_END)));
     setShowMarkScheme(value >= PAPER_MARKS_REVEAL);
     setPaperInteractive(value >= PAPER_INTERACTIVE);
+    if (value >= PAPER_LOAD) setPaperLoaded(true);
   }, [progress]);
 
   // The MCQ plays first, then dissolves in place so the past-paper scene takes
@@ -155,7 +172,13 @@ const PinnedSequence: React.FC<{ progress: MotionValue<number> }> = ({ progress 
             title="The question, then the marking."
             headingId="past-paper-demo-heading"
           />
-          <HomePastPaperDemo autoPlay autoPlayShowMarkScheme={showMarkScheme} compact />
+          {paperLoaded ? (
+            <Suspense fallback={<PaperDemoPlaceholder compact />}>
+              <HomePastPaperDemo autoPlay autoPlayShowMarkScheme={showMarkScheme} compact />
+            </Suspense>
+          ) : (
+            <PaperDemoPlaceholder compact />
+          )}
         </div>
       </motion.div>
     </>
@@ -181,6 +204,23 @@ const Reveal: React.FC<{ className?: string; children: React.ReactNode }> = ({
   );
 };
 
+const PaperDemoWhenNear: React.FC = () => {
+  const ref = useRef<HTMLDivElement>(null);
+  const isNear = useInView(ref, { once: true, margin: '600px 0px' });
+
+  return (
+    <div ref={ref}>
+      {isNear ? (
+        <Suspense fallback={<PaperDemoPlaceholder />}>
+          <HomePastPaperDemo />
+        </Suspense>
+      ) : (
+        <PaperDemoPlaceholder />
+      )}
+    </div>
+  );
+};
+
 /** Plain stacked sections used when scroll-jacking is disabled. */
 const StaticSections: React.FC = () => (
   <>
@@ -198,7 +238,7 @@ const StaticSections: React.FC = () => (
         title="The question, then the marking."
         headingId="past-paper-demo-heading"
       />
-      <HomePastPaperDemo />
+      <PaperDemoWhenNear />
     </Reveal>
   </>
 );

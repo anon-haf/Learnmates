@@ -11,8 +11,8 @@ import React, {
   useId,
 } from 'react';
 import { Document } from 'react-pdf';
-import { pdfDocumentOptions } from '../utils/pdfjsConfig';
-import { resolveFromR2 } from '../utils/r2Utils';
+import { getViewerDocumentOptions } from '../utils/pdfjsConfig';
+import { resolveFromR2, getAssetAuthHeaders } from '../utils/r2Utils';
 import { getCachedPdfBytes, fetchAndCachePdfBytes } from '../utils/pdfBytesCache';
 import 'react-pdf/dist/Page/AnnotationLayer.css';
 import 'react-pdf/dist/Page/TextLayer.css';
@@ -98,7 +98,10 @@ import {
   levelForAnnotationTextSize,
 } from '../utils/pdfAnnotationMetrics';
 
-type PdfFileSource = string | { data: Uint8Array };
+type PdfFileSource =
+  | string
+  | { data: Uint8Array }
+  | { url: string; httpHeaders: Record<string, string> };
 
 export type PdfEngagementContext = {
   topicId: string;
@@ -118,6 +121,10 @@ export interface UniversalDocumentViewerProps {
   pageBorder?: boolean;
 
   pdfUrl: string;
+  /** Optional initial zoom percentage (e.g. 100). */
+  initialZoom?: number;
+  /** Called immediately whenever the zoom percentage changes. */
+  onZoomChange?: (zoom: number) => void;
   fileName?: string;
   onClose?: () => void;
   engagementContext?: PdfEngagementContext;
@@ -150,6 +157,10 @@ const PDF_RENDER_ZOOM = 100;
 const A4_ASPECT = 297 / 210;
 const AUTO_SAVE_DEBOUNCE_MS = 5000;
 const AUTO_SAVE_RETRY_MS = 750;
+/** Viewport width from which the page list can sit beside the page. */
+const SIDEBAR_DEFAULT_OPEN_WIDTH = 1024;
+/** Longer jumps skip smooth scrolling, which would render every page passed. */
+const SMOOTH_SCROLL_MAX_PAGES = 3;
 
 const clampZoom = (value: number) =>
   Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, value));
@@ -366,6 +377,9 @@ const MemoizedPdfDrawablePage = React.memo(
       prevProps.mode === nextProps.mode &&
       prevProps.pageNumber === nextProps.pageNumber &&
       prevProps.pageWidth === nextProps.pageWidth &&
+      prevProps.pageBorder === nextProps.pageBorder &&
+      prevProps.blankPageAspect === nextProps.blankPageAspect &&
+      prevProps.inkLayerNeeded === nextProps.inkLayerNeeded &&
       prevProps.drawingEnabled === nextProps.drawingEnabled &&
       prevProps.drawTool === nextProps.drawTool &&
       prevProps.penColor === nextProps.penColor &&
@@ -406,6 +420,8 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
   surface = 'dark',
   pageBorder = false,
   pdfUrl,
+  initialZoom,
+  onZoomChange,
   fileName = 'document.pdf',
   onClose,
   engagementContext,
@@ -436,10 +452,17 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
   const [pdfNumPages, setPdfNumPages] = useState<number>(0);
   const numPages = pdfNumPages > 0 ? pdfNumPages + extraBlankPages : 0;
   const [currentPage, setCurrentPage] = useState<number>(1);
-  const [zoom, setZoom] = useState<number>(100);
-  const [zoomInputValue, setZoomInputValue] = useState<string>('100');
+  const currentPageRef = useRef(currentPage);
+  currentPageRef.current = currentPage;
+  const initialZoomClamped = initialZoom !== undefined ? clampZoom(initialZoom) : 100;
+  const [zoom, setZoom] = useState<number>(initialZoomClamped);
+  const [zoomInputValue, setZoomInputValue] = useState<string>(String(Math.round(initialZoomClamped)));
+  const onZoomChangeRef = useRef(onZoomChange);
+  onZoomChangeRef.current = onZoomChange;
   const [isEditingZoom, setIsEditingZoom] = useState(false);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(
+    () => window.innerWidth >= SIDEBAR_DEFAULT_OPEN_WIDTH
+  );
   const [invertColors, setInvertColors] = useState(() => {
     try {
       const stored = localStorage.getItem('universal-pdf-invert-colors');
@@ -585,7 +608,6 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
     offset: number;
   } | null>(null);
   const pillPopupRef = useRef<HTMLDivElement | null>(null);
-  const modalDropdownRef = useRef<HTMLDivElement | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const docLayerRef = useRef<HTMLDivElement>(null);
   const pillRef = useRef<HTMLDivElement>(null);
@@ -808,7 +830,7 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
   // Keep the pill inside the viewer whenever the container or pill changes size
   // (e.g. switching between questions of different heights).
   useLayoutEffect(() => {
-    if (mode !== 'inline' || readOnly || !isPillGroupActive || pillDragging) return;
+    if (readOnly || !isPillGroupActive || pillDragging) return;
     const root = rootRef.current;
     const pill = pillRef.current;
     if (!root || !pill) return;
@@ -820,7 +842,7 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
     observer.observe(root);
     observer.observe(pill);
     return () => observer.disconnect();
-  }, [mode, readOnly, isPillGroupActive, pillDragging, reconcilePillBounds]);
+  }, [readOnly, isPillGroupActive, pillDragging, reconcilePillBounds]);
 
   // Keep popovers beside vertical toolbars and above/below horizontal ones;
   // fall back to another side only when the preferred side cannot fit.
@@ -934,28 +956,9 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
     return () => window.removeEventListener('resize', clampPopover);
   }, [pillPopup, activeDropdown, pillMenuOpen, pillPos, pillWall, openInfoId]);
 
-  // Clamp modal-toolbar dropdowns inside the viewport on small screens.
-  useLayoutEffect(() => {
-    const clampModalDropdown = () => {
-      const el = modalDropdownRef.current;
-      if (!el || mode !== 'modal' || !activeDropdown) return;
-      el.style.translate = '0px 0px';
-      const rect = el.getBoundingClientRect();
-      const margin = 8;
-      let dx = 0;
-      if (rect.left < margin) dx = margin - rect.left;
-      else if (rect.right > window.innerWidth - margin) dx = window.innerWidth - margin - rect.right;
-      if (Math.abs(dx) > 0.5) {
-        el.style.translate = `${Math.round(dx)}px 0px`;
-      }
-    };
-
-    clampModalDropdown();
-    window.addEventListener('resize', clampModalDropdown);
-    return () => window.removeEventListener('resize', clampModalDropdown);
-  }, [mode, activeDropdown]);
-
-  const [drawingPages, setDrawingPages] = useState<Set<number>>(() => new Set());
+  // Pages with a stroke in progress stay mounted even if scrolled away. A ref is
+  // enough, and avoids re-rendering the viewer at the start and end of a stroke.
+  const drawingPagesRef = useRef<Set<number>>(new Set());
   const [, startTransition] = useTransition();
 
   const engagementContextAPI = useEngagement();
@@ -975,6 +978,7 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
     exportAll,
     getCachedPage,
     markSaved,
+    markUnsaved,
     isDrawingActive,
     setPageDrawingActive,
     canUndo,
@@ -996,11 +1000,17 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
   // it back up as the `savedAnnotation` prop; that echo must not be mistaken for
   // an external change (which would reload and wipe the undo/redo history).
   const selfSavedAnnotationRef = useRef<string | null>(null);
-  const [mountedPages, setMountedPages] = useState<Set<number>>(() => new Set([1]));
+  /** Pages on screen or about to be; only these keep canvases in memory. */
+  const [nearbyPages, setNearbyPages] = useState<ReadonlySet<number>>(() => new Set([1]));
+  const [firstPageReady, setFirstPageReady] = useState(false);
+  const retriedLoadRef = useRef(false);
   const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null);
   // Width of a page in PDF points at scale 1, used to keep the ruler true to
   // the document (1 cm on the ruler = 1 cm on the page).
   const [docPageWidthAtScale1, setDocPageWidthAtScale1] = useState<number | null>(null);
+  // Page 1's shape stands in for unmeasured pages, so slides and other
+  // non-A4 documents do not shift around while scrolling.
+  const [firstPageAspect, setFirstPageAspect] = useState(A4_ASPECT);
   const [thumbnailWidth, setThumbnailWidth] = useState(100);
   const [sidebarEl, setSidebarEl] = useState<HTMLDivElement | null>(null);
   const lastPointerInContainerRef = useRef<{ x: number; y: number } | null>(null);
@@ -1060,7 +1070,10 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
     onComplete: handleMeaningfulRead,
   });
 
-  const documentOptions = useMemo(() => pdfDocumentOptions, []);
+  // Documents can be 100 MB+, so fetch only the parts being read. Questions are
+  // small and prefetched, and load from the byte cache instead.
+  const loadOnDemand = mode === 'modal' && !prependCambridgeChemSectionB;
+  const documentOptions = useMemo(() => getViewerDocumentOptions(loadOnDemand), [loadOnDemand]);
   const handleCanvasMount = useCallback(
     (pageNumber: number, canvas: HTMLCanvasElement | null) => {
       if (canvas) instrumentCanvasRef.current.set(pageNumber, canvas);
@@ -1314,17 +1327,14 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
   const handleDrawingActiveChange = useCallback(
     (pageNumber: number, active: boolean) => {
       setPageDrawingActive(pageNumber, active);
-      setDrawingPages((prev) => {
-        const next = new Set(prev);
-        if (active) next.add(pageNumber);
-        else next.delete(pageNumber);
-        return next;
-      });
+      if (active) drawingPagesRef.current.add(pageNumber);
+      else drawingPagesRef.current.delete(pageNumber);
     },
     [setPageDrawingActive]
   );
 
   const handlePageAspectMeasured = useCallback((pageNum: number, aspect: number) => {
+    setFirstPageReady(true);
     pageAspectRatiosRef.current[pageNum] = aspect;
     setPageAspectRatios(previous => {
       if (Math.abs((previous[pageNum] ?? 0) - aspect) < 0.001) return previous;
@@ -1332,30 +1342,40 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
     });
   }, []);
 
-  // Load the full PDF into memory so embedded images decode reliably
   useEffect(() => {
     let cancelled = false;
 
+    setPdfDoc(null);
+    setFetchError(null);
+    setPdfNumPages(0);
+    setCurrentPage(1);
+    setFirstPageReady(false);
+    setFirstPageAspect(A4_ASPECT);
+    pageAspectRatiosRef.current = {};
+    setPageAspectRatios({});
+    retriedLoadRef.current = false;
+
     const cachedData = getCachedPdfBytes(pdfUrl, prependCambridgeChemSectionB);
     if (cachedData) {
-      setPdfDoc(null);
-      setFetchError(null);
-      setPdfNumPages(0);
-      setCurrentPage(1);
-      pageAspectRatiosRef.current = {};
-      setPageAspectRatios({});
       setPdfFile({ data: cachedData });
       return;
     }
 
     const loadPdf = async () => {
       setPdfFile(null);
-      setPdfDoc(null);
-      setFetchError(null);
-      setPdfNumPages(0);
-      setCurrentPage(1);
-      pageAspectRatiosRef.current = {};
-      setPageAspectRatios({});
+
+      if (loadOnDemand) {
+        const resolvedUrl = (await resolveFromR2(pdfUrl)) || pdfUrl;
+        if (cancelled) return;
+        const url = new URL(resolvedUrl, window.location.origin).href;
+        // Only the asset host understands (and allows) the shared-key header.
+        const isSameOrigin = url.startsWith(window.location.origin);
+        setPdfFile({
+          url,
+          httpHeaders: isSameOrigin ? {} : (getAssetAuthHeaders() as Record<string, string>),
+        });
+        return;
+      }
 
       try {
         const data = await fetchAndCachePdfBytes(pdfUrl, prependCambridgeChemSectionB);
@@ -1364,8 +1384,8 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
         }
       } catch (err) {
         console.warn('PDF arraybuffer fetch failed, falling back to URL:', err);
+        const resolvedUrl = (await resolveFromR2(pdfUrl)) || pdfUrl;
         if (!cancelled) {
-          const resolvedUrl = (await resolveFromR2(pdfUrl)) || pdfUrl;
           setPdfFile(resolvedUrl);
           setFetchError('Loaded via URL fallback — some images may not render.');
         }
@@ -1376,10 +1396,30 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [pdfUrl, prependCambridgeChemSectionB]);
+  }, [pdfUrl, prependCambridgeChemSectionB, loadOnDemand]);
 
+  // If on-demand loading fails (e.g. a proxy mishandles ranges), retry once
+  // with a plain full download.
+  const handleDocumentLoadError = (error: Error) => {
+    console.error('PDF Load Error:', error);
+    if (!loadOnDemand || retriedLoadRef.current) return;
+    retriedLoadRef.current = true;
+    const failedUrl = pdfUrl;
+    void fetchAndCachePdfBytes(failedUrl)
+      .then(data => {
+        if (latestPdfUrlRef.current === failedUrl) setPdfFile({ data });
+      })
+      .catch(err => console.error('PDF retry failed:', err));
+  };
+
+  const latestPdfUrlRef = useRef<string | null>(pdfUrl);
   useEffect(() => {
+    latestPdfUrlRef.current = pdfUrl;
     clearPdfThumbnailCache(pdfUrl);
+    return () => {
+      latestPdfUrlRef.current = null;
+      clearPdfThumbnailCache(pdfUrl);
+    };
   }, [pdfUrl]);
 
   useEffect(() => {
@@ -1481,14 +1521,23 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
   }, [readOnly, shortcutPreferences.toggleAnnotation, toggleAnnotationMode]);
 
   useEffect(() => {
-    if (!drawingEnabled) return;
+    // Viewers sharing a pill all see the key press; only the active one reacts.
+    if (!drawingEnabled || !isPillGroupActive) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey)) return;
-      if (e.key === 'z' && !e.shiftKey) {
+      // Leave the browser's own text undo alone while typing.
+      if (
+        e.target instanceof HTMLTextAreaElement ||
+        (e.target instanceof HTMLInputElement && e.target.type !== 'range')
+      ) {
+        return;
+      }
+      const key = e.key.toLowerCase();
+      if (key === 'z' && !e.shiftKey) {
         e.preventDefault();
         undo();
-      } else if (e.key === 'y' || (e.key === 'z' && e.shiftKey)) {
+      } else if (key === 'y' || (key === 'z' && e.shiftKey)) {
         e.preventDefault();
         redo();
       }
@@ -1496,7 +1545,7 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [drawingEnabled, undo, redo]);
+  }, [drawingEnabled, isPillGroupActive, undo, redo]);
 
   const onDocumentLoadSuccess = (doc: PDFDocumentProxy) => {
     const total = doc.numPages;
@@ -1504,7 +1553,7 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
     setPdfDoc(doc);
     setPdfNumPages(total);
     setCurrentPage(1);
-    setMountedPages(new Set([1]));
+    setNearbyPages(new Set([1]));
     setFetchError(null);
     // Expose PDF document globally for hi-res viewport rendering
     window.__PDF_DOC__ = doc;
@@ -1522,8 +1571,9 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
       .getPage(1)
       .then(page => {
         if (cancelled) return;
-        const width = page.getViewport({ scale: 1 }).width;
+        const { width, height } = page.getViewport({ scale: 1 });
         setDocPageWidthAtScale1(width > 0 ? width : null);
+        if (width > 0 && height > 0) setFirstPageAspect(height / width);
       })
       .catch(() => {
         if (!cancelled) setDocPageWidthAtScale1(null);
@@ -1539,8 +1589,10 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
     return (pageWidth / docPageWidthAtScale1) * (72 / 2.54);
   }, [docPageWidthAtScale1, pageWidth]);
 
-  const scrollToPage = useCallback((page: number, smooth = true) => {
-    const newPage = Math.max(1, Math.min(page, numPages));
+  const scrollToPage = useCallback((page: number) => {
+    if (!Number.isFinite(page)) return;
+    const newPage = Math.max(1, Math.min(Math.round(page), numPages));
+    const smooth = Math.abs(newPage - currentPageRef.current) <= SMOOTH_SCROLL_MAX_PAGES;
     setCurrentPage(newPage);
     const el = pageRefs.current.get(newPage);
     if (!el) return;
@@ -1614,6 +1666,57 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
     };
   }, [numPages]);
 
+  // Mount pages by what is actually on screen plus one viewport either side.
+  // A fixed page count either wasted memory or left gaps when zoomed out.
+  useEffect(() => {
+    const container = scrollContainerRef.current;
+    if (!container || numPages === 0) return;
+
+    const nearby = new Set<number>();
+    let rafId: number | null = null;
+    const observer = new IntersectionObserver(
+      entries => {
+        entries.forEach(entry => {
+          const page = Number((entry.target as HTMLElement).dataset.page);
+          if (entry.isIntersecting) nearby.add(page);
+          else nearby.delete(page);
+        });
+        if (rafId !== null) return;
+        rafId = requestAnimationFrame(() => {
+          rafId = null;
+          setNearbyPages(previous =>
+            previous.size === nearby.size && [...nearby].every(page => previous.has(page))
+              ? previous
+              : new Set(nearby)
+          );
+        });
+      },
+      { root: container, rootMargin: '100% 0px' }
+    );
+    pageRefs.current.forEach(el => observer.observe(el));
+    return () => {
+      observer.disconnect();
+      if (rafId !== null) cancelAnimationFrame(rafId);
+    };
+  }, [numPages, pdfDoc]);
+
+  // pdf.js keeps decoded images and fonts for every page it has drawn; release
+  // them once a page is scrolled away.
+  const previousNearbyRef = useRef<{ doc: PDFDocumentProxy | null; pages: ReadonlySet<number> }>({
+    doc: null,
+    pages: new Set(),
+  });
+  useEffect(() => {
+    const previous = previousNearbyRef.current;
+    previousNearbyRef.current = { doc: pdfDoc, pages: nearbyPages };
+    if (!pdfDoc || previous.doc !== pdfDoc) return;
+    previous.pages.forEach(pageNumber => {
+      if (nearbyPages.has(pageNumber) || pageNumber > pdfDoc.numPages) return;
+      if (pageNumber === currentPageRef.current) return;
+      pdfDoc.getPage(pageNumber).then(page => page.cleanup()).catch(() => {});
+    });
+  }, [nearbyPages, pdfDoc]);
+
   useEffect(() => {
     const container = scrollContainerRef.current;
     if (!container) return;
@@ -1649,6 +1752,7 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
       if (!container) {
         zoomRef.current = clamped;
         setZoom(clamped);
+        onZoomChangeRef.current?.(clamped);
         return;
       }
 
@@ -1686,6 +1790,7 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
       // the visual output is always correct. The state update just syncs the
       // toolbar percentage display and enables non-zoom features that depend on zoom.
       zoomRef.current = clamped;
+      onZoomChangeRef.current?.(clamped);
       if (zoomEndTimeoutRef.current !== null) clearTimeout(zoomEndTimeoutRef.current);
       zoomEndTimeoutRef.current = window.setTimeout(() => {
         zoomEndTimeoutRef.current = null;
@@ -1700,7 +1805,10 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
     (newZoom: number) => {
       const container = scrollContainerRef.current;
       if (!container) {
-        setZoom(clampZoom(newZoom));
+        const clamped = clampZoom(newZoom);
+        zoomRef.current = clamped;
+        setZoom(clamped);
+        onZoomChangeRef.current?.(clamped);
         return;
       }
 
@@ -1874,17 +1982,40 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
     });
   };
 
-  const setPageRef = (page: number) => (el: HTMLDivElement | null) => {
-    if (el) pageRefs.current.set(page, el);
-    else pageRefs.current.delete(page);
+  // Stable per page: a fresh callback would detach and reattach every page's ref
+  // on each render, which adds up in documents with hundreds of pages.
+  const pageRefCallbacks = useRef<Map<number, (el: HTMLDivElement | null) => void>>(new Map());
+  const setPageRef = (page: number) => {
+    const existing = pageRefCallbacks.current.get(page);
+    if (existing) return existing;
+    const callback = (el: HTMLDivElement | null) => {
+      if (el) pageRefs.current.set(page, el);
+      else pageRefs.current.delete(page);
+    };
+    pageRefCallbacks.current.set(page, callback);
+    return callback;
   };
+
+  // Hosts pass an inline callback; going through a ref keeps persistAnnotations
+  // stable, so their re-renders do not trigger a save each time.
+  const onSaveAnnotationRef = useRef(onSaveAnnotation);
+  onSaveAnnotationRef.current = onSaveAnnotation;
 
   const persistAnnotations = useCallback(async () => {
     const pages = exportAll();
     const storageMode = mode === 'inline' ? 'temporary' : 'permanent';
-    await saveAnnotations(pdfUrl, pages, storageMode);
+    // Mark first: markSaved resets the history to this snapshot, so doing it after
+    // the await would drop any stroke drawn while the save was running.
     markSaved(pages);
+    try {
+      await saveAnnotations(pdfUrl, pages, storageMode);
+    } catch (error) {
+      console.error('Failed to save PDF annotations:', error);
+      markUnsaved(Object.keys(pages).map(Number));
+      return;
+    }
 
+    const onSaveAnnotation = onSaveAnnotationRef.current;
     if (onSaveAnnotation) {
       const page1 = pages[1];
       if (!page1) {
@@ -1902,7 +2033,7 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
         onSaveAnnotation(dataUrl);
       }
     }
-  }, [exportAll, markSaved, pdfUrl, mode, onSaveAnnotation]);
+  }, [exportAll, markSaved, markUnsaved, pdfUrl, mode]);
 
   // Auto-save only when idle — never during an active stroke (export blocks the main thread)
   useEffect(() => {
@@ -1913,7 +2044,11 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
     let retryTimer: number | undefined;
     let idleCallbackId: number | undefined;
 
+    // Each handle is cleared as it fires so the cleanup below only flushes work
+    // that is still pending, rather than saving a second time.
     const runSave = () => {
+      debounceTimer = undefined;
+      retryTimer = undefined;
       if (cancelled) return;
 
       if (isDrawingActive()) {
@@ -1922,6 +2057,7 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
       }
 
       const save = () => {
+        idleCallbackId = undefined;
         if (cancelled || isDrawingActive()) {
           retryTimer = window.setTimeout(runSave, AUTO_SAVE_RETRY_MS);
           return;
@@ -2011,18 +2147,11 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
     [getCachedPage]
   );
 
-  const renderStart = Math.max(1, currentPage - 2);
-  const renderEnd = Math.min(numPages || 1, currentPage + 2);
-
-  useEffect(() => {
-    setMountedPages(() => {
-      const next = new Set(drawingPages);
-      for (let page = renderStart; page <= renderEnd; page++) {
-        next.add(page);
-      }
-      return next;
-    });
-  }, [renderStart, renderEnd, drawingPages]);
+  // The pill is the annotation UI everywhere: questions, papers and documents.
+  const showPill = !readOnly && isPillGroupActive && !(mode === 'modal' && hideToolbar);
+  const inkLayerNeeded = instruments.length > 0 || canUndo || canRedo;
+  const shouldMountPage = (page: number) =>
+    page === currentPage || nearbyPages.has(page) || drawingPagesRef.current.has(page);
 
   const isDarkSurface = surface === 'dark' || invertColors;
   const viewerBgClass = readOnly ? 'bg-transparent' : isDarkSurface ? 'bg-black' : 'bg-white';
@@ -2179,7 +2308,6 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
 
   return (
     <div
-      ref={rootRef}
       onPointerDownCapture={sharedPill && groupSetActive ? () => groupSetActive(groupViewerId) : undefined}
       className={`relative w-full flex flex-col ${viewerBgClass} ${viewerTextClass} ${mode === 'modal' ? 'h-screen' : 'h-full min-h-0'}`}
     >
@@ -2289,6 +2417,8 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
 
           {mode === 'modal' && <><div className="w-px h-6 sm:h-7 bg-gray-700 mx-0.5 hidden sm:block" />
 
+            {/* On phones these live in the pill's menu, leaving room for Close. */}
+            <div className={`${showPill ? 'hidden sm:flex' : 'flex'} items-center gap-0.5 sm:gap-1`}>
             <button
               onClick={() => applyZoomAtCursor(zoom - 5)}
               className={`${iconBtn} ${iconBtnIdle}`}
@@ -2349,6 +2479,7 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
             >
               <Moon className={toolbarIconSize} />
             </button>
+            </div>
 
             {!readOnly && (
               <button
@@ -2414,179 +2545,9 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
         </div>
       </div>}
 
-      {drawingEnabled && !readOnly && !hideToolbar && mode === 'modal' && (
-        <div className="bg-gray-800/95 border-b border-gray-700 px-3 py-2 sm:px-4 sm:py-2.5">
-          <div className="flex items-center gap-1 sm:gap-1.5 flex-wrap">
-            <button
-              onClick={undo}
-              disabled={!canUndo}
-              className={`${iconBtn} ${iconBtnIdle}`}
-              title="Undo (Ctrl+Z)"
-            >
-              <Undo2 className={toolbarIconSize} />
-            </button>
-            <button
-              onClick={redo}
-              disabled={!canRedo}
-              className={`${iconBtn} ${iconBtnIdle}`}
-              title="Redo (Ctrl+Y)"
-            >
-              <Redo2 className={toolbarIconSize} />
-            </button>
-
-            <div className="w-px h-6 sm:h-7 bg-gray-700 mx-0.5" />
-
-            <button
-              onClick={toggleTouchScrollInDrawMode}
-              className={`${iconBtn} ${touchScrollInDrawMode ? iconBtnActive : iconBtnIdle
-                }`}
-              title="Finger scroll & pinch zoom"
-              aria-pressed={touchScrollInDrawMode}
-            >
-              <Hand className={toolbarIconSize} />
-            </button>
-
-            <div className="w-px h-6 sm:h-7 bg-gray-700 mx-0.5" />
-
-            <div className="relative tool-dropdown-container">
-              <button onClick={() => { setDrawTool('pen'); setActiveDropdown(activeDropdown === 'pen' ? null : 'pen'); }} className={`${iconBtn} ${drawTool === 'pen' ? iconBtnActive : iconBtnIdle}`} title="Pen"><Pen className={toolbarIconSize} /></button>
-              {activeDropdown === 'pen' && (
-                <div ref={modalDropdownRef} className="absolute top-full left-0 mt-1 bg-gray-800 border border-gray-700 rounded-lg p-2 sm:p-3 shadow-xl z-50 flex flex-col gap-2 sm:gap-3 min-w-[180px] sm:min-w-[200px] max-w-[calc(100vw-16px)]">
-                  <div className="flex items-center gap-2">
-                    <input type="color" value={penColor} onChange={e => setPenColor(e.target.value)} className="w-8 h-8 rounded cursor-pointer border-0 bg-transparent" title="Pen color" />
-                    <label className="flex items-center gap-2 text-gray-400 text-xs flex-1">
-                      <span>Size</span>
-                      <input type="range" min={PDF_PEN_SIZE_MIN} max={PDF_PEN_SIZE_MAX} step={PDF_PEN_SIZE_STEP} value={penSize} onChange={e => setPenSize(Number(e.target.value))} className="lm-slider flex-1 min-w-[4rem]" style={sliderTrackStyle(penSize, PDF_PEN_SIZE_MIN, PDF_PEN_SIZE_MAX)} />
-                      <span className="w-8 tabular-nums text-gray-300">{penSize}</span>
-                    </label>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <div className="relative tool-dropdown-container">
-              <button onClick={() => { setDrawTool(isShapeTool(drawTool) ? drawTool : 'line'); setActiveDropdown(activeDropdown === 'shapes' ? null : 'shapes'); }} className={`${iconBtn} ${isShapeTool(drawTool) ? iconBtnActive : iconBtnIdle}`} title="Shapes"><Shapes className={toolbarIconSize} /></button>
-              {activeDropdown === 'shapes' && (
-                <div ref={modalDropdownRef} data-text-annotation-controls className="absolute top-full left-0 mt-1 bg-gray-800 border border-gray-700 rounded-lg p-2 sm:p-3 shadow-xl z-50 flex flex-col gap-2 sm:gap-3 min-w-[200px] sm:min-w-[240px] max-w-[calc(100vw-16px)]">
-                  <div className="flex items-center gap-1 rounded-md overflow-hidden border border-gray-600 w-full mb-1">
-                    <button onClick={() => setDrawTool('line')} className={`flex-1 p-2 transition flex justify-center ${drawTool === 'line' ? 'bg-blue-600 text-white' : 'text-gray-400 hover:bg-gray-700'}`} title="Line"><Minus className={toolbarIconSize} /></button>
-                    <button onClick={() => setDrawTool('rectangle')} className={`flex-1 p-2 transition border-x border-gray-600 flex justify-center ${drawTool === 'rectangle' ? 'bg-blue-600 text-white' : 'text-gray-400 hover:bg-gray-700'}`} title="Rectangle"><Square className={toolbarIconSize} /></button>
-                    <button onClick={() => setDrawTool('ellipse')} className={`flex-1 p-2 transition border-r border-gray-600 flex justify-center ${drawTool === 'ellipse' ? 'bg-blue-600 text-white' : 'text-gray-400 hover:bg-gray-700'}`} title="Ellipse"><Circle className={toolbarIconSize} /></button>
-                    <button onClick={() => setDrawTool('check')} className={`flex-1 p-2 transition flex justify-center ${drawTool === 'check' ? 'bg-blue-600 text-white' : 'text-gray-400 hover:bg-gray-700'}`} title="Check mark (click or drag)"><Check className={toolbarIconSize} /></button>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <input type="color" value={penColor} onChange={e => setPenColor(e.target.value)} className="w-8 h-8 rounded cursor-pointer border-0 bg-transparent" title="Stroke color" />
-                    <label className="flex items-center gap-2 text-gray-400 text-xs flex-1">
-                      <span>Border</span>
-                      <input type="range" min={PDF_PEN_SIZE_MIN} max={PDF_PEN_SIZE_MAX} step={PDF_PEN_SIZE_STEP} value={penSize} onChange={e => setPenSize(Number(e.target.value))} className="lm-slider flex-1 min-w-[4rem]" style={sliderTrackStyle(penSize, PDF_PEN_SIZE_MIN, PDF_PEN_SIZE_MAX)} />
-                      <span className="w-8 tabular-nums text-gray-300">{penSize}</span>
-                    </label>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <div className="relative tool-dropdown-container">
-              <button
-                onClick={() => {
-                  setDrawTool('text');
-                  setActiveDropdown(activeDropdown === 'text' ? null : 'text');
-                }}
-                className={`${iconBtn} ${drawTool === 'text' ? iconBtnActive : iconBtnIdle}`}
-                title="Text annotation"
-                aria-label="Text annotation settings"
-                aria-pressed={drawTool === 'text'}
-                aria-expanded={activeDropdown === 'text'}
-              >
-                <Type className={toolbarIconSize} />
-              </button>
-              {activeDropdown === 'text' && (
-                <div ref={modalDropdownRef} className="absolute top-full left-0 mt-1 bg-gray-800 border border-gray-700 rounded-lg p-2 sm:p-3 shadow-xl z-50 flex flex-col gap-2 sm:gap-3 min-w-[200px] sm:min-w-[240px] max-w-[calc(100vw-16px)]">
-                  <div className="flex items-center justify-between gap-4">
-                    <label className="flex items-center gap-2 text-xs text-gray-400">
-                      Color
-                      <input
-                        type="color"
-                        value={textColor}
-                        onChange={event => handleTextColorChange(event.target.value)}
-                        className="w-8 h-8 rounded cursor-pointer border-0 bg-transparent"
-                        aria-label="Text color"
-                      />
-                    </label>
-                    {renderTextSizeControl()}
-                  </div>
-                  <p className="text-[11px] text-gray-500">Click text to edit or a blank area to add. Drag the right edge to resize; height adjusts automatically. Ctrl+Enter adds a line.</p>
-                </div>
-              )}
-            </div>
-
-            <div className="relative tool-dropdown-container">
-              <button onClick={() => { setDrawTool('eraser'); setActiveDropdown(activeDropdown === 'eraser' ? null : 'eraser'); }} className={`${iconBtn} ${drawTool === 'eraser' ? iconBtnActive : iconBtnIdle}`} title="Eraser"><Eraser className={toolbarIconSize} /></button>
-              {activeDropdown === 'eraser' && (
-                <div ref={modalDropdownRef} className="absolute top-full left-0 mt-1 bg-gray-800 border border-gray-700 rounded-lg p-2 sm:p-3 shadow-xl z-50 flex flex-col gap-2 sm:gap-3 min-w-[160px] sm:min-w-[180px] max-w-[calc(100vw-16px)]">
-                  <label className="flex items-center gap-2 text-gray-400 text-xs flex-1">
-                    <span>Size</span>
-                    <input type="range" min={1} max={100} value={eraserSize} onChange={e => setEraserSize(Number(e.target.value))} className="lm-slider flex-1 min-w-[4rem]" style={sliderTrackStyle(eraserSize, 1, 100)} />
-                    <span className="w-6 tabular-nums text-gray-300">{eraserSize}</span>
-                  </label>
-                </div>
-              )}
-            </div>
-
-            <div className="relative tool-dropdown-container">
-              <button
-                onClick={() => { setDrawTool('lasso'); setActiveDropdown(activeDropdown === 'lasso' ? null : 'lasso'); }}
-                className={`${iconBtn} ${drawTool === 'lasso' ? iconBtnActive : iconBtnIdle}`}
-                title="Lasso select"
-                aria-pressed={drawTool === 'lasso'}
-                aria-expanded={activeDropdown === 'lasso'}
-              >
-                <Lasso className={toolbarIconSize} />
-              </button>
-              {activeDropdown === 'lasso' && (
-                <div ref={modalDropdownRef} className="absolute top-full left-0 mt-1 w-36 sm:w-44 max-w-[calc(100vw-16px)] bg-gray-800 border border-gray-700 rounded-xl p-1 sm:p-1.5 shadow-xl z-50 flex flex-col gap-0.5 sm:gap-1">
-                  <div className={`flex items-center gap-1 rounded-lg pr-1 transition ${lassoMode === 'touch' ? 'bg-blue-600/20 text-blue-200' : 'text-gray-300 hover:bg-gray-700'}`}>
-                    <button
-                      type="button"
-                      onClick={() => { setLassoMode('touch'); setDrawTool('lasso'); }}
-                      className="flex flex-1 items-center gap-2 p-1.5 text-left text-xs font-medium"
-                      aria-pressed={lassoMode === 'touch'}
-                    >
-                      Touch
-                    </button>
-                    {renderInfoTip('lasso-touch-modal', 'Select objects you brush across or circle.', 'Touch lasso info')}
-                  </div>
-                  <div className={`flex items-center gap-1 rounded-lg pr-1 transition ${lassoMode === 'enclose' ? 'bg-blue-600/20 text-blue-200' : 'text-gray-300 hover:bg-gray-700'}`}>
-                    <button
-                      type="button"
-                      onClick={() => { setLassoMode('enclose'); setDrawTool('lasso'); }}
-                      className="flex flex-1 items-center gap-2 p-1.5 text-left text-xs font-medium"
-                      aria-pressed={lassoMode === 'enclose'}
-                    >
-                      Circle around
-                    </button>
-                    {renderInfoTip('lasso-enclose-modal', 'Circle around objects to select them — forgiving if you miss an edge.', 'Circle around lasso info')}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <div className="w-px h-6 sm:h-7 bg-gray-700 mx-0.5" />
-
-            <button
-              onClick={clearAll}
-              className={`${iconBtn} text-red-400 hover:bg-red-900/40`}
-              title="Clear all annotations"
-            >
-              <Trash2 className={toolbarIconSize} />
-            </button>
-          </div>
-
-
-        </div>
-      )}
-
-      {mode === 'inline' && !readOnly && isPillGroupActive && (
+      {/* The pill is positioned within this area, so it never covers the toolbar. */}
+      <div ref={rootRef} className="relative flex min-h-0 flex-1 flex-col">
+      {showPill && (
         <div
           ref={pillRef}
           role="toolbar"
@@ -2957,14 +2918,15 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
           className={`lm-scrollbar-dark absolute left-0 top-0 bottom-0 bg-gray-800 border-r border-gray-700 overflow-y-auto p-2 sm:p-3 md:p-4 transition-all duration-300 ease-out z-40 w-36 sm:w-44 md:w-52 lg:w-56 ${mode === 'modal' && sidebarOpen ? 'translate-x-0 visible' : '-translate-x-full invisible hidden'
             }`}
         >
-          {numPages > 0 ? (
+          {mode !== 'modal' || !sidebarOpen ? null : numPages > 0 ? (
             <>
               <p className="text-[10px] sm:text-xs uppercase tracking-wide text-gray-500 mb-2 sm:mb-3 px-1">
                 Pages
               </p>
               <div className="space-y-2 sm:space-y-2.5">
                 {Array.from({ length: numPages }, (_, i) => i + 1).map(page =>
-                  pdfDoc && thumbnailWidth > 0 ? (
+                  // Thumbnails wait for the page being read.
+                  pdfDoc && firstPageReady && thumbnailWidth > 0 ? (
                     <PdfSidebarPageThumb
                       key={page}
                       pdfDoc={pdfDoc}
@@ -3002,7 +2964,9 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
         <div
           ref={scrollContainerRef}
           className={`lm-scrollbar flex-1 overflow-y-auto overflow-x-auto ${viewerBgClass} ${
-            readOnly ? 'p-0' : mode === 'inline' ? 'p-4 pt-14 sm:pt-16' : 'p-4'
+            mode === 'modal' && sidebarOpen ? 'lg:ml-56' : ''
+          } ${
+            readOnly ? 'p-0' : showPill || mode === 'inline' ? 'p-4 pt-14 sm:pt-16' : 'p-4'
           }`}
           style={{ touchAction: 'pan-x pan-y pinch-zoom' } as React.CSSProperties}
           data-pdf-scroll-container="true"
@@ -3056,7 +3020,7 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
                 className="relative"
                 style={{ width: `calc(${pageWidth}px * var(--pdf-zoom, 1))` }}
               >
-              {mode === 'inline' && !readOnly &&
+              {!readOnly &&
                 instruments.map((entry, index) => (
                   <PdfInstrumentOverlay
                     key={entry.id}
@@ -3084,21 +3048,20 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
                   )
                 }
                 error={<div className="text-red-400 p-8 text-center">Failed to load PDF</div>}
-                onLoadError={(error) => console.error('PDF Load Error:', error)}
+                onLoadError={handleDocumentLoadError}
                 className={`flex flex-col ${readOnly ? 'gap-0' : 'gap-[calc(12px*var(--pdf-zoom,1))]'} ${invertColors ? 'invert hue-rotate-180' : ''}`}
               >
                 {numPages > 0 &&
                   pageNumbers.map(pageNum => {
                     const isBlankPage = pdfNumPages > 0 && pageNum > pdfNumPages;
-                    const shouldRenderPage =
-                      drawingPages.has(pageNum) || mountedPages.has(pageNum);
+                    const shouldRenderPage = shouldMountPage(pageNum);
                     const sidePages = sideBlankPages[pageNum] ?? { left: false, right: false };
                     const leftSidePageNumber = -(pageNum * 2);
                     const rightSidePageNumber = -(pageNum * 2 + 1);
                     const measuredPageAspect =
                       pageAspectRatios[pageNum] ?? pageAspectRatiosRef.current[pageNum];
                     const pageAspectRatio =
-                      measuredPageAspect ?? A4_ASPECT;
+                      measuredPageAspect ?? firstPageAspect;
                     const canShowSidePages = isSidePageAllowed(pageNum);
                     const visibleSidePages = canShowSidePages
                       ? sidePages
@@ -3111,6 +3074,15 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
                           width: `calc(${pageWidth}px * var(--pdf-zoom, 1))`,
                         }}
                       >
+                        {!shouldRenderPage ? (
+                          <div
+                            className="bg-white"
+                            style={{
+                              height: `calc(${pageWidth * pageAspectRatio}px * var(--pdf-zoom, 1))`,
+                            }}
+                            aria-hidden="true"
+                          />
+                        ) : (
                         <MemoizedPdfDrawablePage
                           mode={mode}
                           pageNumber={sidePageNumber}
@@ -3121,6 +3093,7 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
                           isBlankPage
                           blankPageAspect={pageAspectRatio}
                           pdfCacheKey={pdfUrl}
+                          inkLayerNeeded={inkLayerNeeded}
                           drawingEnabled={drawingEnabled}
                           drawTool={drawTool}
                           penColor={penColor}
@@ -3141,6 +3114,7 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
                           restoredAnnotation={storedPages[sidePageNumber] ?? null}
                           getRestoredAnnotation={getPageRestoreGetter(sidePageNumber)}
                         />
+                        )}
                         {onSideBlankPageChange && !readOnly && (
                           <button
                             type="button"
@@ -3220,13 +3194,15 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
                                     fillContainer={mode === 'inline' && pageNum === numPages && !onAddBlankPage}
                                     isBlankPage={isBlankPage}
                                     pdfCacheKey={pdfUrl}
+                                    estimatedAspect={firstPageAspect}
+                                    inkLayerNeeded={inkLayerNeeded}
                                     drawingEnabled={drawingEnabled}
                                     drawTool={drawTool}
                                     penColor={penColor}
                                     textColor={textColor}
                                     penSize={effectivePenSize}
                                     eraserSize={eraserSize}
-                          lassoMode={lassoMode}
+                                    lassoMode={lassoMode}
                                     annotationTextSize={annotationTextSize}
                                     onTextActionSelect={handleTextActionSelect}
                                     onTextActionUpdate={handleTextActionUpdate}
@@ -3247,7 +3223,7 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
                                     }`}
                                     style={{
                                       width: `calc(${pageWidth}px * var(--pdf-zoom, 1))`,
-                                      height: `calc(${pageWidth * (pageAspectRatiosRef.current[pageNum] || A4_ASPECT)}px * var(--pdf-zoom, 1))`,
+                                      height: `calc(${pageWidth * pageAspectRatio}px * var(--pdf-zoom, 1))`,
                                     }}
                                     aria-hidden="true"
                                   />
@@ -3285,7 +3261,7 @@ const UniversalDocumentViewer: React.FC<UniversalDocumentViewerProps> = ({
           })()}
         </div>
       </div>
-
+      </div>
     </div>
   );
 };

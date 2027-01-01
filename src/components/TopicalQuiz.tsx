@@ -50,6 +50,7 @@ import { useDownloadThrottle } from '../utils/downloadThrottle';
 import { formatCompactQuestionTitle, formatDifficultyLabel, getDifficultyBadgeClass, getDifficultyDotClass } from '../utils/topicalHelpers';
 import {
   ADMIN_JSXGRAPH_PROMPT,
+  appendMarkSchemeTextToPrompt,
   buildMcqCheckResult,
   buildTopicalCheckImages,
   buildTopicalExplanationImages,
@@ -59,13 +60,16 @@ import {
   getTopicalMathGuidance,
   getTopicalAiSubject,
   loadStoredQuestionAnnotations,
+  loadQuestionTotalMarks,
   parseTopicalCheck,
   parseTopicalExplanation,
   readCachedCheckResult as readStoredCheckResult,
   requestTopicalCheck,
   TOPICAL_EXPLANATION_MAX_IMAGE_BYTES,
   writeCachedCheckResult as writeStoredCheckResult,
+  type PreparedTopicalPayload,
 } from '../utils/topicalExplanation';
+import { verifyMarks } from '../utils/markingChecks';
 
 export interface Question {
   id: string;
@@ -306,6 +310,9 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
   const timerPanelDragRef = useRef<{ pointerId: number; dx: number; dy: number } | null>(null);
   const [showMarkScheme, setShowMarkScheme] = useState(false);
   const [showLargeView, setShowLargeView] = useState(defaultLargeView);
+  const [largeViewZoom, setLargeViewZoom] = useState(100);
+  const [explanationPanelWidth, setExplanationPanelWidth] = useState(40);
+  const explanationWidthDragRef = useRef<{ startX: number; startWidth: number; containerWidth: number } | null>(null);
   const [explanationSheetOpen, setExplanationSheetOpen] = useState(false);
   const [explanationSheetMinimized, setExplanationSheetMinimized] = useState(false);
   const [explanationSheetHeightDvh, setExplanationSheetHeightDvh] = useState<number | null>(null);
@@ -407,7 +414,7 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
   const isLargeViewActive = showLargeView || (
     !isQuizMenu && 'largeViewActive' in props && props.largeViewActive === true
   );
-  const preparedExplanationImagesRef = useRef<Map<string, Promise<File[]>>>(new Map());
+  const preparedExplanationImagesRef = useRef<Map<string, Promise<PreparedTopicalPayload>>>(new Map());
   const { user: authUser } = useAuth();
   const { role: userRole } = useUserRole(authUser?.id);
   const isAdmin = userRole === 'admin';
@@ -1101,20 +1108,21 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
     prompt: string,
     action: 'generate' | 'followup',
     cacheKey?: string,
-    filesOverride?: File[],
+    payloadOverride?: PreparedTopicalPayload,
   ): Promise<string> => {
     const { data: { session }, error: sessionError } = await supabase.auth.getSession();
     if (sessionError) throw new Error(`Could not check your sign-in status: ${sessionError.message}`);
     if (!session?.access_token) throw new Error('Sign in to use topical explanation tools.');
 
-    const files = filesOverride ?? await getPreparedExplanationImages(question, markSchemeUrl);
+    const payload = payloadOverride ?? await getPreparedExplanationImages(question, markSchemeUrl);
+    const files = payload.files;
     const imageBytes = files.reduce((total, file) => total + file.size, 0);
     if (imageBytes > TOPICAL_EXPLANATION_MAX_IMAGE_BYTES) {
       throw new Error('The question and mark-scheme images are too large to send. Please use shorter PDFs.');
     }
     const formData = new FormData();
     formData.append('subject', getTopicalAiSubject(question) || '');
-    formData.append('question', prompt);
+    formData.append('question', appendMarkSchemeTextToPrompt(prompt, payload.markSchemeText));
     files.forEach(file => formData.append('files', file, file.name));
 
     const requestHeaders: Record<string, string> = {
@@ -1174,7 +1182,7 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
   const getPreparedExplanationImages = useCallback((
     question: Question,
     markSchemeUrl: string | null,
-  ): Promise<File[]> => {
+  ): Promise<PreparedTopicalPayload> => {
     const questionUrl = question.questionContent;
     if (!questionUrl) return Promise.reject(new Error('The question document is missing.'));
 
@@ -1342,11 +1350,20 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
       }
 
       const isPastPaperMode = !isQuizMenu && 'isPastPaper' in props && Boolean(props.isPastPaper);
-      const files = await buildTopicalCheckImages(question, markSchemeUrl, annotations, {
-        noFileLimit: isPastPaperMode,
+      const [payload, totalMarks] = await Promise.all([
+        // Joining pages into fewer images would shrink the handwriting, so send each page.
+        buildTopicalCheckImages(question, markSchemeUrl, annotations, {
+          noFileLimit: true,
+          sendQuestionAsText: isPastPaperMode,
+        }),
+        loadQuestionTotalMarks(question, markSchemeUrl),
+      ]);
+      const prompt = getTopicalCheckPrompt(question, { includeJsxGraph: isAdmin, totalMarks });
+      const rawAnswer = await requestTopicalCheck(question, prompt, payload.files, {
+        markSchemeText: payload.markSchemeText,
+        questionPaperText: payload.questionPaperText,
       });
-      const prompt = getTopicalCheckPrompt(question, { includeJsxGraph: isAdmin });
-      const answer = await requestTopicalCheck(question, prompt, files);
+      const answer = verifyMarks(rawAnswer, totalMarks);
       void nibrasUsage.refresh();
       writeStoredCheckResult(storageKey, question.id, answer);
       setCheckResult({ questionId: question.id, answer });
@@ -1576,7 +1593,7 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
               }`}
             >
               <Check className="h-3.5 w-3.5" />
-              <span>Check</span>
+              <span>Mark</span>
             </button>
           )}
           <button
@@ -1611,7 +1628,7 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
                 className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 <Check className="h-3.5 w-3.5" />
-                <span>{checkingQuestionId === currentQ.id ? 'Checking…' : currentCheckResult ? 'Re-check' : 'Check'}</span>
+                <span>{checkingQuestionId === currentQ.id ? 'Marking…' : currentCheckResult ? 'Re-mark' : 'Mark'}</span>
               </button>
               {onCheckAllProp && !compact && (
                 <button
@@ -1620,7 +1637,7 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
                   onClick={onCheckAllProp}
                   className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-600/15 px-2.5 py-1 text-xs font-semibold text-emerald-700 hover:bg-emerald-600/25 disabled:cursor-not-allowed disabled:opacity-60 dark:text-emerald-300"
                 >
-                  <span>{isCheckingAllProp ? 'Checking All…' : 'Check All'}</span>
+                  <span>{isCheckingAllProp ? 'Marking All…' : 'Mark All'}</span>
                 </button>
               )}
             </>
@@ -1826,11 +1843,11 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
             ? 'bg-blue-700 text-white ring-2 ring-blue-400/40'
             : 'bg-blue-600 text-white hover:bg-blue-700'
         }`}
-        title={isOpen ? 'Hide AI Tools' : 'Open AI Tools (Explain & Check)'}
+        title={isOpen ? 'Hide Nibras' : 'Mark, explain, and get answers'}
         aria-expanded={isOpen}
       >
         <NibrasIcon className="h-4 w-4 text-white" />
-        <span>AI Tools</span>
+        <span>Ask Nibras</span>
       </button>
     );
   };
@@ -1897,7 +1914,7 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
           className="flex shrink-0 touch-none cursor-row-resize lg:cursor-default items-center justify-between border-b border-[#1a2d47] px-4 py-2.5"
         >
           <h2 className="text-sm font-semibold text-gray-100">
-            AI Tools
+            Nibras
           </h2>
           <div className="flex items-center gap-2">
             <button
@@ -1933,15 +1950,18 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
 
   const renderDockedExplanationPanel = () => {
     if (!isLargeViewActive || !explanationSheetOpen || !currentQ) return null;
-    const heightStyle = !explanationSheetMinimized && explanationSheetHeightDvh !== null
-      ? ({ '--explanation-sheet-height': `${explanationSheetHeightDvh}dvh` } as React.CSSProperties)
-      : ({ '--explanation-sheet-height': '45%' } as React.CSSProperties);
+    const panelStyle = {
+      '--explanation-sheet-height': !explanationSheetMinimized && explanationSheetHeightDvh !== null
+        ? `${explanationSheetHeightDvh}dvh`
+        : '45%',
+      '--explanation-panel-width': `${explanationPanelWidth}%`,
+    } as React.CSSProperties;
 
     return (
       <section
         aria-label="Question explanation"
-        style={heightStyle}
-        className={`relative z-20 flex min-w-0 flex-col overflow-hidden border-t border-blue-400/30 bg-[#0a1628] text-gray-100 lg:flex-1 lg:h-auto lg:min-h-0 lg:border-t-0 lg:border-l lg:border-[#1a2d47] ${
+        style={panelStyle}
+        className={`relative z-20 flex min-w-0 flex-row overflow-hidden border-t border-blue-400/30 bg-[#0a1628] text-gray-100 lg:absolute lg:right-0 lg:top-0 lg:bottom-0 lg:h-full lg:w-[var(--explanation-panel-width)] lg:border-t-0 lg:shadow-2xl ${
           isDraggingExplanationSheet ? '' : 'transition-[height]'
         } ${
           explanationSheetMinimized
@@ -1949,7 +1969,58 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
             : 'flex-[0_0_var(--explanation-sheet-height)] min-h-[112px] max-h-[85dvh] lg:max-h-none'
         }`}
       >
-        {renderExplanationPanelBody()}
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize Nibras width"
+          aria-valuemin={20}
+          aria-valuemax={80}
+          aria-valuenow={Math.round(explanationPanelWidth)}
+          tabIndex={0}
+          onPointerDown={event => {
+            const container = event.currentTarget.parentElement?.parentElement;
+            if (!container) return;
+            const containerWidth = container.getBoundingClientRect().width;
+            if (containerWidth === 0) return;
+            event.preventDefault();
+            event.currentTarget.setPointerCapture(event.pointerId);
+            explanationWidthDragRef.current = { startX: event.clientX, startWidth: explanationPanelWidth, containerWidth };
+          }}
+          onPointerMove={event => {
+            const state = explanationWidthDragRef.current;
+            if (!state || event.buttons !== 1) return;
+            const deltaPct = ((state.startX - event.clientX) / state.containerWidth) * 100;
+            setExplanationPanelWidth(Math.max(20, Math.min(80, state.startWidth + deltaPct)));
+          }}
+          onPointerUp={event => {
+            if (explanationWidthDragRef.current) {
+              explanationWidthDragRef.current = null;
+              if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+                event.currentTarget.releasePointerCapture(event.pointerId);
+              }
+            }
+          }}
+          onPointerCancel={() => {
+            explanationWidthDragRef.current = null;
+          }}
+          onDoubleClick={() => setExplanationPanelWidth(40)}
+          onKeyDown={event => {
+            if (event.key === 'ArrowLeft') {
+              event.preventDefault();
+              setExplanationPanelWidth(prev => Math.max(20, Math.min(80, prev + 5)));
+            } else if (event.key === 'ArrowRight') {
+              event.preventDefault();
+              setExplanationPanelWidth(prev => Math.max(20, Math.min(80, prev - 5)));
+            }
+          }}
+          className="hidden lg:flex w-2.5 h-full shrink-0 touch-none select-none cursor-col-resize items-center justify-center bg-[#0a1628] border-x border-[#1a2d47] hover:bg-[#132238] active:bg-blue-900/40 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-400 group"
+          title="Drag to resize Nibras (double-click to reset)"
+        >
+          <span className="h-10 w-1 rounded-full bg-gray-500/80 transition-colors group-hover:bg-blue-300 group-active:bg-blue-300" />
+        </div>
+        <div className="flex flex-1 flex-col min-h-0 min-w-0 overflow-hidden lg:border-l lg:border-[#1a2d47]">
+          {renderExplanationPanelBody()}
+        </div>
       </section>
     );
   };
@@ -2576,16 +2647,6 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
 
               <button
                 type="button"
-                onClick={() => setShowLargeView(true)}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md text-xs sm:text-sm font-semibold transition-colors bg-blue-100 text-blue-600 hover:bg-blue-200 dark:bg-blue-900/30 dark:text-blue-400 dark:hover:bg-blue-900/50"
-                title="Open large view"
-              >
-                <Maximize2 className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Zoom</span>
-              </button>
-
-              <button
-                type="button"
                 onClick={() => setIsReportModalOpen(true)}
                 className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md text-xs sm:text-sm font-semibold transition-colors bg-red-100 text-red-600 hover:bg-red-200 dark:bg-red-900/30 dark:text-red-400 dark:hover:bg-red-900/50"
                 title="Report this question"
@@ -2602,7 +2663,17 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
               <QuestionViewTracker questionId={currentQ.id}>
                 <div className="w-full overflow-hidden relative flex flex-col min-h-0" style={{ maxHeight: 'min(calc(100cqw * 4 / 3), 85vh)' }}>
                   {!showLargeView && (
-                    <SharedPillProvider timer={sharedPillTimer}>
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setShowLargeView(true)}
+                        aria-label="Open large view"
+                        title="Open large view"
+                        className="absolute top-3 right-3 z-20 inline-flex h-9 w-9 items-center justify-center rounded-full bg-gray-900/40 hover:bg-gray-900/55 text-white backdrop-blur-sm border border-white/20 transition-colors shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+                      >
+                        <Maximize2 className="w-4 h-4" aria-hidden="true" />
+                      </button>
+                      <SharedPillProvider timer={sharedPillTimer}>
                       <UniversalDocumentViewer
                         key={showMarkScheme && currentQ.markScheme ? currentQ.markScheme : (currentQ.questionContent || 'empty')}
                         mode="inline"
@@ -2651,6 +2722,7 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
                         }
                       />
                     </SharedPillProvider>
+                    </>
                   )}
                 </div>
               </QuestionViewTracker>
@@ -2890,6 +2962,8 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
                   surface="light"
                   pillGroupId="question"
                   pdfUrl={currentQ.questionContent || ''}
+                  initialZoom={largeViewZoom}
+                  onZoomChange={setLargeViewZoom}
                   prependCambridgeChemSectionB={shouldPrependSectionB}
                   type={(currentQ.questionContentType || 'pdf') as 'pdf' | 'image'}
                   extraBlankPages={blankPagesByUrl[currentQ.questionContent || ''] ?? 0}
@@ -2999,7 +3073,7 @@ const TopicalQuiz: React.FC<QuizComponentProps> = (props) => {
             )}
 
             {/* Mark Scheme Viewer (side-by-side like PaperViewer) */}
-            {showMarkScheme && currentQ.markScheme && !(isLargeViewActive && explanationSheetOpen) && (
+            {showMarkScheme && currentQ.markScheme && (
               <div className="flex-1 relative bg-[#0a1628] flex flex-col min-h-0 min-w-0 border-t lg:border-t-0 lg:border-l border-[#1a2d47]">
                 <div className="flex-1 relative min-h-0">
                   <UniversalDocumentViewer

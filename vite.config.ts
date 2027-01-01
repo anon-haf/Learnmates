@@ -60,6 +60,11 @@ export default defineConfig(({ mode }) => {
         output: {
           manualChunks(id) {
             if (!id.includes('node_modules')) return undefined;
+            // Shared by the whole app. Left unassigned, Rollup folded clsx into the
+            // pdf.js chunk, so every page had to download pdf.js to get it.
+            if (/\/node_modules\/(clsx|class-variance-authority)\//.test(id)) {
+              return 'react-vendor';
+            }
             if (id.includes('react-dom') || id.includes('react-router-dom') || id.includes('/node_modules/react/')) {
               return 'react-vendor';
             }

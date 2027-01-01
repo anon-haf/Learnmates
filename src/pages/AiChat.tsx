@@ -39,6 +39,7 @@ import NibrasUsageIndicator from '../components/NibrasUsageIndicator';
 import { useNibrasUsage } from '../hooks/useNibrasUsage';
 import { useUserRole } from '../hooks/useUserRole';
 import { ADMIN_JSXGRAPH_PROMPT } from '../utils/topicalExplanation';
+import { AskStreamError, getShowableAnswer, isAskStream, readAskStream } from '../utils/askStream';
 import TopicalJsxGraphBlock from '../components/topical/TopicalJsxGraphBlock';
 import { getSubjectQualificationCode } from '../data/examTimings';
 import katex from 'katex';
@@ -69,6 +70,8 @@ interface ChatMessage {
   text: string;
   response?: AskResponse;
   displayedLen?: number;
+  /** True while the answer is still arriving (or being saved). */
+  isStreaming?: boolean;
   isError?: boolean;
   originalQuestion?: string;
   attachments?: { name: string; file?: File; isImage?: boolean }[];
@@ -1172,8 +1175,8 @@ const AiChat: React.FC = () => {
 
   const isReplyTyping = messages.some(message =>
     message.role === 'assistant'
-    && message.displayedLen !== undefined
-    && message.displayedLen < message.text.length);
+    && (message.isStreaming
+      || (message.displayedLen !== undefined && message.displayedLen < message.text.length)));
 
   const addAttachments = (selectedFiles: File[]) => {
     if (selectedFiles.length === 0) return;
@@ -1229,7 +1232,12 @@ const AiChat: React.FC = () => {
     addAttachments(namedImages);
   };
 
-  const fetchAnswer = async (question: string, files: File[], conversationContext: string): Promise<AskResponse> => {
+  const fetchAnswer = async (
+    question: string,
+    files: File[],
+    conversationContext: string,
+    onText: (answerSoFar: string) => void,
+  ): Promise<AskResponse> => {
     if (!activeSubjectValue) {
       throw new Error('Please select a subject first.');
     }
@@ -1246,7 +1254,8 @@ const AiChat: React.FC = () => {
     const controller = new AbortController();
     const timeoutId = window.setTimeout(() => controller.abort(), 120_000);
     let response: Response;
-    let responseText: string;
+    let responseText = '';
+    let streamedPayload: Record<string, unknown> | null = null;
 
     try {
       const { data: { session }, error: sessionError } = await supabase.auth.getSession();
@@ -1256,12 +1265,26 @@ const AiChat: React.FC = () => {
       response = await fetch('/api/ask', {
         method: 'POST',
         body: formData,
-        headers: { Authorization: `Bearer ${session.access_token}` },
+        headers: {
+          Authorization: `Bearer ${session.access_token}`,
+          Accept: 'text/event-stream, application/json',
+        },
         signal: controller.signal,
       });
       void nibrasUsage.refresh();
-      responseText = await response.text();
+      if (isAskStream(response)) {
+        try {
+          streamedPayload = await readAskStream(response, onText);
+        } catch (error: unknown) {
+          // A failed answer is refunded, so show the corrected allowance.
+          void nibrasUsage.refresh();
+          throw error;
+        }
+      } else {
+        responseText = await response.text();
+      }
     } catch (error: unknown) {
+      if (error instanceof AskStreamError) throw error;
       if (error instanceof Error && /Please sign in again/.test(error.message)) throw error;
       if (controller.signal.aborted) {
         throw new Error('This request took too long. Please try again.');
@@ -1273,11 +1296,13 @@ const AiChat: React.FC = () => {
       window.clearTimeout(timeoutId);
     }
 
-    let payload: unknown;
-    try {
-      payload = JSON.parse(responseText);
-    } catch {
-      payload = null;
+    let payload: unknown = streamedPayload;
+    if (!streamedPayload) {
+      try {
+        payload = JSON.parse(responseText);
+      } catch {
+        payload = null;
+      }
     }
 
     const responseObject = isRecord(payload) ? payload : null;
@@ -1389,6 +1414,27 @@ const AiChat: React.FC = () => {
     setLoading(true);
     startLoadingPhases(filesToSend);
     const requestGeneration = chatGenerationRef.current;
+    const botMsgId = `a-${Date.now()}`;
+    let hasStreamedText = false;
+    let lastStreamUpdate = 0;
+    const showStreamedText = (answerSoFar: string) => {
+      // Thrown inside the stream reader, which then stops the request.
+      if (requestGeneration !== chatGenerationRef.current) throw new Error('This chat was closed.');
+      // Formatting a long answer is slow, so do not redo it for every few letters.
+      const now = performance.now();
+      if (hasStreamedText && now - lastStreamUpdate < 60) return;
+      const text = getShowableAnswer(answerSoFar);
+      if (!text.trim()) return;
+      lastStreamUpdate = now;
+      if (hasStreamedText) {
+        setMessages(prev => prev.map(m => (m.id === botMsgId ? { ...m, text } : m)));
+        return;
+      }
+      hasStreamedText = true;
+      stopLoadingPhases();
+      setLoading(false);
+      setMessages(prev => [...prev, { id: botMsgId, role: 'assistant', text, isStreaming: true }]);
+    };
 
     try {
       const conversationContext = getConversationContext(messages, retry?.messageId);
@@ -1397,16 +1443,19 @@ const AiChat: React.FC = () => {
 
       let data: AskResponse;
       try {
-        data = await fetchAnswer(question, filesToSend, conversationContext);
+        data = await fetchAnswer(question, filesToSend, conversationContext, showStreamedText);
       } catch (error: unknown) {
         const isQuestionTooLong = error instanceof Error && /question is too long/i.test(error.message);
         if (!isQuestionTooLong || shorterConversationContext === conversationContext) throw error;
-        data = await fetchAnswer(question, filesToSend, shorterConversationContext);
+        data = await fetchAnswer(question, filesToSend, shorterConversationContext, showStreamedText);
       }
       if (requestGeneration !== chatGenerationRef.current) return;
 
       const answer = data.answer || '';
-      const botMsgId = `a-${Date.now()}`;
+      if (hasStreamedText) {
+        // Stays marked as streaming until it is saved, so the next question joins this chat.
+        setMessages(prev => prev.map(m => (m.id === botMsgId ? { ...m, text: answer, response: data } : m)));
+      }
       const storedQuestion = question || `Attached files: ${filesToSend.map(file => file.name).join(', ')}`;
 
       try {
@@ -1493,6 +1542,10 @@ const AiChat: React.FC = () => {
       }
 
       if (requestGeneration !== chatGenerationRef.current) return;
+      if (hasStreamedText) {
+        setMessages(prev => prev.map(m => (m.id === botMsgId ? { ...m, isStreaming: false } : m)));
+        return;
+      }
       const botMsg: ChatMessage = {
         id: botMsgId, role: 'assistant', text: answer,
         response: data, displayedLen: 0,
@@ -1503,7 +1556,8 @@ const AiChat: React.FC = () => {
       if (requestGeneration !== chatGenerationRef.current) return;
       const errMsg = err instanceof Error ? err.message : 'Could not reach the server.';
       setMessages(prev => [
-        ...prev,
+        // Drop the unfinished answer; Resend asks for it again.
+        ...prev.filter(m => m.id !== botMsgId),
         {
           id: `err-${Date.now()}`,
           role: 'assistant',
@@ -2293,7 +2347,8 @@ const AiChat: React.FC = () => {
             <AnimatePresence>
               {messages.map((msg) => {
                 const isBot = msg.role === 'assistant';
-                const isTyping = isBot && msg.displayedLen !== undefined && msg.displayedLen < msg.text.length;
+                const isTyping = isBot
+                  && (msg.isStreaming || (msg.displayedLen !== undefined && msg.displayedLen < msg.text.length));
                 const visibleText =
                   isBot && msg.displayedLen !== undefined ? msg.text.slice(0, msg.displayedLen) : msg.text;
                 const formattedAnswer = isBot && !msg.isError ? formatAnswer(visibleText) : null;

@@ -1,5 +1,4 @@
 import { useCallback, useRef, useState } from 'react';
-import { exportCanvasAnnotation } from './pdfIndexedDBStorage';
 import type { StoredAnnotationPage } from './pdfIndexedDBStorage';
 import {
   applyStoredAnnotation,
@@ -8,11 +7,31 @@ import {
 } from './pdfVectorAnnotationStorage';
 import type { VectorAction } from './pdfVectorAnnotationStorage';
 
-type HistoryEntry = {
+type PageHistoryEntry = {
+  kind?: 'page';
   pageNumber: number;
   vectorActionsBefore: VectorAction[];
   vectorActionsAfter: VectorAction[];
 };
+
+/** "Clear all" touches every page, so it snapshots them to stay undoable. */
+type ClearHistoryEntry = {
+  kind: 'clear';
+  pages: Record<number, StoredAnnotationPage>;
+};
+
+type HistoryEntry = PageHistoryEntry | ClearHistoryEntry;
+
+/** Coordinate space a page's vector actions are stored in. */
+type PageBase = Omit<StoredAnnotationPage, 'actions' | 'rasterFallback'>;
+
+const toPageBase = (page: StoredAnnotationPage): PageBase => ({
+  width: page.width,
+  height: page.height,
+  pdfPageWidthAtScale1: page.pdfPageWidthAtScale1,
+  pageBufferWidth: page.pageBufferWidth,
+  pageBufferHeight: page.pageBufferHeight,
+});
 
 /** Maximum number of undo steps retained; oldest entries are dropped once exceeded. */
 const MAX_HISTORY = 50;
@@ -22,6 +41,9 @@ export function usePdfAnnotationHistory() {
   const futureRef = useRef<HistoryEntry[]>([]);
   const canvasMapRef = useRef<Map<number, HTMLCanvasElement>>(new Map());
   const cachedPagesRef = useRef<Record<number, StoredAnnotationPage>>({});
+  // Outlives the cached page: once a page is emptied and saved its cache entry is
+  // gone, but undo/redo still needs the original coordinate space.
+  const pageBasesRef = useRef<Record<number, PageBase | undefined>>({});
   const vectorActionsRef = useRef<Record<number, VectorAction[]>>({});
   const pdfPageWidthsRef = useRef<Record<number, number>>({});
   const dirtyPagesRef = useRef<Set<number>>(new Set());
@@ -52,7 +74,9 @@ export function usePdfAnnotationHistory() {
     width: number,
     height: number
   ): StoredAnnotationPage | null => {
-    const base = cachedPagesRef.current[pageNumber];
+    const cached = cachedPagesRef.current[pageNumber];
+    const base: Partial<StoredAnnotationPage> | undefined =
+      cached ?? pageBasesRef.current[pageNumber];
     const actions = vectorActionsRef.current[pageNumber] ?? [];
     if (actions.length === 0 && !base?.rasterFallback) return null;
 
@@ -85,10 +109,9 @@ export function usePdfAnnotationHistory() {
         const exported = buildStoredPage(pageNumber, existing.width, existing.height);
         if (exported) cachedPagesRef.current[pageNumber] = exported;
         else delete cachedPagesRef.current[pageNumber];
-      } else if (!cachedPagesRef.current[pageNumber]) {
-        const exported = exportCanvasAnnotation(existing);
-        if (exported) cachedPagesRef.current[pageNumber] = exported;
       }
+      // A clean page has nothing to export: everything on the canvas came from
+      // the cache. Reading its pixels back here used to stall scrolling.
     }
     canvasMapRef.current.delete(pageNumber);
   }, [buildStoredPage]);
@@ -101,6 +124,9 @@ export function usePdfAnnotationHistory() {
 
   const resetCache = useCallback((pages: Record<number, StoredAnnotationPage> = {}) => {
     cachedPagesRef.current = { ...pages };
+    pageBasesRef.current = Object.fromEntries(
+      Object.entries(pages).map(([page, data]) => [page, toPageBase(data)])
+    );
     pdfPageWidthsRef.current = Object.entries(pages).reduce<Record<number, number>>(
       (widths, [page, data]) => {
         if (data.pdfPageWidthAtScale1) {
@@ -137,6 +163,12 @@ export function usePdfAnnotationHistory() {
     setIsDirty(false);
   }, []);
 
+  /** Re-flags pages after a failed save so the next save retries them. */
+  const markUnsaved = useCallback((pageNumbers: number[]) => {
+    pageNumbers.forEach((pageNumber) => dirtyPagesRef.current.add(pageNumber));
+    setIsDirty(true);
+  }, []);
+
   const pushAction = useCallback((
     pageNumber: number,
     vectorAction?: VectorAction,
@@ -157,12 +189,14 @@ export function usePdfAnnotationHistory() {
         base = {
           width: refWidth,
           height: refHeight,
-          actions: [],
           pdfPageWidthAtScale1,
           pageBufferWidth: refWidth,
           pageBufferHeight: refHeight,
+          ...pageBasesRef.current[pageNumber],
+          actions: [],
         };
         cachedPagesRef.current[pageNumber] = base;
+        pageBasesRef.current[pageNumber] = toPageBase(base);
       }
       if (base && pdfPageWidthAtScale1 && pdfPageWidthAtScale1 > 0) {
         base.pdfPageWidthAtScale1 = pdfPageWidthAtScale1;
@@ -247,8 +281,11 @@ export function usePdfAnnotationHistory() {
     }
     const canvas = canvasMapRef.current.get(pageNumber);
     const base = cachedPagesRef.current[pageNumber];
-    const scaleX = canvas && base?.width ? base.width / canvas.width : 1;
-    const scaleY = canvas && base?.height ? base.height / canvas.height : 1;
+    // Scale by the page raster, not the canvas: the canvas is taller than the
+    // page when a short question is extended with writing space.
+    const buffer = getCanvasPageBuffer(canvas) ?? canvas;
+    const scaleX = buffer?.width && base?.width ? base.width / buffer.width : 1;
+    const scaleY = buffer?.height && base?.height ? base.height / buffer.height : 1;
     const scaledAction: VectorAction = {
       ...vectorAction,
       position: {
@@ -346,71 +383,85 @@ export function usePdfAnnotationHistory() {
     syncAvailability();
   }, [syncAvailability]);
 
-  const redrawFromVectors = useCallback((pageNumber: number, actions: VectorAction[]) => {
+  const redrawPage = useCallback((pageNumber: number) => {
     const canvas = canvasMapRef.current.get(pageNumber);
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    const base = cachedPagesRef.current[pageNumber];
-    void applyStoredAnnotation(
-      ctx,
-      canvas,
-      {
-        width: base?.width ?? canvas.width,
-        height: base?.height ?? canvas.height,
-        actions,
-        ...(base?.pdfPageWidthAtScale1
-          ? { pdfPageWidthAtScale1: base.pdfPageWidthAtScale1 }
-          : {}),
-        ...(base?.rasterFallback ? { rasterFallback: base.rasterFallback } : {}),
-      },
-      pdfPageWidthsRef.current[pageNumber]
-    );
-  }, []);
+    const ctx = canvas?.getContext('2d');
+    if (!canvas || !ctx) return;
+    const page = buildStoredPage(pageNumber, canvas.width, canvas.height);
+    if (!page) {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      return;
+    }
+    void applyStoredAnnotation(ctx, canvas, page, pdfPageWidthsRef.current[pageNumber]);
+  }, [buildStoredPage]);
+
+  const setPageActions = useCallback((pageNumber: number, actions: VectorAction[]) => {
+    if (actions.length > 0) vectorActionsRef.current[pageNumber] = actions;
+    else delete vectorActionsRef.current[pageNumber];
+    dirtyPagesRef.current.add(pageNumber);
+    redrawPage(pageNumber);
+  }, [redrawPage]);
+
+  const wipePages = useCallback((pageNumbers: number[]) => {
+    pageNumbers.forEach((pageNumber) => {
+      delete cachedPagesRef.current[pageNumber];
+      setPageActions(pageNumber, []);
+    });
+  }, [setPageActions]);
 
   const undo = useCallback(() => {
     const entry = pastRef.current.pop();
     if (!entry) return;
 
     futureRef.current.push(entry);
-    redrawFromVectors(entry.pageNumber, entry.vectorActionsBefore);
-
-    if (entry.vectorActionsBefore.length > 0) {
-      vectorActionsRef.current[entry.pageNumber] = entry.vectorActionsBefore;
+    if (entry.kind === 'clear') {
+      Object.entries(entry.pages).forEach(([page, data]) => {
+        cachedPagesRef.current[Number(page)] = data;
+        setPageActions(Number(page), data.actions);
+      });
     } else {
-      delete vectorActionsRef.current[entry.pageNumber];
+      setPageActions(entry.pageNumber, entry.vectorActionsBefore);
     }
+    // The change has to reach storage too, or an undone stroke comes back on reload.
+    setIsDirty(true);
     syncAvailability();
-  }, [redrawFromVectors, syncAvailability]);
+  }, [setPageActions, syncAvailability]);
 
   const redo = useCallback(() => {
     const entry = futureRef.current.pop();
     if (!entry) return;
 
     pastRef.current.push(entry);
-    redrawFromVectors(entry.pageNumber, entry.vectorActionsAfter);
-
-    if (entry.vectorActionsAfter.length > 0) {
-      vectorActionsRef.current[entry.pageNumber] = entry.vectorActionsAfter;
+    if (entry.kind === 'clear') {
+      wipePages(Object.keys(entry.pages).map(Number));
     } else {
-      delete vectorActionsRef.current[entry.pageNumber];
+      setPageActions(entry.pageNumber, entry.vectorActionsAfter);
     }
+    setIsDirty(true);
     syncAvailability();
-  }, [redrawFromVectors, syncAvailability]);
+  }, [setPageActions, syncAvailability, wipePages]);
 
   const clearAll = useCallback(() => {
-    canvasMapRef.current.forEach((canvas) => {
-      const ctx = canvas.getContext('2d');
-      ctx?.clearRect(0, 0, canvas.width, canvas.height);
+    const pages: Record<number, StoredAnnotationPage> = {};
+    const pageNumbers = new Set(
+      [...Object.keys(cachedPagesRef.current), ...Object.keys(vectorActionsRef.current)].map(Number)
+    );
+    pageNumbers.forEach((pageNumber) => {
+      const page = buildStoredPage(pageNumber, 0, 0);
+      if (page) pages[pageNumber] = page;
     });
-    cachedPagesRef.current = {};
-    vectorActionsRef.current = {};
-    dirtyPagesRef.current.clear();
-    pastRef.current = [];
+    const cleared = Object.keys(pages).map(Number);
+    if (cleared.length === 0) return;
+
+    wipePages(cleared);
+    pastRef.current.push({ kind: 'clear', pages });
+    if (pastRef.current.length > MAX_HISTORY) {
+      pastRef.current.shift();
+    }
     futureRef.current = [];
     setIsDirty(true);
     syncAvailability();
-  }, [syncAvailability]);
+  }, [buildStoredPage, syncAvailability, wipePages]);
 
   const reset = useCallback(() => {
     pastRef.current = [];
@@ -438,7 +489,9 @@ export function usePdfAnnotationHistory() {
         pdfPageWidthAtScale1,
         pageBufferWidth: pageBuffer?.width ?? canvas.width,
         pageBufferHeight: pageBuffer?.height ?? canvas.height,
+        ...pageBasesRef.current[pageNumber],
       };
+      pageBasesRef.current[pageNumber] = toPageBase(cachedPagesRef.current[pageNumber]);
     }
     vectorActionsRef.current[pageNumber] = actionsAfter;
     pastRef.current.push({
@@ -475,21 +528,11 @@ export function usePdfAnnotationHistory() {
   const exportAll = useCallback(() => {
     const pages: Record<number, StoredAnnotationPage> = { ...cachedPagesRef.current };
 
-    canvasMapRef.current.forEach((canvas, pageNumber) => {
-      const isDirtyPage = dirtyPagesRef.current.has(pageNumber);
-
-      if (!isDirtyPage && pages[pageNumber]) {
-        return;
-      }
-
-      if (isDirtyPage) {
-        const vectorPage = buildStoredPage(pageNumber, canvas.width, canvas.height);
-        if (vectorPage) pages[pageNumber] = vectorPage;
-        else delete pages[pageNumber];
-      } else if (!pages[pageNumber]) {
-        const exported = exportCanvasAnnotation(canvas);
-        if (exported) pages[pageNumber] = exported;
-      }
+    dirtyPagesRef.current.forEach((pageNumber) => {
+      const canvas = canvasMapRef.current.get(pageNumber);
+      const page = buildStoredPage(pageNumber, canvas?.width ?? 0, canvas?.height ?? 0);
+      if (page) pages[pageNumber] = page;
+      else delete pages[pageNumber];
     });
 
     return pages;
@@ -509,6 +552,7 @@ export function usePdfAnnotationHistory() {
     exportAll,
     getCachedPage,
     markSaved,
+    markUnsaved,
     isDrawingActive,
     setPageDrawingActive,
     canUndo,

@@ -113,7 +113,7 @@ const FullPaperCheckPanel: React.FC<FullPaperCheckPanelProps> = ({
       >
         <div className="flex items-center gap-2 min-w-0">
           <Sparkles className="h-4 w-4 text-blue-400 shrink-0" />
-          <h3 className="text-sm font-semibold truncate">AI Tools</h3>
+          <h3 className="text-sm font-semibold truncate">Nibras</h3>
         </div>
         <div className="flex items-center gap-2 shrink-0">
           {effectiveTab === 'check' && canCheck && (
@@ -122,17 +122,17 @@ const FullPaperCheckPanel: React.FC<FullPaperCheckPanelProps> = ({
               onClick={onCheckAll}
               disabled={isCheckingAll || questions.length === 0}
               className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
-              title="Check all questions in this paper"
+              title="Mark all questions in this paper"
             >
               {isCheckingAll ? (
                 <>
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  <span>Checking…</span>
+                  <span>Marking…</span>
                 </>
               ) : (
                 <>
                   <Check className="h-3.5 w-3.5" />
-                  <span>Check All</span>
+                  <span>Mark All</span>
                 </>
               )}
             </button>
@@ -141,8 +141,8 @@ const FullPaperCheckPanel: React.FC<FullPaperCheckPanelProps> = ({
             <button
               type="button"
               onClick={onClose}
-              aria-label="Close AI Tools"
-              title="Close AI Tools"
+              aria-label="Close Nibras"
+              title="Close Nibras"
               className={`rounded-md p-1 transition-colors ${
                 isDark
                   ? 'text-gray-400 hover:bg-gray-800 hover:text-white'
@@ -377,10 +377,10 @@ const FullPaperCheckPanel: React.FC<FullPaperCheckPanelProps> = ({
                         ? 'border-gray-600 bg-gray-800 text-gray-200 hover:bg-gray-700'
                         : 'border-gray-200 bg-gray-50 text-gray-700 hover:bg-gray-100 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700'
                     }`}
-                    title={answer ? `Re-check ${qLabel}` : `Check ${qLabel}`}
+                    title={answer ? `Re-mark ${qLabel}` : `Mark ${qLabel}`}
                   >
                     <Check className="h-3 w-3" />
-                    <span>{answer ? 'Re-check' : 'Check'}</span>
+                    <span>{answer ? 'Re-mark' : 'Mark'}</span>
                   </button>
                 )}
               </div>
@@ -413,7 +413,7 @@ const FullPaperCheckPanel: React.FC<FullPaperCheckPanelProps> = ({
                   )}
                   {!isChecking && !error && !parsed && (
                     <p className={isDark ? 'text-gray-400' : 'text-gray-500 dark:text-gray-400'}>
-                      {onCheckOne ? `Click Check or Check All to grade ${qLabel}.` : `Click Check All above to grade ${qLabel}.`}
+                      {onCheckOne ? `Click Mark or Mark All to grade ${qLabel}.` : `Click Mark All above to grade ${qLabel}.`}
                     </p>
                   )}
                 </div>

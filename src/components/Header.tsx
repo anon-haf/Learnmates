@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { Suspense, lazy, useState, useEffect, useRef } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -18,8 +18,10 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useDarkMode } from '../context/DarkModeContext';
 import { FavoriteSubject, loadFavoriteSubjects } from '../utils/favoriteSubjects';
-import AddSubjectModal from './AddSubjectModal';
 import { Button } from '@/components/ui';
+
+// Carries the whole curriculum list, so load it when first opened.
+const AddSubjectModal = lazy(() => import('./AddSubjectModal'));
 
 type NavItem = {
   name: string;
@@ -92,6 +94,9 @@ const Header: React.FC = () => {
   const [openGroup, setOpenGroup] = useState<NavGroup['id'] | null>(null);
   const [favoriteSubjects, setFavoriteSubjects] = useState<FavoriteSubject[]>([]);
   const [showAddSubjectModal, setShowAddSubjectModal] = useState(false);
+  // Stays true after the first open so the closing animation can play.
+  const [hasOpenedAddSubject, setHasOpenedAddSubject] = useState(false);
+  if (showAddSubjectModal && !hasOpenedAddSubject) setHasOpenedAddSubject(true);
   const { isDarkMode, toggleDarkMode } = useDarkMode();
   const location = useLocation();
   const navRef = useRef<HTMLElement>(null);
@@ -381,12 +386,16 @@ const Header: React.FC = () => {
         </AnimatePresence>
       </div>
 
-      <AddSubjectModal
-        isOpen={showAddSubjectModal}
-        onClose={() => setShowAddSubjectModal(false)}
-        favoriteSubjects={favoriteSubjects}
-        onSubjectsChange={setFavoriteSubjects}
-      />
+      {hasOpenedAddSubject && (
+        <Suspense fallback={null}>
+          <AddSubjectModal
+            isOpen={showAddSubjectModal}
+            onClose={() => setShowAddSubjectModal(false)}
+            favoriteSubjects={favoriteSubjects}
+            onSubjectsChange={setFavoriteSubjects}
+          />
+        </Suspense>
+      )}
     </header>
   );
 };

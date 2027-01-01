@@ -1325,7 +1325,7 @@ export default function StaffChat() {
                 </div>
 
                 {/* Messages list */}
-                <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-4 space-y-1 bg-slate-50/40 dark:bg-gray-950/30">
+                <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain px-4 py-4 space-y-1 bg-slate-50/40 dark:bg-gray-950/30">
                   {isLoadingMessages ? (
                     <div className="flex items-center justify-center py-12 text-sm text-gray-500">
                       <Loader2 className="mr-2 h-5 w-5 animate-spin text-blue-500" />
@@ -1419,12 +1419,12 @@ export default function StaffChat() {
                                   !isDeleted && !msg.body && !replyTarget && imageAtts.length > 0 && fileAtts.length === 0;
 
                                 return (
-                              <div className={`flex items-start gap-1.5 ${isMine ? 'flex-row-reverse' : ''}`}>
+                              <div className={`flex max-w-full min-w-0 items-start gap-1.5 ${isMine ? 'flex-row-reverse' : ''}`}>
                                 <div
                                   className={
                                     isImageOnly
-                                      ? 'p-0'
-                                      : `rounded-2xl px-3.5 py-2.5 text-sm shadow-sm ${
+                                      ? 'min-w-0 max-w-full p-0'
+                                      : `min-w-0 max-w-full overflow-hidden rounded-2xl px-3.5 py-2.5 text-sm shadow-sm ${
                                           isDeleted
                                             ? 'italic text-gray-400 bg-gray-100 dark:bg-gray-800 dark:text-gray-500'
                                             : isMine
@@ -1440,13 +1440,13 @@ export default function StaffChat() {
                                     <button
                                       type="button"
                                       onClick={() => scrollToMessage(replyTarget.id)}
-                                      className={`mb-2 block w-full rounded-lg border-l-2 px-2.5 py-1.5 text-left text-xs ${
+                                      className={`mb-2 block w-full min-w-0 max-w-full overflow-hidden rounded-lg border-l-2 px-2.5 py-1.5 text-left text-xs ${
                                         isMine
                                           ? 'border-white/70 bg-blue-700/60 text-blue-50 hover:bg-blue-700/80'
                                           : 'border-blue-500 bg-slate-100 text-gray-600 hover:bg-slate-200 dark:bg-gray-900/60 dark:text-gray-300 dark:hover:bg-gray-900'
                                       }`}
                                     >
-                                      <p className="font-semibold">
+                                      <p className="truncate font-semibold">
                                         {replyTarget.sender_name || 'Message'}
                                       </p>
                                       <p className="truncate">
@@ -1554,9 +1554,9 @@ export default function StaffChat() {
                                   )}
                                 </div>
 
-                                {/* Hover actions */}
+                                  {/* Hover actions */}
                                 {!isDeleted && (
-                                  <div className="relative flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                                  <div className="relative flex flex-shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
                                     <button
                                       type="button"
                                       onClick={() =>
@@ -1656,9 +1656,9 @@ export default function StaffChat() {
                 <div className="flex-shrink-0 border-t border-gray-200 dark:border-gray-700/80 bg-white dark:bg-gray-900 p-3 space-y-2">
                   {/* Reply bar */}
                   {replyTo && (
-                    <div className="flex items-center justify-between gap-2 rounded-xl border-l-4 border-blue-500 bg-blue-50/70 px-3 py-2 text-xs dark:bg-blue-950/40">
-                      <div className="min-w-0">
-                        <p className="font-semibold text-blue-700 dark:text-blue-300">
+                    <div className="flex min-w-0 items-center justify-between gap-2 rounded-xl border-l-4 border-blue-500 bg-blue-50/70 px-3 py-2 text-xs dark:bg-blue-950/40">
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate font-semibold text-blue-700 dark:text-blue-300">
                           Replying to {replyTo.sender_name || 'Message'}
                         </p>
                         <p className="truncate text-gray-600 dark:text-gray-300">

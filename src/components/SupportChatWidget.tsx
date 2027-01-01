@@ -677,7 +677,7 @@ export function SupportChatWidget() {
             ) : (
               /* Active chat view */
               <div className="flex flex-1 flex-col min-h-0">
-                <div className="flex-1 overflow-y-auto px-3 py-3 space-y-1 bg-slate-50/50 dark:bg-gray-950/30">
+                <div className="flex-1 overflow-y-auto overflow-x-hidden px-3 py-3 space-y-1 bg-slate-50/50 dark:bg-gray-950/30">
                   {isLoadingMsgs ? (
                     <div className="flex items-center justify-center py-10 text-xs text-gray-500">
                       <Loader2 className="mr-2 h-4 w-4 animate-spin text-blue-500" />
@@ -727,7 +727,7 @@ export function SupportChatWidget() {
 
                             return (
                           <div
-                            className={`flex items-center gap-1 ${
+                            className={`flex min-w-0 items-center gap-1 ${
                               isExpanded
                                 ? 'max-w-[85%] sm:max-w-[60%]'
                                 : 'max-w-[85%]'
@@ -738,8 +738,8 @@ export function SupportChatWidget() {
                             <div
                               className={
                                 isImageOnly
-                                  ? 'p-0'
-                                  : `rounded-2xl px-3 py-2 text-xs shadow-sm ${
+                                  ? 'min-w-0 max-w-full p-0'
+                                  : `min-w-0 max-w-full overflow-hidden rounded-2xl px-3 py-2 text-xs shadow-sm ${
                                       isDeleted
                                         ? 'italic bg-gray-100 text-gray-400 dark:bg-gray-800 dark:text-gray-500'
                                         : isMine
@@ -750,13 +750,13 @@ export function SupportChatWidget() {
                             >
                               {replyTarget && !isDeleted && (
                                 <div
-                                  className={`mb-1.5 rounded-lg border-l-2 px-2 py-1 text-[10px] ${
+                                  className={`mb-1.5 min-w-0 max-w-full overflow-hidden rounded-lg border-l-2 px-2 py-1 text-[10px] ${
                                     isMine
                                       ? 'border-white/70 bg-blue-700/60 text-blue-50'
                                       : 'border-blue-500 bg-slate-100 text-gray-600 dark:bg-gray-900/60 dark:text-gray-300'
                                   }`}
                                 >
-                                  <p className="font-semibold">{replyTarget.sender_name || 'Message'}</p>
+                                  <p className="truncate font-semibold">{replyTarget.sender_name || 'Message'}</p>
                                   <p className="truncate">
                                     {replyTarget.deleted_at
                                       ? 'Message deleted'
@@ -846,7 +846,7 @@ export function SupportChatWidget() {
                             </div>
 
                             {!isDeleted && (
-                              <div className="relative flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+                              <div className="relative flex flex-shrink-0 items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
                                 <button
                                   type="button"
                                   onClick={() =>
@@ -925,8 +925,8 @@ export function SupportChatWidget() {
                 {/* Composer */}
                 <div className="border-t border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 p-2.5 space-y-2">
                   {replyTo && (
-                    <div className="flex items-center justify-between gap-2 rounded-lg border-l-2 border-blue-500 bg-blue-50/70 px-2.5 py-1.5 text-[11px] dark:bg-blue-950/40">
-                      <span className="truncate text-gray-700 dark:text-gray-300">
+                    <div className="flex min-w-0 items-center justify-between gap-2 rounded-lg border-l-2 border-blue-500 bg-blue-50/70 px-2.5 py-1.5 text-[11px] dark:bg-blue-950/40">
+                      <span className="min-w-0 flex-1 truncate text-gray-700 dark:text-gray-300">
                         Replying to <strong>{replyTo.sender_name || 'Message'}</strong>:{' '}
                         {replyTo.body || 'Attachment'}
                       </span>

@@ -147,9 +147,13 @@ export async function renderPdfPageThumbnail(
     }
 
     const dataUrl = canvas.toDataURL('image/jpeg', 0.65);
+    canvas.width = 0;
+    canvas.height = 0;
     thumbnailCache.set(storageKey, dataUrl);
-    pendingRenders.delete(storageKey);
     return dataUrl;
+  }).finally(() => {
+    // Also on failure, so a closed document does not poison the next open.
+    pendingRenders.delete(storageKey);
   });
 
   pendingRenders.set(storageKey, renderTask);

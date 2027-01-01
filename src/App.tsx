@@ -14,8 +14,10 @@ import { LockInProvider } from './components/lock-in/LockInContext';
 import { GlobalLockInManager } from './components/lock-in/GlobalLockInManager';
 import { ReducedMotionProvider } from './context/ReducedMotionContext';
 import { SupportNativeBanner } from './components/SupportAds';
+import { DeferUntilIdle } from './components/DeferUntilIdle';
 
-const Home = lazy(() => import('./pages/Home'));
+const loadHome = () => import('./pages/Home');
+const Home = lazy(loadHome);
 const About = lazy(() => import('./pages/About'));
 const Contribute = lazy(() => import('./pages/Contribute'));
 const Donate = lazy(() => import('./pages/Donate'));
@@ -23,27 +25,54 @@ const ContactUs = lazy(() => import('./pages/ContactUs'));
 const PrivacyPolicy = lazy(() => import('./pages/PrivacyPolicy'));
 const TermsOfService = lazy(() => import('./pages/TermsOfService'));
 const Copyright = lazy(() => import('./pages/Copyright'));
-const Curriculum = lazy(() => import('./pages/Curriculum'));
-const CurriculumPage = lazy(() => import('./pages/CurriculumPage'));
-const TopicPage = lazy(() => import('./pages/TopicPage'));
-const CurriculumPdfViewerPage = lazy(() => import('./pages/CurriculumPdfViewerPage'));
-const TopicalPages = lazy(() => import('./pages/TopicalPages'));
-const Pastpapers = lazy(() => import('./pages/Pastpapers'));
-const PaperViewer = lazy(() => import('./pages/PaperViewer'));
+const loadCurriculum = () => import('./pages/Curriculum');
+const Curriculum = lazy(loadCurriculum);
+const loadCurriculumPage = () => import('./pages/CurriculumPage');
+const CurriculumPage = lazy(loadCurriculumPage);
+const loadTopicPage = () => import('./pages/TopicPage');
+const TopicPage = lazy(loadTopicPage);
+const loadCurriculumPdfViewerPage = () => import('./pages/CurriculumPdfViewerPage');
+const CurriculumPdfViewerPage = lazy(loadCurriculumPdfViewerPage);
+const loadTopicalPages = () => import('./pages/TopicalPages');
+const TopicalPages = lazy(loadTopicalPages);
+const loadPastpapers = () => import('./pages/Pastpapers');
+const Pastpapers = lazy(loadPastpapers);
+const loadPaperViewer = () => import('./pages/PaperViewer');
+const PaperViewer = lazy(loadPaperViewer);
 const StaffChat = lazy(() => import('./pages/StaffChat'));
 const LoginPage = lazy(() => import('./pages/LoginPage').then((m) => ({ default: m.LoginPage })));
 const ResetPasswordPage = lazy(() =>
   import('./pages/ResetPasswordPage').then((m) => ({ default: m.ResetPasswordPage }))
 );
-const Dashboard = lazy(() => import('./pages/Dashboard'));
+const loadDashboard = () => import('./pages/Dashboard');
+const Dashboard = lazy(loadDashboard);
 const ProfilePage = lazy(() => import('./pages/ProfilePage'));
 const LockIn = lazy(() => import('./pages/LockIn'));
 const Leaderboard = lazy(() => import('./pages/Leaderboard'));
-const AiChat = lazy(() => import('./pages/AiChat'));
+const loadAiChat = () => import('./pages/AiChat');
+const AiChat = lazy(loadAiChat);
 const NotFound = lazy(() => import('./pages/NotFound'));
 const SupportChatWidget = lazy(() =>
   import('./components/SupportChatWidget').then((m) => ({ default: m.SupportChatWidget }))
 );
+
+// The router only renders once the session check finishes. Start downloading the
+// landing page's code now so the two waits overlap instead of adding up.
+const LANDING_PAGES: Array<[RegExp, () => Promise<unknown>]> = [
+  [/^\/$/, loadHome],
+  [/^\/dashboard\/?$/, loadDashboard],
+  [/^\/curriculum\/?$/, loadCurriculum],
+  [/^\/curriculum(\/[^/]+){1,3}\/?$/, loadCurriculumPage],
+  [/^\/curriculum(\/[^/]+){4}\/?$/, loadTopicPage],
+  [/^\/curriculum(\/[^/]+){5}\/?$/, loadCurriculumPdfViewerPage],
+  [/^\/topicals(\/|$)/, loadTopicalPages],
+  [/^\/pastpapers(\/[^/]+){0,3}\/?$/, loadPastpapers],
+  [/^\/pastpapers(\/[^/]+){4,}\/?$/, loadPaperViewer],
+  [/^\/nibras(\/|$)/, loadAiChat],
+];
+LANDING_PAGES.find(([path]) => path.test(window.location.pathname))?.[1]().catch(() => {
+  // The lazy route retries and reports any failure.
+});
 
 function RouteFallback({ fullScreen = false }: { fullScreen?: boolean }) {
   return (
@@ -125,9 +154,11 @@ function AppContent() {
         </Routes>
       </Suspense>
       <SupportNativeBanner />
-      <Suspense fallback={null}>
-        <SupportChatWidget />
-      </Suspense>
+      <DeferUntilIdle>
+        <Suspense fallback={null}>
+          <SupportChatWidget />
+        </Suspense>
+      </DeferUntilIdle>
     </>
   );
 }

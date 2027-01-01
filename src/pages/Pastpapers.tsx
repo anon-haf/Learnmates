@@ -2,13 +2,14 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import Seo from '../components/Seo';
 import { motion } from 'framer-motion';
-import { Check, Download, Eye, Search, X } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Download, Eye, FileText, Info, Search, X } from 'lucide-react';
 import {
   COMPLETED_QUESTIONS_UPDATED_EVENT,
   loadCompletedQuestions,
   setQuestionsCompleted,
 } from '../utils/questionProgress';
 import { topicalConfigs } from './topicalpagesdata';
+import { YearSegments } from '../components/YearSegments';
 import { useRouteBase, withBase } from '../utils/routeBase';
 import { resolveFromR2, getAssetAuthHeaders } from '../utils/r2Utils';
 import { getYearFromFileName, getMonthFromFileName, getPaperNumberFromFileName, getVariantFromFileName, isCambridgeScienceMcqSubject, getPaperKeyFromFileName, formatLevelLabel, usesRawPaperName, getRawPaperBaseName } from '../utils/topicalHelpers';
@@ -70,6 +71,35 @@ const itemVariants = {
   visible: { y: 0, opacity: 1, transition: { duration: 0.5 } },
 };
 
+const MONTH_ORDER = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+const MONTH_FULL_NAMES: Record<string, string> = {
+  Jan: 'January',
+  Feb: 'February',
+  Mar: 'March',
+  Apr: 'April',
+  May: 'May',
+  Jun: 'June',
+  Jul: 'July',
+  Aug: 'August',
+  Sep: 'September',
+  Oct: 'October',
+  Nov: 'November',
+  Dec: 'December',
+};
+
+function getBaseMonth(month: string): string {
+  return month.replace(/\s*\([A-Za-z]\)/i, '').trim() || 'Other';
+}
+
+function getMonthDisplayName(monthKey: string): string {
+  return MONTH_FULL_NAMES[monthKey] || monthKey;
+}
+
+function getMonthExpandKey(year: number, month: string): string {
+  return `${year}-${getBaseMonth(month)}`;
+}
+
 // ── Smart search helpers ──────────────────────────────────────────────────────
 
 const MONTH_ALIASES: Record<string, string> = {
@@ -108,11 +138,33 @@ function normalisePaper(paper: PaperGroup): string {
   return paper.displayName.toLowerCase().replace(/\s+/g, ' ');
 }
 
-/** Returns true if every space-separated token in the query appears in the paper. */
+/** Returns true if every space-separated token in the query matches the paper. */
 function paperMatchesQuery(paper: PaperGroup, normalisedQuery: string): boolean {
   if (!normalisedQuery) return true;
-  const haystack = normalisePaper(paper) + ' ' + paper.unit.toLowerCase();
-  return normalisedQuery.split(' ').every(token => haystack.includes(token));
+  const displayLower = normalisePaper(paper);
+  const haystack = displayLower + ' ' + paper.unit.toLowerCase();
+
+  return normalisedQuery.split(' ').every((token) => {
+    const paperNumMatch = token.match(/^p(\d)$/);
+    if (paperNumMatch) {
+      const targetPaper = Number(paperNumMatch[1]);
+      if (paper.paperNumber !== null) {
+        return paper.paperNumber === targetPaper;
+      }
+      return new RegExp(`\\bp${targetPaper}\\b`, 'i').test(haystack);
+    }
+
+    const variantMatch = token.match(/^v(\d)$/);
+    if (variantMatch) {
+      const targetVariant = Number(variantMatch[1]);
+      if (paper.variant !== null) {
+        return paper.variant === targetVariant;
+      }
+      return new RegExp(`\\bp\\d${targetVariant}\\b`, 'i').test(displayLower);
+    }
+
+    return haystack.includes(token);
+  });
 }
 
 
@@ -510,9 +562,30 @@ const PastpapersPage: React.FC = () => {
 
   const [papers, setPapers] = useState<PaperGroup[]>([]);
   const [loading, setLoading] = useState(false);
-  const [expandedYears, setExpandedYears] = useState<Set<number>>(new Set());
+  const [selectedYear, setSelectedYear] = useState<number | null>(null);
+  const [expandedMonths, setExpandedMonths] = useState<Set<string>>(new Set());
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedUnits, setSelectedUnits] = useState<Set<string>>(new Set());
+  const [showSearchInfo, setShowSearchInfo] = useState(false);
+  const searchInfoRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!showSearchInfo) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (searchInfoRef.current && !searchInfoRef.current.contains(e.target as Node)) {
+        setShowSearchInfo(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowSearchInfo(false);
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [showSearchInfo]);
 
   // ── Auto-detected units from loaded papers ────────────────────────────────
   const availableUnits = useMemo<string[]>(() => {
@@ -540,17 +613,44 @@ const PastpapersPage: React.FC = () => {
     });
   }, [papers, normalisedQuery, selectedUnits]);
 
-  // Auto-expand years that have matching papers while any filter is active
+  // Years sorted newest -> oldest for the slider (leftmost = newest)
+  const availableYears = useMemo<number[]>(() => {
+    return Array.from(new Set(filteredPapers.map(p => p.year))).sort((a, b) => b - a);
+  }, [filteredPapers]);
+
+  // Keep selectedYear valid whenever the filtered year list changes
   useEffect(() => {
-    const hasActiveFilter = normalisedQuery || selectedUnits.size > 0;
-    if (!hasActiveFilter) return;
-    const yearsWithMatches = new Set(filteredPapers.map(p => p.year));
-    setExpandedYears(prev => {
+    if (availableYears.length === 0) {
+      setSelectedYear(null);
+      return;
+    }
+    setSelectedYear(prev =>
+      prev !== null && availableYears.includes(prev)
+        ? prev
+        : availableYears[0]
+    );
+  }, [availableYears]);
+
+  // Auto-expand matching months for the selected year when a filter/search
+  // is active and there are 4 or fewer matching papers in that year.
+  useEffect(() => {
+    const hasActiveFilter = Boolean(normalisedQuery) || selectedUnits.size > 0;
+    if (!hasActiveFilter || selectedYear === null) return;
+    const papersInYear = filteredPapers.filter(p => p.year === selectedYear);
+    if (papersInYear.length === 0 || papersInYear.length > 4) return;
+    const monthKeys = papersInYear.map(p => getMonthExpandKey(p.year, p.month));
+    setExpandedMonths(prev => {
+      let changed = false;
       const next = new Set(prev);
-      yearsWithMatches.forEach(y => next.add(y));
-      return next;
+      for (const k of monthKeys) {
+        if (!next.has(k)) {
+          next.add(k);
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
     });
-  }, [normalisedQuery, selectedUnits, filteredPapers]);
+  }, [normalisedQuery, selectedUnits, selectedYear, filteredPapers]);
 
   // Clear search + unit filters when the subject selection changes
   useEffect(() => {
@@ -718,20 +818,22 @@ const PastpapersPage: React.FC = () => {
 
     allGroups.sort((a, b) => {
       if (b.year !== a.year) return b.year - a.year;
-      const monthOrder = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-      const cleanMonth = (m: string) => m.replace(/\s*\([A-Za-z]\)/i, '').trim();
-      const aMonthIdx = monthOrder.indexOf(cleanMonth(a.month));
-      const bMonthIdx = monthOrder.indexOf(cleanMonth(b.month));
+      const aMonthIdx = MONTH_ORDER.indexOf(getBaseMonth(a.month));
+      const bMonthIdx = MONTH_ORDER.indexOf(getBaseMonth(b.month));
       if (aMonthIdx !== bMonthIdx) return bMonthIdx - aMonthIdx;
       if (a.month !== b.month) return a.month.localeCompare(b.month);
       const aPaper = a.paperNumber || 0;
       const bPaper = b.paperNumber || 0;
-      return aPaper - bPaper;
+      if (aPaper !== bPaper) return aPaper - bPaper;
+      const aVariant = a.variant ?? 0;
+      const bVariant = b.variant ?? 0;
+      return aVariant - bVariant;
     });
 
     setPapers(allGroups);
     setLoading(false);
-    setExpandedYears(new Set());
+    setSelectedYear(allGroups.length > 0 ? Math.max(...allGroups.map(p => p.year)) : null);
+    setExpandedMonths(new Set());
   }, [selectedLevel, selectedBoard, selectedSubject, matches, fetchInfoForUnit]);
 
   useEffect(() => {
@@ -744,11 +846,14 @@ const PastpapersPage: React.FC = () => {
     const targetPaper = papers.find((paper) => paper.key === focusPaperKey);
     if (!targetPaper) return;
 
-    setExpandedYears((years) => {
-      if (years.has(targetPaper.year)) return years;
-      const nextYears = new Set(years);
-      nextYears.add(targetPaper.year);
-      return nextYears;
+    setSelectedYear(targetPaper.year);
+
+    const targetMonthKey = getMonthExpandKey(targetPaper.year, targetPaper.month);
+    setExpandedMonths((months) => {
+      if (months.has(targetMonthKey)) return months;
+      const nextMonths = new Set(months);
+      nextMonths.add(targetMonthKey);
+      return nextMonths;
     });
 
     const timeout = window.setTimeout(() => {
@@ -782,11 +887,11 @@ const PastpapersPage: React.FC = () => {
     setCompletedQuestionPaths(setQuestionsCompleted(paths, !allDone));
   }, [completedQuestionPaths]);
 
-  const toggleYear = (year: number) => {
-    setExpandedYears(prev => {
+  const toggleMonth = (monthExpandKey: string) => {
+    setExpandedMonths(prev => {
       const next = new Set(prev);
-      if (next.has(year)) next.delete(year);
-      else next.add(year);
+      if (next.has(monthExpandKey)) next.delete(monthExpandKey);
+      else next.add(monthExpandKey);
       return next;
     });
   };
@@ -932,7 +1037,7 @@ const PastpapersPage: React.FC = () => {
       {papers.length > 0 && !loading && (
         <motion.div variants={itemVariants} className="mb-6 space-y-3">
           {/* Text input */}
-          <div className="relative">
+          <div className="relative" ref={searchInfoRef}>
             <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-4">
               <Search className="h-4 w-4 text-gray-400" />
             </div>
@@ -941,18 +1046,120 @@ const PastpapersPage: React.FC = () => {
               type="text"
               value={searchQuery}
               onChange={e => setSearchQuery(e.target.value)}
-              placeholder='Search papers… e.g. "January 2022", "p12", "may p11", "2019"'
-              className="w-full rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 py-3 pl-11 pr-10 text-sm text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 shadow-sm focus:border-blue-400 dark:focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-400/20 dark:focus:ring-blue-500/20 transition-all"
+              placeholder={
+                selectedBoard.trim().toLowerCase() === 'edexcel'
+                  ? 'Search papers… e.g. "Jan 2024", "U1", "P1", "M1", "S2"'
+                  : 'Search papers… e.g. "June 2025", "p1", "v2", "p12"'
+              }
+              className="w-full rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 py-3 pl-11 pr-20 text-sm text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-500 shadow-sm focus:border-blue-400 dark:focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-400/20 dark:focus:ring-blue-500/20 transition-all"
             />
-            {searchQuery && (
+            <div className="absolute inset-y-0 right-0 flex items-center gap-1 pr-3">
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="p-1 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 transition-colors"
+                  aria-label="Clear search"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => setSearchQuery('')}
-                className="absolute inset-y-0 right-0 flex items-center pr-4 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 transition-colors"
-                aria-label="Clear search"
+                onClick={() => setShowSearchInfo(prev => !prev)}
+                aria-expanded={showSearchInfo}
+                aria-label="Search format help"
+                title="Search format help"
+                className={`p-1 rounded-md transition-colors ${
+                  showSearchInfo
+                    ? 'text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-900/30'
+                    : 'text-gray-400 hover:text-gray-600 dark:hover:text-gray-200'
+                }`}
               >
-                <X className="h-4 w-4" />
+                <Info className="h-4 w-4" />
               </button>
+            </div>
+
+            {showSearchInfo && (
+              <div className="absolute right-0 top-full mt-2 z-30 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-4 shadow-lg text-xs text-gray-600 dark:text-gray-300 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-gray-900 dark:text-gray-100">Search format</span>
+                  <button
+                    type="button"
+                    onClick={() => setShowSearchInfo(false)}
+                    className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
+                    aria-label="Close search help"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+                {selectedBoard.trim().toLowerCase() === 'edexcel' ? (
+                  <ul className="space-y-1.5">
+                    <li>
+                      <span className="font-medium text-gray-800 dark:text-gray-200">Sciences:</span>{' '}
+                      <code className="px-1 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-blue-600 dark:text-blue-400">U1</code>–
+                      <code className="px-1 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-blue-600 dark:text-blue-400">U6</code>
+                    </li>
+                    <li>
+                      <span className="font-medium text-gray-800 dark:text-gray-200">Pure Maths:</span>{' '}
+                      <code className="px-1 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-blue-600 dark:text-blue-400">P1</code>–
+                      <code className="px-1 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-blue-600 dark:text-blue-400">P4</code>
+                    </li>
+                    <li>
+                      <span className="font-medium text-gray-800 dark:text-gray-200">Applied / Further:</span>{' '}
+                      <code className="px-1 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-blue-600 dark:text-blue-400">M1</code>–<code className="px-1 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-blue-600 dark:text-blue-400">M3</code>,{' '}
+                      <code className="px-1 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-blue-600 dark:text-blue-400">S1</code>–<code className="px-1 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-blue-600 dark:text-blue-400">S3</code>,{' '}
+                      <code className="px-1 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-blue-600 dark:text-blue-400">FP1</code>–<code className="px-1 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-blue-600 dark:text-blue-400">FP3</code>,{' '}
+                      <code className="px-1 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-blue-600 dark:text-blue-400">D1</code>
+                    </li>
+                    <li>
+                      <span className="font-medium text-gray-800 dark:text-gray-200">Month / Year:</span>{' '}
+                      <code className="px-1 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-blue-600 dark:text-blue-400">jan</code>,{' '}
+                      <code className="px-1 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-blue-600 dark:text-blue-400">June 2025</code>,{' '}
+                      <code className="px-1 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-blue-600 dark:text-blue-400">2024</code>
+                    </li>
+                    <li>
+                      <span className="font-medium text-gray-800 dark:text-gray-200">Combine:</span>{' '}
+                      <code className="px-1 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-blue-600 dark:text-blue-400">jan 2024 P1</code>,{' '}
+                      <code className="px-1 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-blue-600 dark:text-blue-400">jun U4</code>,{' '}
+                      <code className="px-1 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-blue-600 dark:text-blue-400">oct M1</code>
+                    </li>
+                  </ul>
+                ) : (
+                  <ul className="space-y-1.5">
+                    <li>
+                      <span className="font-medium text-gray-800 dark:text-gray-200">Paper:</span>{' '}
+                      <code className="px-1 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-blue-600 dark:text-blue-400">p1</code>{' '}
+                      or{' '}
+                      <code className="px-1 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-blue-600 dark:text-blue-400">Paper 1</code>{' '}
+                      <span className="text-gray-500 dark:text-gray-400">(matches P1, P11, P12, P13…)</span>
+                    </li>
+                    <li>
+                      <span className="font-medium text-gray-800 dark:text-gray-200">Variant:</span>{' '}
+                      <code className="px-1 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-blue-600 dark:text-blue-400">v1</code>{' '}
+                      or{' '}
+                      <code className="px-1 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-blue-600 dark:text-blue-400">variant 1</code>{' '}
+                      <span className="text-gray-500 dark:text-gray-400">(matches P11, P21, P31…)</span>
+                    </li>
+                    <li>
+                      <span className="font-medium text-gray-800 dark:text-gray-200">Exact code:</span>{' '}
+                      <code className="px-1 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-blue-600 dark:text-blue-400">p12</code>,{' '}
+                      <code className="px-1 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-blue-600 dark:text-blue-400">p32</code>
+                    </li>
+                    <li>
+                      <span className="font-medium text-gray-800 dark:text-gray-200">Month / Year:</span>{' '}
+                      <code className="px-1 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-blue-600 dark:text-blue-400">jun</code>,{' '}
+                      <code className="px-1 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-blue-600 dark:text-blue-400">June 2025</code>,{' '}
+                      <code className="px-1 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-blue-600 dark:text-blue-400">2024</code>
+                    </li>
+                    <li>
+                      <span className="font-medium text-gray-800 dark:text-gray-200">Combine:</span>{' '}
+                      <code className="px-1 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-blue-600 dark:text-blue-400">jun p1 v2</code>,{' '}
+                      <code className="px-1 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-blue-600 dark:text-blue-400">2025 paper 2 v1</code>
+                    </li>
+                  </ul>
+                )}
+              </div>
             )}
           </div>
 
@@ -1067,38 +1274,63 @@ const PastpapersPage: React.FC = () => {
               );
             }
 
-            return Array.from(yearGroups.entries())
-              .sort(([a], [b]) => b - a)
-              .map(([year, yearPapers]) => (
-                <motion.div key={year} variants={itemVariants} className="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 overflow-hidden">
+            const activeYear =
+              selectedYear !== null && yearGroups.has(selectedYear)
+                ? selectedYear
+                : availableYears[0];
+            const yearPapers = activeYear !== undefined ? (yearGroups.get(activeYear) || []) : [];
+            const activeYearIndex = availableYears.indexOf(activeYear);
+            const hasPrevYear = activeYearIndex > 0;
+            const hasNextYear = activeYearIndex !== -1 && activeYearIndex < availableYears.length - 1;
 
-                  {/* ── Year header ── */}
-                  <div className="flex items-center bg-gray-50 dark:bg-gray-900 border-b border-gray-200 dark:border-gray-700">
-                    {/* Expand toggle */}
-                    <button
-                      onClick={() => toggleYear(year)}
-                      className="flex-1 px-6 py-4 flex items-center gap-3 hover:bg-blue-50 dark:hover:bg-blue-950/40 transition-colors text-left group/toggle"
-                    >
-                      <span className={`transition-transform duration-200 shrink-0 ${expandedYears.has(year) ? 'rotate-180' : ''}`}>
-                        <svg className="w-5 h-5 text-gray-400 group-hover/toggle:text-blue-500 dark:group-hover/toggle:text-blue-400 transition-colors" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-                        </svg>
-                      </span>
-                      <span className="text-xl font-semibold text-gray-900 dark:text-gray-100">{year}</span>
-                      <span className="text-sm text-gray-500 dark:text-gray-400 font-normal">
-                        {yearPapers.length} paper{yearPapers.length !== 1 ? 's' : ''}
-                      </span>
-                    </button>
+            return (
+              <motion.div variants={itemVariants} className="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 overflow-hidden">
 
-                    {/* Bulk year download buttons — styled exactly like PaperViewer's download buttons */}
-                    <div className="flex items-center gap-2 px-4 shrink-0">
+                {/* ── Year header ── */}
+                <div className="bg-gray-50 dark:bg-gray-900 border-b border-gray-200 dark:border-gray-700 px-5 py-4 space-y-4">
+                  {/* Active year summary + steppers + bulk download buttons */}
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      {availableYears.length > 1 && (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => hasPrevYear && setSelectedYear(availableYears[activeYearIndex - 1])}
+                            disabled={!hasPrevYear}
+                            aria-label="Newer year"
+                            className="h-8 w-8 rounded-full border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300 flex items-center justify-center hover:border-blue-300 dark:hover:border-blue-600 hover:bg-blue-50 dark:hover:bg-gray-700 hover:text-blue-600 dark:hover:text-blue-400 transition-colors disabled:opacity-35 disabled:cursor-not-allowed"
+                          >
+                            <ChevronLeft className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => hasNextYear && setSelectedYear(availableYears[activeYearIndex + 1])}
+                            disabled={!hasNextYear}
+                            aria-label="Older year"
+                            className="h-8 w-8 rounded-full border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300 flex items-center justify-center hover:border-blue-300 dark:hover:border-blue-600 hover:bg-blue-50 dark:hover:bg-gray-700 hover:text-blue-600 dark:hover:text-blue-400 transition-colors disabled:opacity-35 disabled:cursor-not-allowed"
+                          >
+                            <ChevronRight className="w-4 h-4" />
+                          </button>
+                        </div>
+                      )}
+                      <div className="flex items-baseline gap-2.5">
+                        <span className="text-2xl font-bold text-gray-900 dark:text-gray-100 tabular-nums">
+                          {activeYear}
+                        </span>
+                        <span className="text-sm text-gray-500 dark:text-gray-400 font-normal">
+                          {yearPapers.length} paper{yearPapers.length !== 1 ? 's' : ''}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
                       <button
-                        onClick={(e) => handleDownloadYearQP(e, year, yearPapers)}
-                        disabled={!!downloadingYearQP[year]}
-                        title={`Download all ${year} Question Papers as ZIP`}
+                        onClick={(e) => handleDownloadYearQP(e, activeYear, yearPapers)}
+                        disabled={!!downloadingYearQP[activeYear]}
+                        title={`Download all ${activeYear} Question Papers as ZIP`}
                         className="flex items-center justify-center gap-2 px-3 py-1.5 text-xs font-medium bg-white dark:bg-gray-800 text-blue-600 dark:text-blue-400 rounded-lg hover:bg-blue-50 dark:hover:bg-gray-700 transition-colors border border-gray-200 dark:border-gray-700 disabled:opacity-50"
                       >
-                        {downloadingYearQP[year] ? (
+                        {downloadingYearQP[activeYear] ? (
                           <svg className="w-3 h-3 animate-spin" fill="none" viewBox="0 0 24 24">
                             <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
                             <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
@@ -1106,16 +1338,16 @@ const PastpapersPage: React.FC = () => {
                         ) : (
                           <Download className="w-3 h-3" />
                         )}
-                        <span>{downloadingYearQP[year] ? 'Generating…' : 'All QP'}</span>
+                        <span>{downloadingYearQP[activeYear] ? 'Generating…' : 'All QP'}</span>
                       </button>
 
                       <button
-                        onClick={(e) => handleDownloadYearMS(e, year, yearPapers)}
-                        disabled={!!downloadingYearMS[year]}
-                        title={`Download all ${year} Mark Schemes as ZIP`}
+                        onClick={(e) => handleDownloadYearMS(e, activeYear, yearPapers)}
+                        disabled={!!downloadingYearMS[activeYear]}
+                        title={`Download all ${activeYear} Mark Schemes as ZIP`}
                         className="flex items-center justify-center gap-2 px-3 py-1.5 text-xs font-medium bg-white dark:bg-gray-800 text-orange-600 dark:text-orange-400 rounded-lg hover:bg-orange-50 dark:hover:bg-gray-700 transition-colors border border-gray-200 dark:border-gray-700 disabled:opacity-50"
                       >
-                        {downloadingYearMS[year] ? (
+                        {downloadingYearMS[activeYear] ? (
                           <svg className="w-3 h-3 animate-spin" fill="none" viewBox="0 0 24 24">
                             <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
                             <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
@@ -1123,143 +1355,269 @@ const PastpapersPage: React.FC = () => {
                         ) : (
                           <Download className="w-3 h-3" />
                         )}
-                        <span>{downloadingYearMS[year] ? 'Generating…' : 'All MS'}</span>
+                        <span>{downloadingYearMS[activeYear] ? 'Generating…' : 'All MS'}</span>
                       </button>
                     </div>
                   </div>
 
-                  {/* ── Papers grid ── */}
-                  <div className={`transition-all duration-300 ${expandedYears.has(year) ? 'max-h-[70vh] overflow-y-auto overscroll-contain opacity-100' : 'max-h-0 overflow-hidden opacity-0'}`}>
-                    <div className="p-4">
-                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-                        {yearPapers.map((paper) => {
-                          const hasMsEntries = paper.entries.some(e => !!e.msUrl || !!e.mcqAnswer);
-                          const allCompleted =
-                            paper.entries.length > 0 &&
-                            paper.entries.every((entry) => completedQuestionPaths.has(entry.pdfUrl));
-                          return (
-                            <div
-                              key={paper.key}
-                              id={`paper-${paper.key}`}
-                              className={`bg-white dark:bg-gray-800 rounded-xl border transition-all overflow-hidden flex flex-col hover:shadow-lg ${
-                                allCompleted
-                                  ? 'border-blue-300 dark:border-blue-700/80 hover:border-blue-400 dark:hover:border-blue-600'
-                                  : 'border-gray-200 dark:border-gray-700 hover:border-blue-200 dark:hover:border-blue-800'
-                              }`}
+                  {/* Newest year first */}
+                  {availableYears.length > 1 && (
+                    <YearSegments
+                      years={availableYears}
+                      activeYear={activeYear}
+                      onSelect={setSelectedYear}
+                    />
+                  )}
+                </div>
+
+                {/* ── Month expandables for selected year ── */}
+                <div className="p-4 space-y-3">
+                  {(() => {
+                    const monthGroups = new Map<string, PaperGroup[]>();
+                    yearPapers.forEach((p) => {
+                      const baseMonth = getBaseMonth(p.month);
+                      if (!monthGroups.has(baseMonth)) monthGroups.set(baseMonth, []);
+                      monthGroups.get(baseMonth)!.push(p);
+                    });
+
+                    const sortedMonths = Array.from(monthGroups.entries()).sort(([a], [b]) => {
+                      const aIdx = MONTH_ORDER.indexOf(a);
+                      const bIdx = MONTH_ORDER.indexOf(b);
+                      if (aIdx === -1 && bIdx === -1) return a.localeCompare(b);
+                      if (aIdx === -1) return 1;
+                      if (bIdx === -1) return -1;
+                      return bIdx - aIdx;
+                    });
+
+                    const isCambridge = selectedBoard.trim().toLowerCase() === 'cambridge';
+
+                    const renderPaperCard = (paper: PaperGroup) => {
+                      const hasMsEntries = paper.entries.some(e => !!e.msUrl || !!e.mcqAnswer);
+                      const allCompleted =
+                        paper.entries.length > 0 &&
+                        paper.entries.every((entry) => completedQuestionPaths.has(entry.pdfUrl));
+                      return (
+                        <div
+                          key={paper.key}
+                          id={`paper-${paper.key}`}
+                          className={`bg-white dark:bg-gray-800 rounded-xl border transition-all overflow-hidden flex flex-col hover:shadow-lg ${
+                            allCompleted
+                              ? 'border-blue-300 dark:border-blue-700/80 hover:border-blue-400 dark:hover:border-blue-600'
+                              : 'border-gray-200 dark:border-gray-700 hover:border-blue-200 dark:hover:border-blue-800'
+                          }`}
+                        >
+                          {/* Paper info row — navigates to viewer + paper completion checkbox */}
+                          <div className="flex items-start gap-1 flex-1 min-w-0">
+                            <button
+                              onClick={() => navigateToPaper(paper)}
+                              className="flex items-center gap-2.5 p-4 pr-1 text-left w-full cursor-pointer min-w-0 flex-1"
                             >
-                              {/* Paper info row — navigates to viewer + paper completion checkbox */}
-                              <div className="flex items-start gap-1 flex-1 min-w-0">
-                                <button
-                                  onClick={() => navigateToPaper(paper)}
-                                  className="flex items-center gap-2.5 p-4 pr-1 text-left w-full cursor-pointer min-w-0 flex-1"
-                                >
-                                  <div className="w-8 h-8 rounded-lg bg-blue-100 dark:bg-blue-900/30 flex items-center justify-center shrink-0">
-                                    <svg className="w-4 h-4 text-blue-600 dark:text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                              <div className="w-10 h-10 rounded-lg bg-blue-100 dark:bg-blue-900/30 flex items-center justify-center shrink-0">
+                                <svg className="w-5 h-5 text-blue-600 dark:text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                                </svg>
+                              </div>
+                              <div className="flex flex-col min-w-0 flex-1">
+                                <span className="text-sm font-medium text-gray-700 dark:text-gray-300 whitespace-nowrap truncate">
+                                  {paper.displayName.replace('Paper ', '').replace(' Variant ', ' V')}
+                                </span>
+                                <div className="flex items-center gap-1.5 mt-0.5">
+                                  {hasMultipleUnits && (
+                                    <span
+                                      title={paper.unit}
+                                      className={`inline-block truncate px-1.5 py-0.5 rounded text-[10px] font-medium ${getUnitBadgeColor(paper.unit)}`}
+                                    >
+                                      {paper.unit}
+                                    </span>
+                                  )}
+                                  <span className={`text-[10px] flex items-center gap-1 whitespace-nowrap ${
+                                    allCompleted
+                                      ? 'text-blue-600 dark:text-blue-400 font-semibold'
+                                      : 'text-gray-500 dark:text-gray-400'
+                                  }`}>
+                                    <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
                                     </svg>
-                                  </div>
-                                  <div className="flex flex-col min-w-0 flex-1">
-                                    <span className="text-sm font-medium text-gray-700 dark:text-gray-300 whitespace-nowrap truncate">
-                                      {paper.displayName.replace('Paper ', '').replace(' Variant ', ' V')}
-                                    </span>
-                                    <div className="flex items-center gap-1.5 mt-0.5">
-                                      {hasMultipleUnits && (
-                                        <span
-                                          title={paper.unit}
-                                          className={`inline-block truncate px-1.5 py-0.5 rounded text-[10px] font-medium ${getUnitBadgeColor(paper.unit)}`}
-                                        >
-                                          {paper.unit}
-                                        </span>
-                                      )}
-                                      <span className={`text-[10px] flex items-center gap-1 whitespace-nowrap ${
-                                        allCompleted
-                                          ? 'text-blue-600 dark:text-blue-400 font-semibold'
-                                          : 'text-gray-500 dark:text-gray-400'
-                                      }`}>
-                                        <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                                        </svg>
-                                        {paper.entries.length} q
-                                      </span>
-                                    </div>
-                                  </div>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={(e) => togglePaperCompleted(paper, e)}
-                                  aria-pressed={allCompleted}
-                                  aria-label={allCompleted ? `Unmark all questions in ${paper.displayName}` : `Mark all questions in ${paper.displayName} complete`}
-                                  title={allCompleted ? 'Unmark all questions in this paper' : 'Mark all questions in this paper complete'}
-                                  className="mt-3.5 mr-3 p-1 rounded-md hover:bg-gray-100 dark:hover:bg-gray-700/60 transition-colors shrink-0"
-                                >
-                                  <span
-                                    className={`flex h-4 w-4 items-center justify-center rounded-[4px] border transition-colors ${
-                                      allCompleted
-                                        ? 'border-blue-500 bg-blue-500 text-white'
-                                        : 'border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800'
-                                    }`}
-                                  >
-                                    {allCompleted ? (
-                                      <Check className="h-3 w-3" />
-                                    ) : null}
+                                    {paper.entries.length} q
                                   </span>
-                                </button>
+                                </div>
                               </div>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => togglePaperCompleted(paper, e)}
+                              aria-pressed={allCompleted}
+                              aria-label={allCompleted ? `Unmark all questions in ${paper.displayName}` : `Mark all questions in ${paper.displayName} complete`}
+                              title={allCompleted ? 'Unmark all questions in this paper' : 'Mark all questions in this paper complete'}
+                              className="mt-3.5 mr-3 p-1 rounded-md hover:bg-gray-100 dark:hover:bg-gray-700/60 transition-colors shrink-0"
+                            >
+                              <span
+                                className={`flex h-4 w-4 items-center justify-center rounded-[4px] border transition-colors ${
+                                  allCompleted
+                                    ? 'border-blue-500 bg-blue-500 text-white'
+                                    : 'border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800'
+                                }`}
+                              >
+                                {allCompleted ? (
+                                  <Check className="h-3 w-3" />
+                                ) : null}
+                              </span>
+                            </button>
+                          </div>
 
-                              {/* Download buttons row — same style as PaperViewer */}
-                              <div className="flex items-center gap-1.5 px-3 pb-3 border-t border-gray-100 dark:border-gray-700 pt-2">
+                          {/* Action buttons row */}
+                          <div className="flex items-center justify-between gap-2 px-3 pb-3 border-t border-gray-100 dark:border-gray-700/80 pt-2.5">
+                            <button
+                              onClick={() => navigateToPaper(paper)}
+                              title="View paper"
+                              className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg bg-white dark:bg-gray-800 text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-gray-700 border border-gray-200 dark:border-gray-700 transition-colors"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              View
+                            </button>
+
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                onClick={(e) => handleDownloadQP(e, paper)}
+                                disabled={!!downloadingQP[paper.key]}
+                                title="Download Question Paper PDF"
+                                className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg bg-white dark:bg-gray-800 text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-gray-700 border border-gray-200 dark:border-gray-700 transition-colors disabled:opacity-50"
+                              >
+                                {downloadingQP[paper.key] ? (
+                                  <svg className="w-3.5 h-3.5 animate-spin" fill="none" viewBox="0 0 24 24">
+                                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
+                                  </svg>
+                                ) : (
+                                  <FileText className="w-3.5 h-3.5" />
+                                )}
+                                {downloadingQP[paper.key] ? 'Generating…' : 'QP'}
+                              </button>
+
+                              {hasMsEntries && (
                                 <button
-                                  onClick={() => navigateToPaper(paper)}
-                                  title="View paper"
-                                  className="flex items-center justify-center gap-1.5 flex-1 px-2 py-1.5 text-xs font-medium bg-white dark:bg-gray-800 text-blue-600 dark:text-blue-400 rounded-lg hover:bg-blue-50 dark:hover:bg-gray-700 transition-colors border border-gray-200 dark:border-gray-700"
+                                  onClick={(e) => handleDownloadMS(e, paper)}
+                                  disabled={!!downloadingMS[paper.key]}
+                                  title="Download Mark Scheme PDF"
+                                  className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg bg-white dark:bg-gray-800 text-orange-600 dark:text-orange-400 hover:bg-orange-50 dark:hover:bg-gray-700 border border-gray-200 dark:border-gray-700 transition-colors disabled:opacity-50"
                                 >
-                                  <Eye className="w-3 h-3" />
-                                  View
-                                </button>
-                                <button
-                                  onClick={(e) => handleDownloadQP(e, paper)}
-                                  disabled={!!downloadingQP[paper.key]}
-                                  title="Download Question Paper PDF"
-                                  className="flex items-center justify-center gap-1.5 flex-1 px-2 py-1.5 text-xs font-medium bg-white dark:bg-gray-800 text-blue-600 dark:text-blue-400 rounded-lg hover:bg-blue-50 dark:hover:bg-gray-700 transition-colors border border-gray-200 dark:border-gray-700 disabled:opacity-50"
-                                >
-                                  {downloadingQP[paper.key] ? (
-                                    <svg className="w-3 h-3 animate-spin" fill="none" viewBox="0 0 24 24">
+                                  {downloadingMS[paper.key] ? (
+                                    <svg className="w-3.5 h-3.5 animate-spin" fill="none" viewBox="0 0 24 24">
                                       <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
                                       <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
                                     </svg>
                                   ) : (
-                                    <Download className="w-3 h-3" />
+                                    <FileText className="w-3.5 h-3.5" />
                                   )}
-                                  {downloadingQP[paper.key] ? 'Generating…' : 'QP'}
+                                  {downloadingMS[paper.key] ? 'Generating…' : 'MS'}
                                 </button>
-
-                                {hasMsEntries && (
-                                  <button
-                                    onClick={(e) => handleDownloadMS(e, paper)}
-                                    disabled={!!downloadingMS[paper.key]}
-                                    title="Download Mark Scheme PDF"
-                                    className="flex items-center justify-center gap-1.5 flex-1 px-2 py-1.5 text-xs font-medium bg-white dark:bg-gray-800 text-orange-600 dark:text-orange-400 rounded-lg hover:bg-orange-50 dark:hover:bg-gray-700 transition-colors border border-gray-200 dark:border-gray-700 disabled:opacity-50"
-                                  >
-                                    {downloadingMS[paper.key] ? (
-                                      <svg className="w-3 h-3 animate-spin" fill="none" viewBox="0 0 24 24">
-                                        <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                                        <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
-                                      </svg>
-                                    ) : (
-                                      <Download className="w-3 h-3" />
-                                    )}
-                                    {downloadingMS[paper.key] ? 'Generating…' : 'MS'}
-                                  </button>
-                                )}
-                              </div>
+                              )}
                             </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  </div>
-                </motion.div>
-              ));
+                          </div>
+                        </div>
+                      );
+                    };
+
+                    return sortedMonths.map(([monthKey, monthPapers]) => {
+                      const monthExpandKey = `${activeYear}-${monthKey}`;
+                      const isMonthExpanded = expandedMonths.has(monthExpandKey);
+
+                      return (
+                        <div
+                          key={monthExpandKey}
+                          className="rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50/50 dark:bg-gray-900/30 overflow-hidden"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => toggleMonth(monthExpandKey)}
+                            className={`w-full px-4 py-3 flex items-center gap-2.5 hover:bg-blue-50 dark:hover:bg-blue-950/30 transition-colors text-left group/month ${
+                              isMonthExpanded ? 'border-b border-gray-200 dark:border-gray-700' : ''
+                            }`}
+                          >
+                            <span className={`transition-transform duration-200 shrink-0 ${isMonthExpanded ? 'rotate-180' : ''}`}>
+                              <svg className="w-4 h-4 text-gray-400 group-hover/month:text-blue-500 dark:group-hover/month:text-blue-400 transition-colors" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+                              </svg>
+                            </span>
+                            <span className="text-base font-semibold text-gray-800 dark:text-gray-100">
+                              {getMonthDisplayName(monthKey)}
+                            </span>
+                            <span className="text-xs text-gray-500 dark:text-gray-400 font-normal">
+                              {monthPapers.length} paper{monthPapers.length !== 1 ? 's' : ''}
+                            </span>
+                          </button>
+
+                          {isMonthExpanded && (
+                            <div className="p-4">
+                              {isCambridge ? (
+                                (() => {
+                                  const paperNumGroups = new Map<string, PaperGroup[]>();
+                                  monthPapers.forEach((p) => {
+                                    const numKey = p.paperNumber !== null ? String(p.paperNumber) : 'other';
+                                    if (!paperNumGroups.has(numKey)) paperNumGroups.set(numKey, []);
+                                    paperNumGroups.get(numKey)!.push(p);
+                                  });
+
+                                  const sortedGroups = Array.from(paperNumGroups.entries()).sort(([a], [b]) => {
+                                    if (a === 'other') return 1;
+                                    if (b === 'other') return -1;
+                                    return Number(a) - Number(b);
+                                  });
+
+                                  return (
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+                                      {sortedGroups.map(([numKey, groupPapers]) => {
+                                        const label = numKey === 'other' ? 'Other Papers' : `Paper ${numKey}`;
+                                        const count = groupPapers.length;
+                                        const spanClass =
+                                          count >= 4
+                                            ? 'sm:col-span-2 lg:col-span-3 xl:col-span-4'
+                                            : count === 3
+                                              ? 'sm:col-span-2 lg:col-span-3'
+                                              : count === 2
+                                                ? 'sm:col-span-2'
+                                                : '';
+                                        const innerGridClass =
+                                          count >= 4
+                                            ? 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3'
+                                            : count === 3
+                                              ? 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3'
+                                              : count === 2
+                                                ? 'grid grid-cols-1 sm:grid-cols-2 gap-3'
+                                                : 'grid grid-cols-1 gap-3';
+                                        return (
+                                          <fieldset
+                                            key={`${monthExpandKey}-${numKey}`}
+                                            className={`min-w-0 rounded-xl border border-gray-200/80 dark:border-gray-700/80 px-3.5 pb-3.5 pt-2.5 bg-white/40 dark:bg-gray-800/25 ${spanClass}`}
+                                          >
+                                            <legend className="px-2 ml-1">
+                                              <span className="text-xs font-semibold uppercase tracking-wider text-gray-600 dark:text-gray-300">
+                                                {label}
+                                              </span>
+                                            </legend>
+                                            <div className={innerGridClass}>
+                                              {groupPapers.map(renderPaperCard)}
+                                            </div>
+                                          </fieldset>
+                                        );
+                                      })}
+                                    </div>
+                                  );
+                                })()
+                              ) : (
+                                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+                                  {monthPapers.map(renderPaperCard)}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    });
+                  })()}
+                </div>
+              </motion.div>
+            );
           })()}
         </div>
       )}
